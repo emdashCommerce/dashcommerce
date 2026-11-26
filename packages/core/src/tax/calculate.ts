@@ -26,8 +26,10 @@ export function selectApplicableRates(
 	const matches = rates.filter((r) => {
 		if (r.country !== lookup.country) return false;
 		if (r.region && r.region !== lookup.region) return false;
-		if (r.postalCode && lookup.postalCode) {
-			if (!lookup.postalCode.startsWith(r.postalCode)) return false;
+		// A rate limited to a postcode needs one: with none given, skip it
+		// rather than apply every postcode's rate.
+		if (r.postalCode) {
+			if (!lookup.postalCode?.startsWith(r.postalCode)) return false;
 		}
 		if (r.taxClass !== lookup.taxClass) return false;
 		return true;
