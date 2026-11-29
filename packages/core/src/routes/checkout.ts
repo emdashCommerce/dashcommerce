@@ -431,6 +431,9 @@ export const checkoutRoutes = {
 	"checkout/create-session": {
 		public: true,
 		handler: async (routeCtx: RouteContext, _ctx?: PluginContext) => {
+			if (routeCtx.request.method !== "POST") {
+				return new Response(null, { status: 405, headers: { Allow: "POST" } });
+			}
 			const ctx = (_ctx ?? (routeCtx as unknown as PluginContext)) as PluginContext;
 			const input = (routeCtx.input ?? {}) as {
 				notes?: string;
@@ -519,7 +522,8 @@ export const checkoutRoutes = {
 			if (policy.taxMode === "stripe_tax" && provider.id !== "stripe") {
 				return new Response(
 					JSON.stringify({
-						error: `Stripe Tax is only available with Stripe. Set the tax mode to flat or table in Settings → Tax, or switch to Stripe.`,
+						error:
+							"Stripe Tax is only available with Stripe. Set the tax mode to flat or table in Settings → Tax, or switch to Stripe.",
 						code: "stripe_tax_requires_stripe",
 					}),
 					{ status: 409, headers: { "Content-Type": "application/json" } },
@@ -582,6 +586,7 @@ export const checkoutRoutes = {
 				cart: recalculated,
 				ttlMs: DRAFT_TTL_MS,
 				createdAt: new Date().toISOString(),
+				providerId: provider.id,
 			});
 
 			// Decide session mode. Stripe Checkout requires a session to

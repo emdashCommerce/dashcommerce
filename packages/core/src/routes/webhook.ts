@@ -120,6 +120,37 @@ class ConfirmationFailure extends Error {
 	}
 }
 
+function assertDraftProvider(snapshot: CheckoutDraftSnapshot, providerId: string): void {
+	if (snapshot.providerId && snapshot.providerId !== providerId) {
+		throw new ConfirmationFailure("Payment provider does not match the checkout draft");
+	}
+	// A new hosted draft records its provider before the API returns its session reference.
+	if (snapshot.providerId && !snapshot.checkoutReference) {
+		throw new ConfirmationFailure("Checkout session is still being initialized");
+	}
+}
+
+function assertDraftReference(snapshot: CheckoutDraftSnapshot, reference?: string): void {
+	if (snapshot.checkoutReference && snapshot.checkoutReference !== reference) {
+		throw new ConfirmationFailure("Payment reference does not match the checkout draft");
+	}
+}
+
+async function releaseCheckoutLock(
+	ctx: PluginContext,
+	orderDraftId: string | undefined,
+	providerId: string,
+	checkoutReference?: string,
+): Promise<void> {
+	if (!orderDraftId || !(await getLock(ctx, orderDraftId))) return;
+	const snapshot = await ctx.kv.get<CheckoutDraftSnapshot>(draftKey(orderDraftId));
+	if (snapshot) {
+		assertDraftProvider(snapshot, providerId);
+		assertDraftReference(snapshot, checkoutReference);
+	}
+	await deleteLock(ctx, orderDraftId);
+}
+
 /** Let the provider's retry through after a {@link ConfirmationFailure}. */
 async function releaseEventRecord(
 	ctx: PluginContext,
@@ -188,6 +219,8 @@ async function handlePaymentIntentSucceeded(
 		});
 	}
 
+	assertDraftProvider(snapshot, "stripe");
+	assertDraftReference(snapshot, pi.id);
 	const cart: CartState = snapshot.cart;
 	const { order, duplicate } = await createOrderFromPaymentIntent(ctx, {
 		paymentIntent: pi,
@@ -347,6 +380,12 @@ async function handleCheckoutSessionCompleted(
 	//     stripeCustomerId).
 	//   - Clean up the checkout draft + any stock lock.
 	if (session.mode === "subscription") {
+		// A retry can arrive after the first delivery already cleared the draft.
+		const draft = await ctx.kv.get<CheckoutDraftSnapshot>(draftKey(orderDraftId));
+		if (draft) {
+			assertDraftProvider(draft, "stripe");
+			assertDraftReference(draft, session.id);
+		}
 		const email = session.customer_details?.email;
 		const stripeCustomerId = session.customer;
 		if (email && stripeCustomerId) {
@@ -358,10 +397,6 @@ async function handleCheckoutSessionCompleted(
 				});
 			}
 		}
-		// Load the draft (if still present) so we can clear the buyer's
-		// cart. Under retries the draft may be gone — that's fine, the
-		// cart was already wiped on the first delivery.
-		const draft = await ctx.kv.get<CheckoutDraftSnapshot>(draftKey(orderDraftId));
 		await ctx.kv.delete(draftKey(orderDraftId));
 		const lock = await getLock(ctx, orderDraftId);
 		if (lock) await deleteLock(ctx, orderDraftId);
@@ -441,6 +476,9 @@ async function handleCheckoutSessionCompleted(
 			headers: { "Content-Type": "application/json" },
 		});
 	}
+
+	assertDraftProvider(snapshot, "stripe");
+	assertDraftReference(snapshot, session.id);
 
 	// Merge session-collected contact into the cart snapshot. Stripe is
 	// canonical here — a customer who typed a different email/address
@@ -570,11 +608,7 @@ async function handleCheckoutSessionTerminated(
 	ctx: PluginContext,
 	session: StripeCheckoutSession,
 ): Promise<Response> {
-	const orderDraftId = session.metadata?.orderDraftId;
-	if (orderDraftId) {
-		const lock = await getLock(ctx, orderDraftId);
-		if (lock) await deleteLock(ctx, orderDraftId);
-	}
+	await releaseCheckoutLock(ctx, session.metadata?.orderDraftId, "stripe", session.id);
 	return new Response(JSON.stringify({ received: true }), {
 		status: 200,
 		headers: { "Content-Type": "application/json" },
@@ -585,10 +619,9 @@ async function handlePaymentIntentFailure(
 	ctx: PluginContext,
 	pi: StripePaymentIntent,
 ): Promise<Response> {
-	const orderDraftId = pi.metadata?.orderDraftId;
-	if (orderDraftId) {
-		const lock = await getLock(ctx, orderDraftId);
-		if (lock) await deleteLock(ctx, orderDraftId);
+	// A hosted PaymentIntent event has no session reference. Checkout Session events own its lock.
+	if (pi.metadata?.checkoutMode !== "hosted") {
+		await releaseCheckoutLock(ctx, pi.metadata?.orderDraftId, "stripe", pi.id);
 	}
 	return new Response(JSON.stringify({ received: true }), {
 		status: 200,
@@ -681,6 +714,9 @@ async function handleNormalizedChargeSucceeded(
 			headers: { "Content-Type": "application/json" },
 		});
 	}
+	assertDraftProvider(snapshot, event.providerId);
+	let checkoutReference = event.checkoutReference;
+	if (checkoutReference) assertDraftReference(snapshot, checkoutReference);
 
 	const billingAddr = event.billingAddress ? toCartAddress(event.billingAddress) : null;
 	const shippingAddr = event.shippingAddress ? toCartAddress(event.shippingAddress) : null;
@@ -731,11 +767,22 @@ async function handleNormalizedChargeSucceeded(
 				});
 				throw new ConfirmationFailure("Payment not succeeded at provider");
 			}
+			if (
+				live.checkoutReference &&
+				checkoutReference &&
+				live.checkoutReference !== checkoutReference
+			) {
+				throw new ConfirmationFailure(
+					"Provider verification returned a different checkout reference",
+				);
+			}
+			checkoutReference = live.checkoutReference ?? checkoutReference;
 			if (typeof live.amount === "number") amount = live.amount;
 			if (live.currency) currency = live.currency;
 			if (live.paymentReference) paymentReference = live.paymentReference;
 		}
 	}
+	assertDraftReference(snapshot, checkoutReference ?? event.paymentReference);
 
 	const { order, duplicate } = await createOrderFromPaymentIntent(ctx, {
 		paymentIntent: {
@@ -748,7 +795,7 @@ async function handleNormalizedChargeSucceeded(
 			metadata: {
 				orderDraftId: event.orderDraftId,
 				providerId: event.providerId,
-				...(event.checkoutReference ? { checkoutReference: event.checkoutReference } : {}),
+				...(checkoutReference ? { checkoutReference } : {}),
 			},
 		},
 		cartSnapshot: cart,
@@ -777,10 +824,12 @@ async function handleNormalizedChargeFailed(
 	ctx: PluginContext,
 	event: Extract<NormalizedPaymentEvent, { type: "charge.failed" }>,
 ): Promise<Response> {
-	if (event.orderDraftId) {
-		const lock = await getLock(ctx, event.orderDraftId);
-		if (lock) await deleteLock(ctx, event.orderDraftId);
-	}
+	await releaseCheckoutLock(
+		ctx,
+		event.orderDraftId,
+		event.providerId,
+		event.checkoutReference ?? event.paymentReference,
+	);
 	return new Response(JSON.stringify({ received: true }), {
 		status: 200,
 		headers: { "Content-Type": "application/json" },
@@ -857,6 +906,13 @@ export const webhookRoutes = {
 			}
 
 			const normalized = provider.parseWebhookEvent(payload);
+			if ("providerId" in normalized && normalized.providerId !== provider.id) {
+				const kind = normalized.type === "refund.updated" ? "Refund" : "Payment";
+				return new Response(JSON.stringify({ error: `${kind} event from another provider` }), {
+					status: 400,
+					headers: { "Content-Type": "application/json" },
+				});
+			}
 			if (
 				provider.id === "stripe" &&
 				normalized.type === "unhandled" &&
@@ -897,12 +953,6 @@ export const webhookRoutes = {
 						return await handleNormalizedChargeFailed(ctx, normalized);
 					}
 					if (normalized.type === "refund.updated") {
-						if (normalized.providerId !== provider.id) {
-							return new Response(JSON.stringify({ error: "Refund event from another provider" }), {
-								status: 400,
-								headers: { "Content-Type": "application/json" },
-							});
-						}
 						const outcome = await applyProviderRefundUpdate(ctx, {
 							providerId: provider.id,
 							providerRefundId: normalized.providerRefundId,
