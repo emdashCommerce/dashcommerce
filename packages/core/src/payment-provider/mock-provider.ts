@@ -116,7 +116,7 @@ export function createMockPaymentProvider(
 			const providerEventId = event.id;
 			const paymentReference = event.paymentReference ?? "mock_pay_ref";
 			const checkoutReference =
-				event.checkoutReference ?? `mock_cs_${event.orderDraftId ?? "draft"}`;
+				event.checkoutReference ?? `mock_ref_${event.orderDraftId ?? "draft"}`;
 
 			if (event.type === "charge.succeeded") {
 				if (!providerEventId) {

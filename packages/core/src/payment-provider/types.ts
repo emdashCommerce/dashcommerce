@@ -345,6 +345,8 @@ export interface ConnectionCheckResult {
 export interface PaymentStatusResult {
 	status: "pending" | "succeeded" | "failed";
 	paymentReference?: string;
+	/** The checkout reference reported by the provider's verification API. */
+	checkoutReference?: string;
 	amount?: number;
 	currency?: string;
 	reason?: string;
