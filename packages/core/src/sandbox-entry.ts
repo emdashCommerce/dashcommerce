@@ -34,6 +34,9 @@ import {
 	type PluginContext,
 	type PluginDescriptor,
 	type PluginRoute,
+	type PluginRouteMethod,
+	type PluginRouteRequest,
+	type PluginRouteResponseMode,
 	type PortableTextBlockConfig,
 	type RouteContext,
 } from "emdash";
@@ -73,6 +76,9 @@ const DEFAULT_ALLOWED_HOSTS = ["api.stripe.com", "files.stripe.com"];
  */
 type CommerceRouteEntry = {
 	public?: boolean;
+	methods?: PluginRouteMethod[];
+	request?: PluginRouteRequest;
+	response?: PluginRouteResponseMode;
 	input?: PluginRoute["input"];
 	handler: (routeCtx: RouteContext, ctx: PluginContext) => Promise<unknown>;
 };
@@ -114,6 +120,9 @@ export function toNativeRoutes(
 	for (const [name, route] of Object.entries(routes)) {
 		out[name] = {
 			public: route.public,
+			methods: route.methods,
+			request: route.request,
+			response: route.response,
 			input: route.input,
 			handler: (ctx) => route.handler(ctx, ctx),
 		};
