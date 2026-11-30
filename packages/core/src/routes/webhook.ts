@@ -855,6 +855,7 @@ async function handleNormalizedChargeSucceeded(
 	let currency = event.currency;
 	let paymentReference = event.paymentReference;
 	let subscription = event.subscription;
+	let checkoutReference = event.checkoutReference;
 
 	if (provider.getPaymentStatus) {
 		const creds = await loadPaymentProviderCredentials(ctx.kv, provider.id);
@@ -863,9 +864,10 @@ async function handleNormalizedChargeSucceeded(
 			try {
 				live = await provider.getPaymentStatus(ctx, event.paymentReference, creds);
 			} catch (err) {
-				throw new RetryableWebhookError(
-					`Provider status check failed: ${err instanceof Error ? err.message : String(err)}`,
-				);
+				const message = `Provider status check failed: ${err instanceof Error ? err.message : String(err)}`;
+				throw event.orderDraftId
+					? new ConfirmationFailure(message)
+					: new RetryableWebhookError(message);
 			}
 			if (live.status !== "succeeded") {
 				ctx.log.error("Provider retrieve did not confirm a succeeded payment", {
@@ -874,8 +876,20 @@ async function handleNormalizedChargeSucceeded(
 					status: live.status,
 					reason: live.reason,
 				});
-				throw new RetryableWebhookError("Payment not succeeded at provider");
+				throw event.orderDraftId
+					? new ConfirmationFailure("Payment not succeeded at provider")
+					: new RetryableWebhookError("Payment not succeeded at provider");
 			}
+			if (
+				live.checkoutReference &&
+				checkoutReference &&
+				live.checkoutReference !== checkoutReference
+			) {
+				throw new ConfirmationFailure(
+					"Provider verification returned a different checkout reference",
+				);
+			}
+			checkoutReference = live.checkoutReference ?? checkoutReference;
 			if (typeof live.amount === "number") amount = live.amount;
 			if (live.currency) currency = live.currency;
 			if (live.paymentReference) paymentReference = live.paymentReference;
@@ -965,7 +979,6 @@ async function handleNormalizedChargeSucceeded(
 		});
 	}
 	assertDraftProvider(snapshot, event.providerId);
-	let checkoutReference = event.checkoutReference;
 	if (checkoutReference) assertDraftReference(snapshot, checkoutReference);
 
 	const billingAddr = event.billingAddress ? toCartAddress(event.billingAddress) : null;
@@ -993,41 +1006,6 @@ async function handleNormalizedChargeSucceeded(
 		}
 	}
 
-	if (provider.getPaymentStatus) {
-		const creds = await loadPaymentProviderCredentials(ctx.kv, provider.id);
-		if (creds) {
-			let live: Awaited<ReturnType<NonNullable<typeof provider.getPaymentStatus>>>;
-			try {
-				live = await provider.getPaymentStatus(ctx, event.paymentReference, creds);
-			} catch (err) {
-				throw new ConfirmationFailure(
-					`Provider status check failed: ${err instanceof Error ? err.message : String(err)}`,
-				);
-			}
-			if (live.status !== "succeeded") {
-				ctx.log.error("Provider retrieve did not confirm a succeeded payment", {
-					providerId: provider.id,
-					paymentReference: event.paymentReference,
-					status: live.status,
-					reason: live.reason,
-				});
-				throw new ConfirmationFailure("Payment not succeeded at provider");
-			}
-			if (
-				live.checkoutReference &&
-				checkoutReference &&
-				live.checkoutReference !== checkoutReference
-			) {
-				throw new ConfirmationFailure(
-					"Provider verification returned a different checkout reference",
-				);
-			}
-			checkoutReference = live.checkoutReference ?? checkoutReference;
-			if (typeof live.amount === "number") amount = live.amount;
-			if (live.currency) currency = live.currency;
-			if (live.paymentReference) paymentReference = live.paymentReference;
-		}
-	}
 	assertDraftReference(snapshot, checkoutReference ?? event.paymentReference);
 	const { order, duplicate } = await createOrderFromPaymentIntent(ctx, {
 		paymentIntent: {
