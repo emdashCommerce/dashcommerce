@@ -8,9 +8,9 @@
 
 import { afterEach, describe, expect, it } from "bun:test";
 import {
-	createMockPaymentProvider,
 	type PaymentProvider,
 	type PaymentStatusResult,
+	createMockPaymentProvider,
 	registerPaymentProvider,
 	resetPaymentProviders,
 } from "../src/payment-provider";
@@ -89,7 +89,7 @@ describe("webhook retry after a failed confirmation", () => {
 
 	it("still skips an exact repeat once the event was processed", async () => {
 		registerPaymentProvider(scriptedProvider([paid]), { override: true });
-		const { ctx, getCol } = makeRouteContext(mockSettings);
+		const { ctx, getCol, logs } = makeRouteContext(mockSettings);
 		const draftId = await startCheckout(ctx, "sess_repeat");
 		const payload = chargeSucceeded(draftId);
 
@@ -97,6 +97,14 @@ describe("webhook retry after a failed confirmation", () => {
 		const repeat = await deliverWebhook(ctx, payload, headers);
 		expect(((await repeat.json()) as { duplicate?: boolean }).duplicate).toBe(true);
 		expect(getCol("orders").size).toBe(1);
+		// The log names the provider that sent the event, not Stripe.
+		expect(logs).toContainEqual(
+			expect.objectContaining({
+				level: "info",
+				msg: "Webhook deduped",
+				meta: expect.objectContaining({ providerId: "mock", type: "charge.succeeded" }),
+			}),
+		);
 	});
 
 	it("keeps the record for failures other than confirmation, as before", async () => {
@@ -133,16 +141,22 @@ describe("Stripe: retry after a failed PaymentIntent retrieve", () => {
 		return `t=${t},v1=${Array.from(mac, (b) => b.toString(16).padStart(2, "0")).join("")}`;
 	}
 
-	it("processes Stripe's retry of checkout.session.completed", async () => {
-		registerPaymentProvider(scriptedProvider([paid]), { override: true });
+	it("processes Stripe's retry only for the matching Checkout Session", async () => {
 		let piCalls = 0;
 		const { ctx, getCol } = makeRouteContext(
 			{
-				...mockSettings,
+				"settings:paymentProvider": "stripe",
+				"settings:checkoutMode": "hosted",
 				"settings:stripeSecretKey": "sk_test_1234567890abcdef",
 				"settings:stripeWebhookSecret": whsec,
 			},
 			async (url) => {
+				if (url === "https://api.stripe.com/v1/checkout/sessions") {
+					return Response.json({
+						id: "cs_retry",
+						url: "https://checkout.stripe.com/c/pay/cs_retry",
+					});
+				}
 				if (!url.startsWith("https://api.stripe.com/v1/payment_intents/pi_retry")) {
 					throw new Error(`Unexpected Stripe call: ${url}`);
 				}
@@ -167,7 +181,7 @@ describe("Stripe: retry after a failed PaymentIntent retrieve", () => {
 			},
 		);
 		const draftId = await startCheckout(ctx, "sess_stripe_retry");
-		const payload = JSON.stringify({
+		const event = {
 			id: "evt_stripe_retry",
 			type: "checkout.session.completed",
 			data: {
@@ -186,13 +200,25 @@ describe("Stripe: retry after a failed PaymentIntent retrieve", () => {
 					},
 				},
 			},
+		};
+		const mismatch = JSON.stringify({
+			...event,
+			data: { object: { ...event.data.object, id: "cs_another_checkout" } },
 		});
+		const rejected = await deliverWebhook(ctx, mismatch, {
+			"stripe-signature": await stripeSignature(mismatch),
+		});
+		expect(rejected.status).toBe(500);
+		expect(piCalls).toBe(0);
+		expect(getCol("orders").size).toBe(0);
 
+		const payload = JSON.stringify(event);
 		const first = await deliverWebhook(ctx, payload, {
 			"stripe-signature": await stripeSignature(payload),
 		});
 		expect(first.status).toBeGreaterThanOrEqual(500);
 		expect(getCol("orders").size).toBe(0);
+		expect(piCalls).toBe(1);
 
 		const retry = await deliverWebhook(ctx, payload, {
 			"stripe-signature": await stripeSignature(payload),
@@ -200,5 +226,6 @@ describe("Stripe: retry after a failed PaymentIntent retrieve", () => {
 		expect(retry.status).toBe(200);
 		expect(((await retry.json()) as { duplicate?: boolean }).duplicate).not.toBe(true);
 		expect(getCol("orders").size).toBe(1);
+		expect(piCalls).toBe(2);
 	});
 });
