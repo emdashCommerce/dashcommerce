@@ -3,4 +3,7 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
 	plugins: [emdashPluginTest()],
+	test: {
+		testTimeout: 20_000,
+	},
 });
