@@ -27,6 +27,7 @@ import {
 	type PaymentProviderSplitAllocation,
 	loadPaymentProviderCredentials,
 	providerCheckoutStyles,
+	requirePaymentProvider,
 	resolveProvider,
 	unsupportedHostedCheckoutFeatures,
 } from "../payment-provider";
@@ -444,6 +445,7 @@ export const checkoutRoutes = {
 			const input = (routeCtx.input ?? {}) as {
 				notes?: string;
 				customerEmail?: string;
+				providerId?: string;
 			};
 
 			const { sessionId } = resolveSessionId(routeCtx.request);
@@ -455,7 +457,11 @@ export const checkoutRoutes = {
 				});
 			}
 
-			const provider = await resolveProvider(ctx.kv);
+			const requestedProviderId =
+				typeof input.providerId === "string" ? input.providerId.trim() : "";
+			const provider = requestedProviderId
+				? requirePaymentProvider(requestedProviderId)
+				: await resolveProvider(ctx.kv);
 			const checkoutMode =
 				(await ctx.kv.get<CheckoutMode>("settings:checkoutMode")) ?? DEFAULT_CHECKOUT_MODE;
 			// For providers other than Stripe, "embedded" means on-page checkout
