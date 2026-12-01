@@ -58,9 +58,21 @@ export function makeRouteContext(
 		}
 		return col;
 	};
-	const uniqueIndexes = (name: string): string[] =>
-		(DASHCOMMERCE_STORAGE as Record<string, { uniqueIndexes?: string[] }>)[name]?.uniqueIndexes ??
-		[];
+	type Declared = { indexes?: Array<string | string[]>; uniqueIndexes?: string[] };
+	const declared = (name: string): Declared | undefined =>
+		(DASHCOMMERCE_STORAGE as Record<string, Declared>)[name];
+	const uniqueIndexes = (name: string): string[] => declared(name)?.uniqueIndexes ?? [];
+	/** EmDash refuses a `where` or `orderBy` on a field the collection doesn't index. */
+	const assertIndexed = (name: string, fields: Row, verb = "query on"): void => {
+		const decl = declared(name);
+		if (!decl) return;
+		const indexed = new Set([...(decl.indexes ?? []).flat(), ...(decl.uniqueIndexes ?? [])]);
+		for (const field of Object.keys(fields)) {
+			if (!indexed.has(field)) {
+				throw new Error(`Cannot ${verb} non-indexed field '${field}'.`);
+			}
+		}
+	};
 
 	const storageVersions = new Map<string, ReturnType<typeof versionedMap<Row>>>();
 	const storage = new Proxy(
@@ -92,16 +104,22 @@ export function makeRouteContext(
 					async delete(id: string) {
 						col.delete(id);
 					},
-					async query(opts?: { where?: Row; limit?: number }) {
+					async query(opts?: { where?: Row; orderBy?: Row; limit?: number }) {
 						const all = Array.from(col.entries()).map(([id, data]) => ({ id, data }));
 						const where = opts?.where;
+						if (where) assertIndexed(prop, where);
+						if (opts?.orderBy) assertIndexed(prop, opts.orderBy, "order by");
 						const items = where
 							? all.filter((item) => Object.entries(where).every(([k, v]) => item.data[k] === v))
 							: all;
 						return { items, hasMore: false };
 					},
-					async count() {
-						return col.size;
+					async count(where?: Row) {
+						if (!where) return col.size;
+						assertIndexed(prop, where);
+						return [...col.values()].filter((data) =>
+							Object.entries(where).every(([k, v]) => data[k] === v),
+						).length;
 					},
 				};
 			},
