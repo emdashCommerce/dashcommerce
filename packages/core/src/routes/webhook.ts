@@ -51,9 +51,14 @@ import type { StripeAccount, StripePayout } from "../stripe/connect";
 import type { StripePaymentIntent } from "../stripe/payment-intents";
 import { retrievePaymentIntent } from "../stripe/payment-intents";
 import type { StripeRefund } from "../stripe/refunds";
-import type { StripeInvoice, StripeSubscription } from "../stripe/subscriptions";
+import {
+	type StripeInvoice,
+	type StripeSubscription,
+	invoicePaymentIntentId,
+} from "../stripe/subscriptions";
 import {
 	findSubscription,
+	linkFirstPeriodOrder,
 	subsStore,
 	upsertFromStripe,
 	upsertInvoiceFromStripe,
@@ -322,6 +327,51 @@ function addressFromSession(
 	};
 }
 
+/**
+ * The cart snapshot with the contact details the Stripe session collected.
+ * Stripe is canonical here: a customer who typed a different email or
+ * address on Stripe's page overrides the partial we captured pre-redirect.
+ * Returns `null` when neither a billing nor a shipping address is known.
+ */
+function cartWithSessionDetails(
+	snapshotCart: CartState,
+	session: StripeCheckoutSession,
+): CartState | null {
+	const shippingAddr = addressFromSession(
+		session.shipping_details?.name ?? session.customer_details?.name,
+		session.shipping_details?.address ?? session.customer_details?.address,
+		session.shipping_details?.phone ?? session.customer_details?.phone,
+	);
+	const billingAddr = addressFromSession(
+		session.customer_details?.name,
+		session.customer_details?.address,
+		session.customer_details?.phone,
+	);
+
+	const cart: CartState = {
+		...snapshotCart,
+		...(session.customer_details?.email ? { customerEmail: session.customer_details.email } : {}),
+		...(shippingAddr ? { shippingAddress: shippingAddr } : {}),
+		...(billingAddr
+			? { billingAddress: billingAddr }
+			: shippingAddr
+				? { billingAddress: shippingAddr }
+				: {}),
+	};
+
+	// Digital-only carts legitimately have no shipping address; fall back
+	// to the billing address for the shipping slot so the order-creation
+	// precondition holds.
+	if (cart.billingAddress && !cart.shippingAddress) {
+		cart.shippingAddress = cart.billingAddress;
+	} else if (cart.shippingAddress && !cart.billingAddress) {
+		cart.billingAddress = cart.shippingAddress;
+	} else if (!cart.billingAddress && !cart.shippingAddress) {
+		return null;
+	}
+	return cart;
+}
+
 async function loadStripeClient(ctx: PluginContext): Promise<StripeClientOptions | null> {
 	const secret = await ctx.kv.get<string>("settings:stripeSecretKey");
 	if (!secret) return null;
@@ -382,6 +432,195 @@ async function linkStripeCustomer(
 }
 
 /**
+ * The order a free trial creates: the items, nothing charged. A trial
+ * discount covers the items, and shipping and tax start with the first paid
+ * period, so the order's total is 0 and matches what was paid.
+ */
+function trialCart(cart: CartState): CartState {
+	const cc = cart.currency;
+	return {
+		...cart,
+		coupons: [],
+		discountTotal: cart.subtotal,
+		shippingTotal: money(cc, 0),
+		...(cart.shippingMethod
+			? { shippingMethod: { ...cart.shippingMethod, amount: money(cc, 0) } }
+			: {}),
+		taxLines: [],
+		taxTotal: money(cc, 0),
+		total: money(cc, 0),
+	};
+}
+
+/**
+ * Store the PaymentIntent that paid the first invoice as the order's payment
+ * reference, so the admin can refund it (Stripe refuses a refund against the
+ * subscription id). The order stays keyed on the subscription id. A failure
+ * here leaves the order as it was: it's already paid.
+ */
+async function recordFirstInvoicePayment(
+	ctx: PluginContext,
+	order: Order,
+	session: StripeCheckoutSession,
+	stripeSubscriptionId: string,
+): Promise<Order> {
+	if (
+		!session.invoice ||
+		(order.paymentReference && order.paymentReference !== stripeSubscriptionId)
+	) {
+		return order;
+	}
+	try {
+		const client = await loadStripeClient(ctx);
+		if (!client) return order;
+		const paymentIntentId = await invoicePaymentIntentId(ctx, session.invoice, client);
+		if (!paymentIntentId) return order;
+		const updated: Order = {
+			...order,
+			paymentReference: paymentIntentId,
+			updatedAt: new Date().toISOString(),
+		};
+		await (ctx.storage as unknown as { orders: StorageCollection<Order> }).orders.put(
+			order.id,
+			updated,
+		);
+		return updated;
+	} catch (err) {
+		ctx.log.warn("Could not record the payment of a subscription's first invoice", {
+			orderId: order.id,
+			invoiceId: session.invoice,
+			error: err instanceof Error ? err.message : String(err),
+		});
+		return order;
+	}
+}
+
+/**
+ * A paid Stripe subscription checkout, or a free trial: create the
+ * first-period order so the thank-you page confirms it, decrement stock and
+ * release the lock through the same `createOrderFromPaymentIntent` path as
+ * every other order. A trial's order is for 0 (see {@link trialCart}).
+ *
+ * The order is keyed on the Stripe subscription id: one checkout, one
+ * subscription, one first-period order. Retries find the order by it, and
+ * `customer.subscription.*` uses it to link the order when that event
+ * lands second. `invoice.paid` and `payment_intent.succeeded` never create
+ * an order for a subscription invoice, so they cannot add a second one.
+ * Refunds use the first invoice's PaymentIntent, recorded once the order
+ * exists (see {@link recordFirstInvoicePayment}).
+ */
+async function handlePaidSubscriptionSession(
+	ctx: PluginContext,
+	session: StripeCheckoutSession,
+	orderDraftId: string,
+	stripeSubscriptionId: string,
+	options: { trial?: boolean } = {},
+): Promise<Response> {
+	let trial = options.trial === true;
+	let order = await findOrderByPaymentIntent(ctx, stripeSubscriptionId);
+	let duplicate = order !== null;
+	if (!order) {
+		const snapshot = await ctx.kv.get<CheckoutDraftSnapshot>(draftKey(orderDraftId));
+		if (!snapshot) {
+			ctx.log.error("No cart snapshot for subscription checkout.session.completed", {
+				orderDraftId,
+				sessionId: session.id,
+			});
+			return new Response(JSON.stringify({ error: "Missing draft snapshot" }), {
+				status: 500,
+				headers: { "Content-Type": "application/json" },
+			});
+		}
+		assertDraftProvider(snapshot, "stripe");
+		assertDraftReference(snapshot, session.id);
+		const withDetails = cartWithSessionDetails(snapshot.cart, session);
+		// Stripe reports a trial that collected a card as "paid" with an
+		// amount of 0. Nothing paid for a cart that costs something is a
+		// trial; a cart a coupon makes free costs 0 and stays as it is.
+		trial = trial || (session.amount_total === 0 && (withDetails?.total.amount ?? 0) > 0);
+		const cart = withDetails && trial ? trialCart(withDetails) : withDetails;
+		if (!cart) {
+			ctx.log.error("Stripe subscription session completed without any usable address", {
+				sessionId: session.id,
+				orderDraftId,
+			});
+			return new Response(JSON.stringify({ error: "Session missing address" }), {
+				status: 500,
+				headers: { "Content-Type": "application/json" },
+			});
+		}
+		const amount = trial ? 0 : (session.amount_total ?? cart.total.amount);
+		try {
+			({ order, duplicate } = await createOrderFromPaymentIntent(ctx, {
+				paymentIntent: {
+					id: stripeSubscriptionId,
+					amount,
+					amount_received: amount,
+					currency: (session.currency ?? cart.currency).toLowerCase(),
+					status: "succeeded",
+					...(session.customer ? { customer: session.customer } : {}),
+					metadata: { orderDraftId, providerId: "stripe", checkoutReference: session.id },
+				},
+				cartSnapshot: cart,
+				orderDraftId,
+			}));
+		} catch (err) {
+			// A concurrent delivery may have stored the order: treat that as
+			// idempotent success, like the payment-mode path below.
+			const recovered = await findOrderByPaymentIntent(ctx, stripeSubscriptionId);
+			if (!recovered) throw err;
+			ctx.log.warn("Subscription checkout recovered existing order after error", {
+				orderId: recovered.id,
+				stripeSubscriptionId,
+				error: err instanceof Error ? err.message : String(err),
+			});
+			order = recovered;
+			duplicate = true;
+		}
+		if (!duplicate) {
+			await ctx.kv.delete(draftKey(orderDraftId));
+			try {
+				await clearCart(ctx, cart.sessionId);
+			} catch (err) {
+				ctx.log.warn("Failed to clear cart after subscription checkout", {
+					sessionId: cart.sessionId,
+					error: err instanceof Error ? err.message : String(err),
+				});
+			}
+		}
+	}
+
+	if (!trial && session.amount_total !== 0) {
+		order = await recordFirstInvoicePayment(ctx, order, session, stripeSubscriptionId);
+	}
+
+	// `customer.subscription.created` may have landed first. A failure here
+	// must not fail the order: the payment is captured.
+	try {
+		const local = await findSubscription(ctx, stripeSubscriptionId);
+		if (local) await linkFirstPeriodOrder(ctx, order, local);
+	} catch (err) {
+		ctx.log.error("Could not link the Stripe subscription to its first order", {
+			orderId: order.id,
+			stripeSubscriptionId,
+			error: err instanceof Error ? err.message : String(err),
+		});
+	}
+
+	return new Response(
+		JSON.stringify({
+			received: true,
+			kind: "subscription",
+			...(duplicate ? { duplicate: true } : {}),
+			orderId: order.id,
+			orderNumber: order.orderNumber,
+			stripeSubscriptionId,
+		}),
+		{ status: 200, headers: { "Content-Type": "application/json" } },
+	);
+}
+
+/**
  * `checkout.session.completed` — authoritative for hosted-mode orders.
  *
  * Merges the address Stripe collected onto our cart snapshot, then
@@ -389,9 +628,9 @@ async function linkStripeCustomer(
  * embedded flow. The PI itself is fetched via the API (the event only
  * carries the id).
  *
- * Subscription-mode sessions are ignored here for Pass 1 — subscription
- * creation flows through `customer.subscription.*` events handled
- * elsewhere. When Pass 2 wires subscription line_items we revisit.
+ * A paid subscription-mode session creates the first-period order (see
+ * {@link handlePaidSubscriptionSession}); the subscription row itself
+ * comes from `customer.subscription.*` events.
  */
 async function handleCheckoutSessionCompleted(
 	ctx: PluginContext,
@@ -408,10 +647,23 @@ async function handleCheckoutSessionCompleted(
 		});
 	}
 
-	// Subscription mode: Stripe creates the Subscription object itself
-	// and will fire `customer.subscription.created` immediately after.
-	// We don't create an order here (subscriptions are tracked
-	// separately), but we do:
+	// Subscription mode: Stripe creates the Subscription object itself and
+	// fires `customer.subscription.created`, in no guaranteed order with
+	// this event. A paid session creates the first-period order so the
+	// thank-you page can confirm it, like a payment-mode session; a free
+	// trial (nothing to pay yet) creates an order for 0.
+	if (
+		session.mode === "subscription" &&
+		session.subscription &&
+		(session.payment_status === "paid" || session.payment_status === "no_payment_required")
+	) {
+		return handlePaidSubscriptionSession(ctx, session, orderDraftId, session.subscription, {
+			trial: session.payment_status === "no_payment_required",
+		});
+	}
+
+	// A subscription session that isn't paid yet (an async payment method
+	// still settling) has no order. We do:
 	//   - Link the Stripe Customer id to the local customer row so the
 	//     sub-created webhook can find the customer (it queries by
 	//     stripeCustomerId).
@@ -517,49 +769,16 @@ async function handleCheckoutSessionCompleted(
 	assertDraftProvider(snapshot, "stripe");
 	assertDraftReference(snapshot, session.id);
 
-	// Merge session-collected contact into the cart snapshot. Stripe is
-	// canonical here — a customer who typed a different email/address
-	// on Stripe's page overrides the partial we captured pre-redirect.
-	const shippingAddr = addressFromSession(
-		session.shipping_details?.name ?? session.customer_details?.name,
-		session.shipping_details?.address ?? session.customer_details?.address,
-		session.shipping_details?.phone ?? session.customer_details?.phone,
-	);
-	const billingAddr = addressFromSession(
-		session.customer_details?.name,
-		session.customer_details?.address,
-		session.customer_details?.phone,
-	);
-
-	const cart: CartState = {
-		...snapshot.cart,
-		...(session.customer_details?.email ? { customerEmail: session.customer_details.email } : {}),
-		...(shippingAddr ? { shippingAddress: shippingAddr } : {}),
-		...(billingAddr
-			? { billingAddress: billingAddr }
-			: shippingAddr
-				? { billingAddress: shippingAddr }
-				: {}),
-	};
-
-	if (!cart.billingAddress || !cart.shippingAddress) {
-		// Digital-only carts legitimately have no shipping address;
-		// fall back to the billing address for the shipping slot so the
-		// downstream order-creation precondition holds.
-		if (cart.billingAddress && !cart.shippingAddress) {
-			cart.shippingAddress = cart.billingAddress;
-		} else if (cart.shippingAddress && !cart.billingAddress) {
-			cart.billingAddress = cart.shippingAddress;
-		} else {
-			ctx.log.error("Stripe session completed without any usable address", {
-				sessionId: session.id,
-				orderDraftId,
-			});
-			return new Response(JSON.stringify({ error: "Session missing address" }), {
-				status: 500,
-				headers: { "Content-Type": "application/json" },
-			});
-		}
+	const cart = cartWithSessionDetails(snapshot.cart, session);
+	if (!cart) {
+		ctx.log.error("Stripe session completed without any usable address", {
+			sessionId: session.id,
+			orderDraftId,
+		});
+		return new Response(JSON.stringify({ error: "Session missing address" }), {
+			status: 500,
+			headers: { "Content-Type": "application/json" },
+		});
 	}
 
 	// Retrieve the full PI so `createOrderFromPaymentIntent` has the
@@ -1351,12 +1570,18 @@ export const webhookRoutes = {
 					case "customer.subscription.created":
 					case "customer.subscription.updated":
 					case "customer.subscription.resumed":
-					case "customer.subscription.paused":
-						await upsertFromStripe(ctx, event.data.object as StripeSubscription);
+					case "customer.subscription.paused": {
+						const stripeSub = event.data.object as StripeSubscription;
+						const local = await upsertFromStripe(ctx, stripeSub);
+						// A first-period order created before this event (see
+						// handlePaidSubscriptionSession) is keyed on the subscription id.
+						const firstOrder = await findOrderByPaymentIntent(ctx, stripeSub.id);
+						if (firstOrder) await linkFirstPeriodOrder(ctx, firstOrder, local);
 						return new Response(JSON.stringify({ received: true }), {
 							status: 200,
 							headers: { "Content-Type": "application/json" },
 						});
+					}
 					case "customer.subscription.deleted": {
 						const sub = event.data.object as StripeSubscription;
 						const local = await findSubscription(ctx, sub.id);

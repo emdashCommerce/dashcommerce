@@ -1,0 +1,5 @@
+---
+"@dashcommerce/core": patch
+---
+
+Confirm Stripe subscription checkouts on the thank-you page. A paid subscription-mode `checkout.session.completed` now creates the first-period order (stock, coupon usage, lock release, receipt and download grants as for any order) and links it to the subscription whichever webhook lands first. Before, the page said "We couldn't confirm your payment" after every Stripe subscription checkout, because no order existed and the draft had been deleted. Webhook retries and `invoice.paid` / `payment_intent.succeeded` for the first invoice never add a second order. The first order records the PaymentIntent that paid the first invoice, so it can be refunded from the admin. A free-trial checkout creates an order for 0 (the items, a trial discount, no shipping or tax yet), including when Stripe reports it as paid with an amount of 0. A `customer.subscription.*` event that arrived before the customer was known no longer leaves the subscription's customer blank: the next event, or the checkout session, fills it in.
