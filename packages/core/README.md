@@ -145,6 +145,20 @@ POST   /reviews/item                      Submit a review (moderation queue)
 GET    /config-check                      Read-only health check (Stripe keys present, etc.)
 ```
 
+### Native checkout with precalculated tax
+
+A trusted integration that has already calculated tax can import
+`withPrecalculatedTax` from `@dashcommerce/core/sandbox`. After verifying the
+cart belongs to the integration, wrap the route context before calling each
+cart mutation and checkout handler. DashCommerce uses the supplied line
+prices without adding its store-wide tax. Apply the wrapper to every
+relevant cart read and write to keep the displayed and charged totals
+consistent.
+
+The wrapper is request-scoped. It does not change stored tax settings or
+accept a flag from storefront requests. DashCommerce still validates and
+reprices the cart, binds the exact total to the draft, and settles the order.
+
 ### Admin-gated routes
 
 Same prefix, gated by emdash's admin auth:

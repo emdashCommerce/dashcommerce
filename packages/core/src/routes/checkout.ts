@@ -1,3 +1,4 @@
+import { readPricingPolicy } from "../cart/pricing-policy";
 /**
  * Public checkout routes.
  *
@@ -46,7 +47,6 @@ import {
 } from "../stripe/checkout-sessions";
 import type { StripeClientOptions } from "../stripe/client";
 import { createPaymentIntent } from "../stripe/payment-intents";
-import { loadTableTaxResolver } from "../tax/rates";
 import type { CartLineItem, CartState, StockLockEntry } from "../types";
 import { randomId } from "../util/ids";
 import { getPublicSiteUrl } from "../util/site-url";
@@ -57,19 +57,6 @@ import { resolveSessionId } from "./cart";
 const DRAFT_PREFIX = "draft:";
 const DRAFT_TTL_MS = 15 * 60 * 1000;
 const LOCK_TTL_MS = 15 * 60 * 1000;
-
-async function readPricingPolicy(ctx: PluginContext): Promise<PricingPolicy> {
-	const mode = (await ctx.kv.get<string>("settings:taxMode")) ?? "flat";
-	const pct = (await ctx.kv.get<number>("settings:flatTaxRatePercent")) ?? 0;
-	const onShipping = (await ctx.kv.get<boolean>("settings:taxAppliesToShipping")) ?? false;
-	const policy: PricingPolicy = {
-		taxMode: mode === "table" ? "table" : mode === "stripe_tax" ? "stripe_tax" : "flat",
-		taxAppliesToShipping: onShipping,
-	};
-	if (policy.taxMode === "flat") policy.flatTaxPercent = pct;
-	if (policy.taxMode === "table") policy.taxResolver = await loadTableTaxResolver(ctx);
-	return policy;
-}
 
 async function loadStripeClient(ctx: PluginContext): Promise<StripeClientOptions | null> {
 	const secret = await ctx.kv.get<string>("settings:stripeSecretKey");

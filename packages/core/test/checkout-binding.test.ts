@@ -8,6 +8,7 @@ import {
 } from "../src/payment-provider";
 import { cartRoutes } from "../src/routes/cart";
 import { type CheckoutDraftSnapshot, checkoutRoutes, draftKey } from "../src/routes/checkout";
+import { ROUTES, toNativeRoutes, withPrecalculatedTax } from "../src/sandbox-entry";
 import {
 	deliverWebhook,
 	makeRouteContext,
@@ -309,5 +310,84 @@ describe("checkout draft binding", () => {
 		const delivery = await deliverWebhook(ctx, JSON.stringify(charge(draftId)), mockHeaders);
 		expect(delivery.status).toBe(200);
 		expect(getCol("orders").size).toBe(1);
+	});
+});
+
+describe("precalculated tax for native checkout integrations", () => {
+	it("keeps the server-priced total through cart and hosted checkout while ordinary carts collect store tax", async () => {
+		const { ctx, kvStore } = makeRouteContext({
+			...settings,
+			"settings:defaultCurrency": "KES",
+			"settings:enabledCurrencies": ["KES"],
+			"settings:taxMode": "flat",
+			"settings:flatTaxRatePercent": 10,
+		});
+		const provider = createMockPaymentProvider();
+		const amounts: number[] = [];
+		registerPaymentProvider({
+			...provider,
+			async initCheckout(credentials, checkout) {
+				amounts.push(checkout.amount);
+				return provider.initCheckout(credentials, checkout);
+			},
+		});
+
+		const routes = toNativeRoutes(ROUTES);
+		const post = async (
+			path: string,
+			session: string,
+			input: Record<string, unknown>,
+			prepriced = false,
+		) => {
+			const context = {
+				...ctx,
+				input,
+				request: new Request(`https://shop.example/${path}`, {
+					method: "POST",
+					headers: { Cookie: `dashcommerce_sid=${session}` },
+				}),
+			} as RouteContext;
+			const response = (await routes[path]!.handler(
+				prepriced ? withPrecalculatedTax(context) : context,
+			)) as Response;
+			if (!response.ok) throw new Error(`${path}: ${response.status} ${await response.text()}`);
+			return response.json();
+		};
+
+		const ticket = ticketCart("fixture");
+		for (const [session, prepriced, amount, tax] of [
+			["quoted", true, 150000, 0],
+			["ordinary", false, 165000, 15000],
+		] as const) {
+			const line = await post(
+				"cart/items",
+				session,
+				{ productId: "prod_ticket", quantity: 1, precalculatedTax: true },
+				prepriced,
+			);
+			expect(line.cart.taxTotal.amount).toBe(tax);
+			const contact = await post(
+				"cart/contact",
+				session,
+				{
+					email: ticket.customerEmail,
+					billingAddress: ticket.billingAddress,
+					shippingAddress: ticket.shippingAddress,
+				},
+				prepriced,
+			);
+			expect(contact.cart.total.amount).toBe(amount);
+			const checkout = await post(
+				"checkout/create-session",
+				session,
+				{ precalculatedTax: true },
+				prepriced,
+			);
+			const draft = await ctx.kv.get<CheckoutDraftSnapshot>(draftKey(checkout.orderDraftId));
+			expect(draft?.cart.taxTotal.amount).toBe(tax);
+			expect(draft?.cart.total.amount).toBe(amount);
+		}
+		expect(amounts).toEqual([150000, 165000]);
+		expect(kvStore.get("settings:flatTaxRatePercent")).toBe(10);
 	});
 });
