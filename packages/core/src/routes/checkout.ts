@@ -1,3 +1,4 @@
+import { readPricingPolicy } from "../cart/pricing-policy";
 /**
  * Public checkout routes.
  *
@@ -47,7 +48,6 @@ import {
 } from "../stripe/checkout-sessions";
 import type { StripeClientOptions } from "../stripe/client";
 import { createPaymentIntent } from "../stripe/payment-intents";
-import { loadTableTaxResolver } from "../tax/rates";
 import type { CartLineItem, CartState, StockLockEntry } from "../types";
 import { randomId } from "../util/ids";
 import { getPublicSiteUrl } from "../util/site-url";
