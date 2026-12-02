@@ -460,14 +460,25 @@ const TRANSACTION_STATUS: Record<string, "pending" | "succeeded" | "failed"> = {
 /**
  * Refund statuses from
  * https://developer.flutterwave.com/docs/payment-operations/refunds.
- * Every `completed*` value is a completed refund; `pending-*` and
- * `processing` are still on their way.
+ * Plain `completed` confirms initiation. Channel-specific completion
+ * statuses confirm disbursement.
  */
 function refundStatus(raw: string | undefined): RefundResult["status"] {
-	const value = raw?.toLowerCase() ?? "";
-	if (value.startsWith("completed")) return "succeeded";
-	if (value === "failed" || value === "declined" || value === "cancelled") return "failed";
-	return "pending";
+	switch (raw?.trim().toLowerCase()) {
+		case "successful":
+		case "completed-bank-transfer":
+		case "completed-momo":
+		case "completed-mpgs":
+		case "completed-offline":
+		case "completed-preauth":
+			return "succeeded";
+		case "failed":
+		case "declined":
+		case "cancelled":
+			return "failed";
+		default:
+			return "pending";
+	}
 }
 
 function isFailedRefund(raw: string | undefined): boolean {
@@ -733,7 +744,7 @@ function refundEvent(payload: Record<string, unknown>): NormalizedPaymentEvent {
 		// stands in for one. Core records it before the handler runs, so a
 		// repeat of the same status is skipped instead of reversing a failed
 		// refund twice. Each status keeps its own id, so `pending` never
-		// blocks the later `completed`.
+		// blocks a later confirmation of disbursement.
 		providerEventId: `refund:${id}:${status}`,
 		providerRefundId: id,
 		status,

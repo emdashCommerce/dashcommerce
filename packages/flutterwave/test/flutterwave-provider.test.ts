@@ -701,15 +701,15 @@ describe("flutterwavePaymentProvider", () => {
 			expect(split.total_merchant_commission).toBe(76.5);
 		});
 
-		it("parses a refund object as Flutterwave really sends it", () => {
+		it("keeps an initiated refund with failed disbursement pending", () => {
 			const event = flutterwavePaymentProvider.parseWebhookEvent(
 				JSON.stringify(fixture("refund-completed.json")),
 			);
 			expect(event.type).toBe("refund.updated");
 			if (event.type !== "refund.updated") throw new Error("expected refund.updated");
 			expect(event.providerRefundId).toBe("115037");
-			expect(event.providerEventId).toBe("refund:115037:succeeded");
-			expect(event.status).toBe("succeeded");
+			expect(event.providerEventId).toBe("refund:115037:pending");
+			expect(event.status).toBe("pending");
 		});
 
 		it("normalises a failed charge", () => {
@@ -745,8 +745,8 @@ describe("flutterwavePaymentProvider", () => {
 			if (event.type !== "refund.updated") throw new Error("expected refund.updated");
 			expect(event.providerId).toBe("flutterwave");
 			expect(event.providerRefundId).toBe("99025");
-			expect(event.providerEventId).toBe("refund:99025:succeeded");
-			expect(event.status).toBe("succeeded");
+			expect(event.providerEventId).toBe("refund:99025:pending");
+			expect(event.status).toBe("pending");
 		});
 
 		it("maps a pending refund and keeps each status a separate event", () => {
@@ -763,6 +763,24 @@ describe("flutterwavePaymentProvider", () => {
 			expect(event.providerEventId).toBe("refund:99025:pending");
 		});
 
+		it.each([
+			"completed-bank-transfer",
+			"completed-momo",
+			"completed-mpgs",
+			"completed-offline",
+			"completed-preauth",
+			"successful",
+		])("accepts %s as confirmation of disbursement", (status) => {
+			const event = flutterwavePaymentProvider.parseWebhookEvent(
+				JSON.stringify({ id: 99025, AmountRefunded: 100, status }),
+			);
+			expect(event).toMatchObject({
+				type: "refund.updated",
+				providerEventId: "refund:99025:succeeded",
+				status: "succeeded",
+			});
+		});
+
 		it("accepts a string refund id and an event wrapper", () => {
 			const bare = flutterwavePaymentProvider.parseWebhookEvent(
 				JSON.stringify({ id: "99025", AmountRefunded: 100, status: "completed" }),
@@ -771,7 +789,10 @@ describe("flutterwavePaymentProvider", () => {
 			expect(bare.providerRefundId).toBe("99025");
 
 			const wrapped = flutterwavePaymentProvider.parseWebhookEvent(
-				JSON.stringify({ event: "refund.completed", data: { id: 99025, status: "completed" } }),
+				JSON.stringify({
+					event: "refund.completed",
+					data: { id: 99025, status: "completed-mpgs" },
+				}),
 			);
 			if (wrapped.type !== "refund.updated") throw new Error("expected refund.updated");
 			expect(wrapped.providerRefundId).toBe("99025");
@@ -929,7 +950,7 @@ describe("flutterwavePaymentProvider", () => {
 			expect(result).toEqual({
 				providerRefundId: "8612",
 				refundRequestId: "refund-req-1",
-				status: "succeeded",
+				status: "pending",
 				amount: 50000,
 				currency: "KES",
 			});

@@ -657,7 +657,7 @@ describe("@dashcommerce/flutterwave through core", () => {
 		expect(flutterwave.refunds).toHaveLength(1);
 		expect(flutterwave.refunds[0]?.transaction_id).toBe(tx.id);
 		expect(flutterwave.refunds[0]?.amount_refunded).toBe(500);
-		expect(refund.status).toBe("succeeded");
+		expect(refund.status).toBe("pending");
 		expect(refund.amount).toBe(50000);
 
 		// A retry with the same request id (say the first response timed out)
@@ -730,7 +730,7 @@ describe("@dashcommerce/flutterwave through core", () => {
 				{ secretKey: SECRET_KEY },
 			);
 			expect(flutterwave.refunds[0]?.amount_refunded).toBe(2_500);
-			expect(refund).toMatchObject({ status: "succeeded", amount: 2_500, currency });
+			expect(refund).toMatchObject({ status: "pending", amount: 2_500, currency });
 		},
 	);
 
@@ -891,27 +891,32 @@ describe("@dashcommerce/flutterwave through core", () => {
 		)) as Response;
 		expect(refundRes.status).toBe(200);
 
-		// Flutterwave's refund create response says "completed", so core stores
-		// the row as succeeded; force it back to pending so the webhook has
-		// something to move.
 		const refunds = getCol("refunds");
 		const refundRow = Array.from(refunds.values())[0] as {
 			status: string;
 			stripeRefundId: string;
 		};
-		refundRow.status = "pending";
+		expect(refundRow.status).toBe("pending");
 
-		const payload = JSON.stringify({
+		const refundEvent = {
 			id: Number(refundRow.stripeRefundId),
 			AmountRefunded: 500,
 			status: "completed",
 			FlwRef: `FLW-MOCK-${tx.id}`,
 			TransactionId: tx.id,
 			createdAt: "2026-11-19T02:00:00.000Z",
-		});
-		const res = await deliverWebhook(ctx, payload, SECRET_HASH);
-		expect(res.status).toBe(200);
-		expect(((await res.json()) as { refund?: string }).refund).toBe("updated");
+		};
+		const initiated = await deliverWebhook(ctx, JSON.stringify(refundEvent), SECRET_HASH);
+		expect(initiated.status).toBe(200);
+		expect((Array.from(refunds.values())[0] as { status: string }).status).toBe("pending");
+
+		const settled = await deliverWebhook(
+			ctx,
+			JSON.stringify({ ...refundEvent, status: "completed-momo" }),
+			SECRET_HASH,
+		);
+		expect(settled.status).toBe(200);
+		expect(((await settled.json()) as { refund?: string }).refund).toBe("updated");
 		expect((Array.from(refunds.values())[0] as { status: string }).status).toBe("succeeded");
 	});
 });
