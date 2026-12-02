@@ -81,6 +81,43 @@ export interface StripeInvoice {
 	hosted_invoice_url?: string | null;
 }
 
+/**
+ * The PaymentIntent that paid an invoice, so an order paid through it can be
+ * refunded. From API version 2025-03-31 an invoice's payments are listed by
+ * `/v1/invoice_payments`; older versions put `payment_intent` on the invoice.
+ * Returns undefined when the invoice has no payment (a free trial).
+ */
+export async function invoicePaymentIntentId(
+	ctx: PluginContext,
+	invoiceId: string,
+	client: StripeClientOptions,
+): Promise<string | undefined> {
+	try {
+		const list = await call<{
+			data?: Array<{
+				status?: string;
+				payment?: { type?: string; payment_intent?: string | null };
+			}>;
+		}>(ctx, {
+			method: "GET",
+			path: "/invoice_payments",
+			params: { invoice: invoiceId, limit: 10 },
+			client,
+		});
+		const payments = (list.data ?? []).filter((p) => p.payment?.payment_intent);
+		const paid = payments.find((p) => p.status === "paid") ?? payments[0];
+		if (paid?.payment?.payment_intent) return paid.payment.payment_intent;
+	} catch {
+		// Older API versions have no invoice payments list; read the invoice.
+	}
+	const invoice = await call<{ payment_intent?: string | null }>(ctx, {
+		method: "GET",
+		path: `/invoices/${encodeURIComponent(invoiceId)}`,
+		client,
+	});
+	return invoice.payment_intent ?? undefined;
+}
+
 export interface StripePrice {
 	id: string;
 	currency: string;
