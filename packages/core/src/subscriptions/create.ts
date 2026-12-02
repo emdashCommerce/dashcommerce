@@ -70,6 +70,17 @@ async function resolveCustomerId(
 	return row ? row.id : null;
 }
 
+/**
+ * Stripe keeps a subscription "active" while its collection is paused, so
+ * a set `pause_collection` is what tells us it is paused.
+ */
+function localStatus(sub: StripeSubscription): SubscriptionStatus {
+	if (sub.pause_collection && (sub.status === "active" || sub.status === "trialing")) {
+		return "paused";
+	}
+	return sub.status as SubscriptionStatus;
+}
+
 export async function upsertFromStripe(
 	ctx: PluginContext,
 	sub: StripeSubscription,
@@ -101,7 +112,7 @@ export async function upsertFromStripe(
 		customerId,
 		productId,
 		...(variantId ? { variantId } : {}),
-		status: sub.status as SubscriptionStatus,
+		status: localStatus(sub),
 		currency,
 		unitAmount: money(currency, price.unit_amount),
 		quantity: item.quantity,
