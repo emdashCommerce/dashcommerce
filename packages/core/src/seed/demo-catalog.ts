@@ -210,7 +210,7 @@ export const DEMO_PRODUCTS: DemoProductEntry[] = [
 			featured: false,
 			is_downloadable: false,
 			is_virtual: false,
-			subscription_config: { interval: "month", interval_count: 1 },
+			subscription_config: { interval: "month", intervalCount: 1 },
 		},
 		taxonomies: {
 			product_category: ["subscriptions"],

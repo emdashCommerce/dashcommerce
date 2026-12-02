@@ -1465,7 +1465,7 @@
 					"is_virtual": false,
 					"subscription_config": {
 						"interval": "month",
-						"interval_count": 1
+						"intervalCount": 1
 					}
 				},
 				"taxonomies": {
