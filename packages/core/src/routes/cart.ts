@@ -1,3 +1,4 @@
+import { readPricingPolicy } from "../cart/pricing-policy";
 /**
  * Cart routes — all public.
  *
@@ -31,7 +32,7 @@
 import type { PluginContext, RouteContext } from "emdash";
 import { randomId } from "../util/ids";
 import { getCart, getOrCreate, save, switchCurrency } from "../cart/store";
-import { recalculate, type PricingPolicy } from "../cart/calculate";
+import { recalculate } from "../cart/calculate";
 import { verifyRestoreToken } from "../abandoned-cart/recover";
 import { resolveDiscount, validateCoupon } from "../coupons/validate";
 import { refreshAppliedCoupons } from "../coupons/refresh";
@@ -99,20 +100,6 @@ export function resolveSessionId(req: Request): { sessionId: string; setCookie?:
 		sessionId,
 		setCookie: `${SID_COOKIE}=${sessionId}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${60 * 60 * 24 * 30}`,
 	};
-}
-
-async function readPricingPolicy(ctx: PluginContext): Promise<PricingPolicy> {
-	const mode = (await ctx.kv.get<string>("settings:taxMode")) ?? "flat";
-	const pct = (await ctx.kv.get<number>("settings:flatTaxRatePercent")) ?? 0;
-	const onShipping = (await ctx.kv.get<boolean>("settings:taxAppliesToShipping")) ?? false;
-	const policy: PricingPolicy = {
-		taxMode: mode === "table" ? "table" : mode === "stripe_tax" ? "stripe_tax" : "flat",
-		taxAppliesToShipping: onShipping,
-	};
-	if (mode === "flat" || mode !== "table") {
-		policy.flatTaxPercent = pct;
-	}
-	return policy;
 }
 
 async function defaultCurrency(ctx: PluginContext): Promise<CurrencyCode> {

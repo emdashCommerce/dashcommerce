@@ -1,3 +1,4 @@
+import { readPricingPolicy } from "../cart/pricing-policy";
 /**
  * Public checkout routes.
  *
@@ -53,18 +54,6 @@ import { resolveSessionId } from "./cart";
 const DRAFT_PREFIX = "draft:";
 const DRAFT_TTL_MS = 15 * 60 * 1000;
 const LOCK_TTL_MS = 15 * 60 * 1000;
-
-async function readPricingPolicy(ctx: PluginContext): Promise<PricingPolicy> {
-	const mode = (await ctx.kv.get<string>("settings:taxMode")) ?? "flat";
-	const pct = (await ctx.kv.get<number>("settings:flatTaxRatePercent")) ?? 0;
-	const onShipping = (await ctx.kv.get<boolean>("settings:taxAppliesToShipping")) ?? false;
-	const policy: PricingPolicy = {
-		taxMode: mode === "table" ? "table" : mode === "stripe_tax" ? "stripe_tax" : "flat",
-		taxAppliesToShipping: onShipping,
-	};
-	if (policy.taxMode === "flat") policy.flatTaxPercent = pct;
-	return policy;
-}
 
 async function loadStripeClient(ctx: PluginContext): Promise<StripeClientOptions | null> {
 	const secret = await ctx.kv.get<string>("settings:stripeSecretKey");

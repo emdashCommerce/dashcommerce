@@ -84,6 +84,8 @@ const HOOKS = {
 	"plugin:activate": { handler: onActivate },
 };
 
+export { withPrecalculatedTax } from "./cart/pricing-policy";
+
 export const ROUTES = {
 	...cartRoutes,
 	...checkoutRoutes,
