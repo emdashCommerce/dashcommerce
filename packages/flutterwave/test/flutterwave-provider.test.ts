@@ -321,6 +321,19 @@ describe("flutterwavePaymentProvider", () => {
 			).rejects.toThrow("Flutterwave did not return a hosted checkout link");
 		});
 
+		it("allows a hosted sandbox link for test credentials only", async () => {
+			const link = "https://checkout-v2.dev-flutterwave.com/v3/hosted/pay/test";
+			const ctx = makeMockRuntimeContext(async () => flutterwaveOk({ link }));
+			expect(
+				await flutterwavePaymentProvider.initCheckout(ctx, checkoutInput(), credentials),
+			).toMatchObject({ redirectUrl: link });
+			await expect(
+				flutterwavePaymentProvider.initCheckout(ctx, checkoutInput(), {
+					secretKey: "FLWSECK-1234567890abcdef-X",
+				}),
+			).rejects.toThrow("unsupported hosted checkout URL");
+		});
+
 		describe("on-page (Flutterwave Inline)", () => {
 			const withPublicKey = { ...credentials, publicKey: "FLWPUBK_TEST-abc123-X" };
 
@@ -835,6 +848,7 @@ describe("flutterwavePaymentProvider", () => {
 			expect(result).toEqual({
 				status: "succeeded",
 				paymentReference: "285959875",
+				checkoutReference: "dc-abc",
 				amount: 150000,
 				currency: "KES",
 				reason: "Approved",
@@ -865,6 +879,24 @@ describe("flutterwavePaymentProvider", () => {
 			expect(result?.status).toBe("failed");
 			expect(result?.amount).toBe(150000);
 			expect(result?.currency).toBe("KES");
+		});
+
+		it("rejects a paid response for a different reference", async () => {
+			const ctx = makeMockRuntimeContext(async () =>
+				flutterwaveOk({
+					id: 1,
+					tx_ref: "dc-other",
+					status: "successful",
+					amount: 10,
+					currency: "NGN",
+				}),
+			);
+			const result = await flutterwavePaymentProvider.getPaymentStatus?.(
+				ctx,
+				"dc-expected",
+				credentials,
+			);
+			expect(result?.status).toBe("failed");
 		});
 
 		it("treats an unknown status as pending, never as paid", async () => {

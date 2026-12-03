@@ -485,7 +485,9 @@ describe("@dashcommerce/flutterwave through core", () => {
 		const tx = flutterwave.transactions.get(txRef);
 		if (!tx) throw new Error("checkout did not register a transaction");
 
-		const payload = chargeCompleted(txRef, orderDraftId, tx.id);
+		const event = JSON.parse(chargeCompleted(txRef, orderDraftId, tx.id));
+		event.data.customer.email = "provider@example.com";
+		const payload = JSON.stringify(event);
 		const webhookRes = await deliverWebhook(ctx, payload, SECRET_HASH);
 		expect(webhookRes.status).toBe(200);
 
@@ -495,6 +497,7 @@ describe("@dashcommerce/flutterwave through core", () => {
 		expect(order.providerId).toBe("flutterwave");
 		expect(order.paymentReference).toBe(String(tx.id));
 		expect(order.checkoutReference).toBe(txRef);
+		expect(order.customerEmail).toBe("supporter@example.com");
 		expect(order.total.amount).toBe(150000);
 		expect(order.total.currency).toBe("KES");
 		expect(order.paymentStatus).toBe("paid");

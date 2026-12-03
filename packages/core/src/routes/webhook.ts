@@ -1005,7 +1005,9 @@ async function handleNormalizedChargeSucceeded(
 	const shippingAddr = event.shippingAddress ? toCartAddress(event.shippingAddress) : null;
 	const cart: CartState = {
 		...snapshot.cart,
-		...(event.customer.email ? { customerEmail: event.customer.email } : {}),
+		...(!snapshot.cart.customerEmail && event.customer.email
+			? { customerEmail: event.customer.email }
+			: {}),
 		...(shippingAddr ? { shippingAddress: shippingAddr } : {}),
 		...(billingAddr
 			? { billingAddress: billingAddr }

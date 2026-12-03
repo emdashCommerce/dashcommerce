@@ -897,9 +897,25 @@ export const flutterwavePaymentProvider: PaymentProvider = {
 			await discardPlan(ctx, client, paymentPlan);
 			throw new Error("Flutterwave did not return a hosted checkout link");
 		}
+		const url = URL.parse(data.link);
+		const sandboxCheckout =
+			credentials.secretKey.startsWith("FLWSECK_TEST-") &&
+			url?.hostname === "checkout-v2.dev-flutterwave.com" &&
+			url.pathname.startsWith("/v3/hosted/pay/");
+		if (
+			!url ||
+			url.protocol !== "https:" ||
+			url.username ||
+			url.password ||
+			url.port ||
+			(url.hostname !== "checkout.flutterwave.com" && !sandboxCheckout)
+		) {
+			await discardPlan(ctx, client, paymentPlan);
+			throw new Error("Flutterwave returned an unsupported hosted checkout URL");
+		}
 		return {
 			kind: "redirect",
-			redirectUrl: data.link,
+			redirectUrl: url.href,
 			checkoutReference: checkoutRef,
 		};
 	},
@@ -1270,6 +1286,7 @@ export const flutterwavePaymentProvider: PaymentProvider = {
 	): Promise<{
 		status: "pending" | "succeeded" | "failed";
 		paymentReference?: string;
+		checkoutReference?: string;
 		amount?: number;
 		currency?: string;
 		reason?: string;
@@ -1293,12 +1310,21 @@ export const flutterwavePaymentProvider: PaymentProvider = {
 		const status = TRANSACTION_STATUS[rawStatus];
 		const currency = data.currency?.toUpperCase();
 		const amount = currency ? toMinorUnits(data.amount, currency) : undefined;
-		const id = data.id === undefined ? undefined : String(data.id);
+		const id = data.id == null ? undefined : String(data.id);
+		const checkoutReference = data.tx_ref?.trim();
+		const resolvedReference = /^\d+$/.test(reference) ? id : checkoutReference;
+		if (status === "succeeded" && (!id || resolvedReference !== reference)) {
+			return {
+				status: "failed",
+				reason: "Flutterwave verified a different transaction or checkout reference",
+			};
+		}
 		const subscription =
 			amount !== undefined && currency ? subscriptionFromCharge(data, amount, currency) : undefined;
 		return {
 			status: status ?? "pending",
 			...(id ? { paymentReference: id } : {}),
+			...(checkoutReference ? { checkoutReference } : {}),
 			...(amount !== undefined ? { amount } : {}),
 			...(currency ? { currency } : {}),
 			...(subscription ? { subscription } : {}),
