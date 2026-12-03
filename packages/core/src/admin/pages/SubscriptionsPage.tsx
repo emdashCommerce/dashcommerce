@@ -24,6 +24,7 @@ import {
 import { MoneyDisplay } from "../ui/MoneyDisplay";
 import { StatusBadge } from "../ui/StatusBadge";
 import { EmptyState } from "../ui/EmptyState";
+import { intervalLabel } from "../../subscriptions/interval-label";
 import type { Subscription, SubscriptionStatus } from "../../types";
 import { useListControls } from "../hooks/useListControls";
 import { T } from "../theme";
@@ -287,8 +288,7 @@ export function SubscriptionsPage() {
 										<MoneyDisplay value={s.unitAmount} />
 										<span style={{ color: T.textMuted }}>
 											{" "}
-											/ {s.intervalCount > 1 ? `${s.intervalCount} ` : ""}
-											{s.interval}
+											/ {intervalLabel(s.interval, s.intervalCount)}
 											{s.quantity > 1 ? ` × ${s.quantity}` : ""}
 										</span>
 									</>
