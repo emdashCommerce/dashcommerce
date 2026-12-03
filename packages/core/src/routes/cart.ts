@@ -28,7 +28,7 @@
  * never receives, and the next GET uses a new empty cart.
  */
 
-import type { PluginContext, RouteContext } from "emdash";
+import type { PluginContext, RouteContext, StorageCollection } from "emdash";
 import { randomId } from "../util/ids";
 import { getCart, getOrCreate, save, switchCurrency } from "../cart/store";
 import { recalculate, type PricingPolicy } from "../cart/calculate";
@@ -47,6 +47,7 @@ import type {
 } from "../types";
 import { resolvePrice } from "../products/pricing";
 import { normalizeProductFields } from "../products/normalize";
+import { requiresShipping } from "../products/types";
 import { getVariant } from "../products/variants";
 import { isVariantOfProduct } from "../products/variant-guard";
 
@@ -150,7 +151,103 @@ async function loadProduct(ctx: PluginContext, idOrSlug: string) {
 	return record;
 }
 
+async function refreshCartShippingItems(ctx: PluginContext, lines: CartLineItem[]) {
+	const ids = [...new Set(lines.map((line) => line.productId))];
+	const products = await Promise.all(ids.map((id) => ctx.content?.get("products", id)));
+	const shipping = new Map<string, boolean>();
+	for (const product of products) {
+		if (product?.status === "published") {
+			shipping.set(product.id, requiresShipping(normalizeProductFields(product.data)));
+		}
+	}
+	return lines.map((line) => {
+		const current = shipping.get(line.productId);
+		return current === undefined ? line : { ...line, isDigital: !current };
+	});
+}
+
+async function allShippingRows<T>(store: StorageCollection<T>) {
+	const rows: Array<T & { id: string }> = [];
+	let cursor: string | undefined;
+	do {
+		const page = await store.query({ limit: 100, cursor });
+		rows.push(...page.items.map(({ id, data }) => ({ ...data, id })));
+		cursor = page.hasMore ? (page.cursor ?? undefined) : undefined;
+	} while (cursor);
+	return rows;
+}
+
 export const cartRoutes = {
+	"cart/delivery": {
+		public: true,
+		handler: async (routeCtx: RouteContext, _ctx?: PluginContext) => {
+			const { request } = routeCtx;
+			const headers = { "Cache-Control": "private, no-store" };
+			if (request.method !== "GET")
+				return Response.json(
+					{ error: "Method not allowed" },
+					{
+						status: 405,
+						headers: { ...headers, Allow: "GET" },
+					},
+				);
+			const ctx = (_ctx ?? routeCtx) as PluginContext;
+			const { sessionId } = resolveSessionId(request);
+			const cart = await getCart(ctx, sessionId);
+			if (!cart?.items.length)
+				return Response.json({ digitalOnly: false, destinations: [] }, { headers });
+			const items = await refreshCartShippingItems(ctx, cart.items);
+			if (items.every((item) => item.isDigital)) {
+				return Response.json({ digitalOnly: true, destinations: [] }, { headers });
+			}
+			const stores = ctx.storage as unknown as {
+				shipping_zones: StorageCollection<ShippingZone>;
+				shipping_methods: StorageCollection<ShippingMethod>;
+			};
+			const [zones, methods] = await Promise.all([
+				allShippingRows(stores.shipping_zones),
+				allShippingRows(stores.shipping_methods),
+			]);
+			const available = new Set(
+				zones
+					.filter(
+						({ id }) =>
+							calculateRates({
+								items,
+								currency: cart.currency,
+								methods: methods.filter((method) => method.zoneId === id),
+								couponsGiveFreeShipping: cart.coupons.some((coupon) => coupon.freeShipping),
+							}).length,
+					)
+					.map(({ id }) => id),
+			);
+			const regionsByCountry = new Map<string, Set<string>>();
+			for (const zone of zones) {
+				for (const location of zone.locations) {
+					const regions = regionsByCountry.get(location.country) ?? new Set<string>();
+					for (const region of location.regions ?? []) regions.add(region);
+					regionsByCountry.set(location.country, regions);
+				}
+			}
+			const destinations = [...regionsByCountry]
+				.sort(([a], [b]) => a.localeCompare(b))
+				.flatMap(([country, configured]) => {
+					const supportsRegion = (region: string) => {
+						const zone = pickZone({ country, region, city: "", line1: "", firstName: "", lastName: "", postalCode: "" }, zones);
+						return zone !== null && available.has(zone.id);
+					};
+					const anyRegion = supportsRegion("");
+					const regions = [...configured].filter(supportsRegion).sort();
+					const excludedRegions = anyRegion
+						? [...configured].filter((region) => !supportsRegion(region)).sort()
+						: [];
+					return anyRegion || regions.length
+						? [{ country, anyRegion, regions, excludedRegions }]
+						: [];
+				});
+			return Response.json({ digitalOnly: false, destinations }, { headers });
+		},
+	},
 	cart: {
 		public: true,
 		handler: async (routeCtx: RouteContext, ctx: PluginContext) => {
@@ -278,7 +375,7 @@ export const cartRoutes = {
 						amount: priced.unit.amount * qty,
 					},
 					title: fields.title,
-					isDigital: fields.isVirtual || fields.isDownloadable,
+					isDigital: !requiresShipping(fields),
 					...(fields.vendorId ? { vendorId: fields.vendorId } : {}),
 					...(fields.subscriptionConfig
 						? { subscriptionConfig: fields.subscriptionConfig }
@@ -586,27 +683,33 @@ export const cartRoutes = {
 			const body = (routeCtx.input ?? {}) as {
 				country?: string;
 				postalCode?: string;
+				region?: string;
 			};
-			const country = body.country?.trim().toUpperCase();
-			const postalCode = body.postalCode?.trim();
-			if (!country || country.length !== 2) {
+			const country = typeof body.country === "string" ? body.country.trim().toUpperCase() : "";
+			const postalCode = typeof body.postalCode === "string" ? body.postalCode.trim() : "";
+			if (!/^[A-Z]{2}$/.test(country)) {
 				return errorResponse("country (ISO-2) required", 400);
 			}
 			if (!postalCode) {
 				return errorResponse("postalCode required", 400);
+			}
+			if (body.region !== undefined && typeof body.region !== "string") {
+				return errorResponse("region must be a string", 400);
 			}
 			const { sessionId, setCookie } = resolveSessionId(routeCtx.request);
 			const cart = await getOrCreate(ctx, sessionId, await defaultCurrency(ctx));
 			const prior = cart.shippingAddress;
 			const nextCart: CartState = {
 				...cart,
+				items: await refreshCartShippingItems(ctx, cart.items),
 				shippingAddress: {
 					firstName: prior?.firstName ?? "",
 					lastName: prior?.lastName ?? "",
 					line1: prior?.line1 ?? "",
 					...(prior?.line2 ? { line2: prior.line2 } : {}),
 					city: prior?.city ?? "",
-					region: prior?.region ?? "",
+					region:
+						body.region?.trim() ?? (prior?.country === country ? prior.region : undefined) ?? "",
 					postalCode,
 					country,
 				},

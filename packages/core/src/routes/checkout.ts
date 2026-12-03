@@ -17,7 +17,7 @@
 
 import type { PluginContext, RouteContext } from "emdash";
 import { type PricingPolicy, recalculate } from "../cart/calculate";
-import { createLock, newLock, sumActiveLocksForProduct } from "../cart/lock";
+import { createLock, deleteLock, newLock, sumActiveLocksForProduct } from "../cart/lock";
 import { getCart, save } from "../cart/store";
 import { refreshAppliedCoupons } from "../coupons/refresh";
 import { money, zero } from "../money";
@@ -31,6 +31,7 @@ import {
 	unsupportedHostedCheckoutFeatures,
 } from "../payment-provider";
 import { normalizeProductFields } from "../products/normalize";
+import { requiresShipping } from "../products/types";
 import { resolvePrice } from "../products/pricing";
 import { isVariantOfProduct } from "../products/variant-guard";
 import { getVariant } from "../products/variants";
@@ -172,7 +173,7 @@ async function repriceAndCheckStock(ctx: PluginContext, cart: CartState): Promis
 			unitPrice: priced.unit,
 			lineSubtotal: money(priced.unit.currency, priced.unit.amount * line.quantity),
 			title: fields.title,
-			isDigital: fields.isVirtual || fields.isDownloadable,
+			isDigital: !requiresShipping(fields),
 		};
 		out.push(repriced);
 
@@ -214,6 +215,30 @@ async function finalizeCheckoutCart(
 	next = await refreshAppliedCoupons(ctx, next);
 	next = await requoteShipping(ctx, next);
 	return recalculate(next, policy);
+}
+
+async function saveInitialCheckoutDraft(
+	ctx: PluginContext,
+	orderDraftId: string,
+	sessionId: string,
+	entries: StockLockEntry[],
+	snapshot: CheckoutDraftSnapshot,
+): Promise<void> {
+	try {
+		if (entries.length) {
+			await createLock(ctx, newLock(orderDraftId, sessionId, entries, { ttlMs: LOCK_TTL_MS }));
+		}
+		await ctx.kv.set(draftKey(orderDraftId), snapshot);
+	} catch (err) {
+		if (entries.length) {
+			try {
+				await deleteLock(ctx, orderDraftId);
+			} catch {
+				ctx.log.warn("Could not release checkout stock after a draft write failed", { orderDraftId });
+			}
+		}
+		throw err;
+	}
 }
 
 export const checkoutRoutes = {
@@ -307,16 +332,7 @@ export const checkoutRoutes = {
 
 			const orderDraftId = randomId();
 
-			// Stock soft-lock.
-			if (stockEntries.length > 0) {
-				await createLock(
-					ctx,
-					newLock(orderDraftId, sessionId, stockEntries, { ttlMs: LOCK_TTL_MS }),
-				);
-			}
-
-			// Snapshot for webhook replay.
-			await ctx.kv.set(`${DRAFT_PREFIX}${orderDraftId}`, {
+			await saveInitialCheckoutDraft(ctx, orderDraftId, sessionId, stockEntries, {
 				cart: recalculated,
 				ttlMs: DRAFT_TTL_MS,
 				createdAt: new Date().toISOString(),
@@ -483,29 +499,6 @@ export const checkoutRoutes = {
 			}
 			const client = { secretKey: creds.secretKey };
 
-			// Hosted mode needs a shippingMethod + at least a partial ship-to
-			// address. `cart/shipping-methods` populates the method; the
-			// storefront pre-checkout micro-form populates the address. A
-			// cart with zero physical items (all isDigital) is allowed
-			// without either — Stripe collects only billing in that case.
-			const hasPhysical = cart.items.some((l) => !l.isDigital);
-			if (hasPhysical) {
-				if (!cart.shippingAddress?.country || !cart.shippingAddress?.postalCode) {
-					return new Response(
-						JSON.stringify({
-							error: "Pick a ship-to country and postal code before paying.",
-						}),
-						{ status: 409, headers: { "Content-Type": "application/json" } },
-					);
-				}
-				if (!cart.shippingMethod) {
-					return new Response(JSON.stringify({ error: "Select a shipping method first." }), {
-						status: 409,
-						headers: { "Content-Type": "application/json" },
-					});
-				}
-			}
-
 			const withContact: CartState = {
 				...cart,
 				...(input.customerEmail ? { customerEmail: input.customerEmail } : {}),
@@ -536,6 +529,23 @@ export const checkoutRoutes = {
 				);
 			}
 			const recalculated = await finalizeCheckoutCart(ctx, withContact, items, policy);
+			const hasPhysical = recalculated.items.some((line) => !line.isDigital);
+			if (
+				hasPhysical &&
+				(!recalculated.shippingAddress?.country ||
+					!recalculated.shippingAddress.postalCode ||
+					!recalculated.shippingMethod)
+			) {
+				await save(ctx, recalculated);
+				return Response.json(
+					{
+						error: "Choose an available delivery option before paying.",
+						code: "shipping_selection_required",
+						cart: recalculated,
+					},
+					{ status: 409 },
+				);
+			}
 			if (totalsChanged(withContact, recalculated)) {
 				await save(ctx, recalculated);
 				return new Response(
@@ -581,14 +591,7 @@ export const checkoutRoutes = {
 
 			const orderDraftId = randomId();
 
-			if (stockEntries.length > 0) {
-				await createLock(
-					ctx,
-					newLock(orderDraftId, sessionId, stockEntries, { ttlMs: LOCK_TTL_MS }),
-				);
-			}
-
-			await ctx.kv.set(`${DRAFT_PREFIX}${orderDraftId}`, {
+			await saveInitialCheckoutDraft(ctx, orderDraftId, sessionId, stockEntries, {
 				cart: recalculated,
 				ttlMs: DRAFT_TTL_MS,
 				createdAt: new Date().toISOString(),
