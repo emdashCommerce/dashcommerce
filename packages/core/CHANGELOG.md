@@ -1,5 +1,93 @@
 # Changelog — @dashcommerce/core
 
+## 0.6.0
+
+### Minor Changes
+
+- [#107](https://github.com/emdashCommerce/dashcommerce/pull/107) [`f8a15c8`](https://github.com/emdashCommerce/dashcommerce/commit/f8a15c8fcd7359f51cf93fc033f5f580c2ad1bc0) Thanks [@alexasomba](https://github.com/alexasomba)! - New package: a Flutterwave payment provider for DashCommerce, built on core's PaymentProvider interface.
+
+  - Hosted checkout and on-page Flutterwave Inline (card, M-Pesa, mobile money) in NGN, USD, GBP, EUR, KES, GHS, ZAR, UGX, TZS, RWF, XOF, XAF, ZMW, MWK and EGP.
+  - Amounts convert at the boundary using the currency's minor-unit factor, now available in Core's payment-provider entry point. UGX, RWF, XOF and XAF use whole units in both systems.
+  - Orders only from a signed `charge.completed`, confirmed with a live verify. `verif-hash` is checked in constant time against the secret hash; repeat and overlapping deliveries are deduplicated.
+  - Refunds by transaction id or `tx_ref`, with a durable reservation before submission. A retry can recover the original result without sending another refund. Acceptance stays pending until Flutterwave confirms disbursement or failure.
+  - Split payments: core's exact per-vendor allocations map to `subaccounts` with `flat_subaccount`, for hosted and Inline. The subaccount default may be percentage or flat; the transaction override keeps the shares exact.
+  - In-admin vendor onboarding: list banks or mobile-money channels, verify the account name, create the collection subaccount, and store the masked result. Re-adding the same bank account returns the existing subaccount instead of failing.
+  - Cart discounts: `capabilities.coupons` is true; the discount is applied to the amount Flutterwave charges.
+  - Subscriptions through Flutterwave Payment Plans: one plan per checkout (the plan id is the subscription key), `payment_plan` on hosted and Inline, verified renewal invoices matched to the plan, amount and currency, and cancel/resume through the plan. Late renewals do not reactivate cancelled subscriptions. Card-only; no trials, pause or in-place upgrades.
+  - Split reconciliation: parses `meta.split_settlement_info` and `app_fee` into core's `splitSettlement`, so the order records what each subaccount earned.
+  - "Test Flutterwave connection" checks the saved key in test or live mode with a read-only balances call.
+
+  Install alongside the Core 0.6 release that includes the payout onboarding, split settlement, subscription and currency conversion changes used by this provider. Register with `import "@dashcommerce/flutterwave"`, add `api.flutterwave.com` to `allowedHosts`, and point the webhook at `…/checkout/webhook?provider=flutterwave`.
+
+- [#107](https://github.com/emdashCommerce/dashcommerce/pull/107) [`cbdf79b`](https://github.com/emdashCommerce/dashcommerce/commit/cbdf79b333fc0e06081b84474ac9a4edbabe7679) Thanks [@alexasomba](https://github.com/alexasomba)! - Provider-managed payout onboarding and richer vendor payout accounts.
+
+  - `VendorPaymentAccount` gains `accountName`, `verified`, `bankName`, `bankCode`, `country`, `maskedAccountNumber`, `metadata` and `createdAt`. `verified: false` means the provider created a usable account it has not verified; core still accepts it for splits.
+  - `PaymentProvider` gains optional `listPayoutBanks`, `resolvePayoutAccount` and `createPayoutAccount`, so a provider can onboard a vendor's payout account without sending the merchant to its dashboard.
+  - `admin/vendors/payout-banks`, `admin/vendors/payout-account/resolve` and `admin/vendors/payout-account` expose that to the Vendors page, which renders a country/bank/account form for providers that implement it.
+  - Verification is optional. The form only requires it when the provider implements `resolvePayoutAccount`; otherwise the account is stored unverified. The country starts from the store's default currency, and `listPayoutBanks` may return mobile-money channels (e.g. M-PESA) as well as banks.
+  - A verification result applies only to the provider, country, bank and account number that were selected when verification started.
+  - The stored account keeps the resolved account name, bank and a masked account number; the full number is never persisted. Removing it detaches it from the vendor locally; the account at the provider is unchanged.
+
+- [#115](https://github.com/emdashCommerce/dashcommerce/pull/115) [`cf018d0`](https://github.com/emdashCommerce/dashcommerce/commit/cf018d0bd5b28bb6db5390b34ba0aaa8d04413b3) Thanks [@alexasomba](https://github.com/alexasomba)! - Harden refund idempotency with a local ledger.
+
+  - `admin/orders/refund` accepts a `refundRequestId`. The admin UI locks the original details and reuses that ID while the outcome is unknown or pending.
+  - `refundOrder` returns the recorded refund to the same order for a repeated request ID, including when the original refund exhausted the balance.
+  - The admin refund panel now says "the payment provider" rather than "Stripe", and shows a failed provider refund as an error instead of a success.
+
+- [#107](https://github.com/emdashCommerce/dashcommerce/pull/107) [`e6095c1`](https://github.com/emdashCommerce/dashcommerce/commit/e6095c10bfd752b956a0663b39edcb34dea5f034) Thanks [@alexasomba](https://github.com/alexasomba)! - Make split refunds explicit.
+
+  - `PaymentProviderCapabilities.splitRefunds` lets a provider declare that its API cannot refund a split charge. Missing means yes, preserving Stripe Connect behaviour.
+  - `refundOrder` refuses a split order before calling a provider that declares `splitRefunds: false`, with a message pointing to the provider's dashboard.
+  - The order records whether checkout sent split allocations, even when the provider webhook carries no settlement details.
+  - The order detail's **Split settlement** card warns that a refund comes from the platform balance and that vendor shares are not recovered automatically.
+
+- [#107](https://github.com/emdashCommerce/dashcommerce/pull/107) [`bf57f8a`](https://github.com/emdashCommerce/dashcommerce/commit/bf57f8a4f6924ed4fee80538c005b4934f0d7c0f) Thanks [@alexasomba](https://github.com/alexasomba)! - Record provider-reported split settlements on the order.
+
+  - `NormalizedPaymentEvent` `charge.succeeded` gains `splitSettlement`: per-account minor amounts, the platform remainder and the provider fee, when the provider reports them.
+  - `Order.providerSplits` stores it with the account reference mapped to a vendor when core can resolve it, for reconciliation. It never changes the vendor shares core computed.
+  - The webhook records it after the order is written. A failure is logged and does not make the webhook retry, because the order is already complete.
+  - The admin order detail shows a "Split settlement" card when the order has one.
+
+- [#107](https://github.com/emdashCommerce/dashcommerce/pull/107) [`e92f5f7`](https://github.com/emdashCommerce/dashcommerce/commit/e92f5f7120d1e52d92c9cb730e05c1046a773b63) Thanks [@alexasomba](https://github.com/alexasomba)! - Add a provider-neutral subscription seam.
+
+  - `PaymentProvider` gains optional `getSubscription`, `cancelSubscription` and `resumeSubscription`. Stripe keeps its existing Billing path; providers that manage billing themselves can use these.
+  - `charge.succeeded` and `PaymentStatusResult` can carry `ProviderSubscriptionInfo`, so a provider can identify the subscription/plan behind a charge.
+  - A normalised `subscription.updated` event lets a provider report a cancellation or status change outside a charge; core updates the local row.
+  - New `subscriptions/provider.ts` stores a provider-managed subscription and its invoices in the existing collections. The provider id is part of the unique storage key for both subscriptions and invoices (`${providerId}:${id}`), so two providers cannot collide on a numeric plan or transaction id. The first charge creates an order and a local subscription; later charges are recorded as invoices and extend the period, not as new orders.
+  - A charge webhook can retry an incomplete subscription link or billing period update. A paid invoice stores its target period so a retry completes the same renewal.
+  - `subscriptions/lifecycle.ts` dispatches cancel/resume to a provider-managed subscription. Pause and in-place plan changes are refused for providers that do not support them. The admin and customer portal hide pause and the Stripe billing portal for those subscriptions.
+  - Stripe's `stripeSubscriptionId`/`stripeInvoiceId` fields keep their names for compatibility; they now hold the provider's subscription/plan and invoice id.
+
+- [#135](https://github.com/emdashCommerce/dashcommerce/pull/135) [`88edc95`](https://github.com/emdashCommerce/dashcommerce/commit/88edc95ddb46eff3b194d2f12618621a202efb23) Thanks [@moset15](https://github.com/moset15)! - Start checkout on the shop's own country. Checkout's country field always started on `US`. A new optional `storeCountry` setting (Settings → Store → Shop country, an ISO 3166-1 alpha-2 code) says where the shop is based, and `HostedCheckoutForm` takes a matching `defaultCountry` prop for the ship-to country and a digital order's country. The starter passes the setting to the hosted form and to its embedded Stripe form. Customers can still change the country. Without the setting nothing changes: the ship-to country starts on `US` and a digital order's country starts empty.
+
+### Patch Changes
+
+- [#115](https://github.com/emdashCommerce/dashcommerce/pull/115) [`8ef87f8`](https://github.com/emdashCommerce/dashcommerce/commit/8ef87f82153e7ec29d3b733a57ea025761f20397) Thanks [@alexasomba](https://github.com/alexasomba)! - Require POST to create checkout sessions and verify that payment events match the checkout draft's provider and reference before settling the order or releasing its stock lock.
+
+  Provider adapters should return the checkout reference on their normalized webhook events. They can also return it in `getPaymentStatus` so Core can compare the reference reported by the provider's verification API with the draft.
+
+- [#145](https://github.com/emdashCommerce/dashcommerce/pull/145) [`303ec4b`](https://github.com/emdashCommerce/dashcommerce/commit/303ec4ba11f8216ff4ae0a0dccabcd34f2903aae) Thanks [@alexasomba](https://github.com/alexasomba)! - Include signed links for newly issued download grants in paid order receipts. Download redirects omit the referrer to keep the signed token out of the destination request.
+
+- [#115](https://github.com/emdashCommerce/dashcommerce/pull/115) [`73e6fc6`](https://github.com/emdashCommerce/dashcommerce/commit/73e6fc6a4846480ba2f98968486f55b271fc208f) Thanks [@alexasomba](https://github.com/alexasomba)! - Refuse `stripe_tax` checkout with a non-Stripe provider instead of charging the pre-tax total.
+
+  Stripe Tax is calculated by Stripe at checkout, so core returns zero tax for `taxMode: "stripe_tax"`. A provider that ignores `automatic_tax` would silently undercharge. `checkout/create-session` now returns `409 stripe_tax_requires_stripe` and asks the merchant to switch to flat/table tax or to Stripe.
+
+- [#143](https://github.com/emdashCommerce/dashcommerce/pull/143) [`40e8dd0`](https://github.com/emdashCommerce/dashcommerce/commit/40e8dd0ea7a302c9afc9d9647ae5e2f0ac990d72) Thanks [@alexasomba](https://github.com/alexasomba)! - Require a valid selection for variable products when adding a cart line and before taking payment for a saved cart.
+
+- [#132](https://github.com/emdashCommerce/dashcommerce/pull/132) [`bebb752`](https://github.com/emdashCommerce/dashcommerce/commit/bebb752d2d15b4595777e9b0759d6256d4e60fb3) Thanks [@moset15](https://github.com/moset15)! - Show the shipping options once on hosted checkout. The order summary listed them as radio buttons while `HostedCheckoutForm` also asked for a choice in its shipping step. `CheckoutSidebar` and `CheckoutSidebarIsland` take a new `shippingPicker` prop (default `true`, so existing pages are unchanged). With `shippingPicker={false}`, the summary doesn't list or fetch the options and shows the chosen one in its totals, for example "Shipping · Standard delivery", with "Free" for a zero-priced option. The starter turns the picker off for the hosted form and keeps it for the embedded Stripe form, which has no shipping step of its own.
+
+- [#150](https://github.com/emdashCommerce/dashcommerce/pull/150) [`4f3ef49`](https://github.com/emdashCommerce/dashcommerce/commit/4f3ef491ae647822166427daa8ea8e78d9e448a8) Thanks [@moset15](https://github.com/moset15)! - Record Stripe subscription invoices on current Stripe API versions. From API version 2025-03-31 an invoice names its subscription under `parent.subscription_details` instead of `subscription`, so `invoice.paid` and `invoice.payment_failed` were ignored: no invoice rows, no renewal email, and a failed renewal didn't mark the subscription past due. Both shapes are read now, and the period comes from the invoice's subscription lines (the invoice's own period is a single moment on the first invoice).
+
+- [#137](https://github.com/emdashCommerce/dashcommerce/pull/137) [`7ec9bbe`](https://github.com/emdashCommerce/dashcommerce/commit/7ec9bbe3e3aa5dfc95312aa015c7a950655d6f8b) Thanks [@moset15](https://github.com/moset15)! - Store a Stripe subscription as `paused` when its collection is paused. Pausing sets `pause_collection`, but Stripe keeps the status `active`, so the row stayed Active and the admin's Resume button never appeared. An active or trialing subscription with `pause_collection` set is now stored as `paused`, and goes back to its Stripe status once collection resumes. Other statuses (such as `past_due`) are kept as Stripe sends them.
+
+- [#136](https://github.com/emdashCommerce/dashcommerce/pull/136) [`f8b9aea`](https://github.com/emdashCommerce/dashcommerce/commit/f8b9aea020a67a095a6a53c6f583f9a6f3bc7e3c) Thanks [@moset15](https://github.com/moset15)! - Store a Stripe subscription's billing period from its subscription item, where Stripe API versions from 2025-03-31 send it, with the subscription's own `current_period_start` / `current_period_end` as the fallback for older versions. Before, both were missing on current versions and fell back to "now", so the admin showed the period ending the day it started and the cancel dialog gave the wrong end date. With several items, the period that ends first is used; an event with no period keeps the stored one.
+
+- [#130](https://github.com/emdashCommerce/dashcommerce/pull/130) [`726f4ae`](https://github.com/emdashCommerce/dashcommerce/commit/726f4ae71e0e972e967c789d11457d855a5b016a) Thanks [@moset15](https://github.com/moset15)! - Let a Stripe hosted checkout start for a subscription cart with a shipping method. Stripe refuses `shipping_options` outside payment mode, so a physical subscription with any shipping method chosen (even free local pickup) failed with "Payment couldn't start". In subscription mode the Stripe provider now leaves free shipping out and charges paid shipping as a "Shipping · <method>" line item that recurs with the subscription, so every period's delivery is charged. Shipping address collection is unchanged. Under Stripe Tax that line uses the account's default product tax code rather than Stripe's shipping tax code. Payment-mode checkouts and other providers are unchanged.
+
+- [#129](https://github.com/emdashCommerce/dashcommerce/pull/129) [`b3d6954`](https://github.com/emdashCommerce/dashcommerce/commit/b3d69546df1cf3a56c80f1a1f8868dd8c74ef0ba) Thanks [@moset15](https://github.com/moset15)! - Read a product's subscription settings whether they're written in snake_case (`interval_count`, `trial_days`, `stripe_price_id`) or camelCase. Checkout reads camelCase, so snake_case settings were dropped: a product set to bill every 3 months was billed monthly on Stripe (the count fell back to Stripe's default of 1), and a snake_case trial was ignored. The demo catalogue and starter seed, which used `interval_count`, now use camelCase.
+
+- [#131](https://github.com/emdashCommerce/dashcommerce/pull/131) [`916ec98`](https://github.com/emdashCommerce/dashcommerce/commit/916ec987cb628cc4fe72098623e672c7ab774a53) Thanks [@moset15](https://github.com/moset15)! - Name a subscription's billing period properly in the admin and the customer portal: "/ 3 months" (was "/ 3 month"), "/ month" (was "/ 1 month" on the past-due widget and the customer page), and "every 3 months" in the portal.
+
 ## 0.5.0
 
 ### Minor Changes
