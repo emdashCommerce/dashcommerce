@@ -9,6 +9,7 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
+import { type TaxLineLike, taxRows } from "../tax-rows";
 
 interface Money {
 	currency: string;
@@ -32,6 +33,7 @@ interface CartState {
 	discountTotal: Money;
 	shippingTotal: Money;
 	taxTotal: Money;
+	taxLines?: TaxLineLike[];
 	total: Money;
 	currency: string;
 	shippingAddress?: unknown;
@@ -195,12 +197,12 @@ export default function CheckoutSidebarIsland({
 						<span>{formatMoney(cart.shippingTotal, locale)}</span>
 					</div>
 				)}
-				{cart.taxTotal.amount > 0 && (
-					<div className="dc-row">
-						<span>Tax</span>
-						<span>{formatMoney(cart.taxTotal, locale)}</span>
+				{taxRows(cart.taxLines, cart.taxTotal).map((row, i) => (
+					<div className="dc-row" key={`${i}-${row.label}`}>
+						<span>{row.label}</span>
+						<span>{formatMoney(row.amount, locale)}</span>
 					</div>
-				)}
+				))}
 				<div className="dc-row dc-row-grand">
 					<strong>Total</strong>
 					<strong>{formatMoney(cart.total, locale)}</strong>
