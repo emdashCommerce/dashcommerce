@@ -51,3 +51,8 @@ export type {
 	VerifyWebhookInput,
 	VerifyWebhookResult,
 } from "./types";
+export { verifyHostedCheckoutPayment } from "./verify-hosted-checkout";
+export type {
+	HostedCheckoutPaymentEvidence,
+	HostedCheckoutPaymentVerification,
+} from "./verify-hosted-checkout";
