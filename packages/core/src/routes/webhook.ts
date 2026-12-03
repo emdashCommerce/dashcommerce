@@ -62,8 +62,8 @@ import { handleInvoicePaymentFailed } from "../subscriptions/dunning";
 import {
 	addSubscriptionInterval,
 	findProviderSubscription,
-	providerSubsStore,
 	recordProviderSubscriptionInvoice,
+	updateProviderSubscription,
 	upsertProviderSubscription,
 } from "../subscriptions/provider";
 import type { CartState, StripeEventRecord } from "../types";
@@ -856,6 +856,9 @@ async function handleNormalizedChargeSucceeded(
 	let paymentReference = event.paymentReference;
 	let subscription = event.subscription;
 	let checkoutReference = event.checkoutReference;
+	let verifiedPayment:
+		| Awaited<ReturnType<NonNullable<PaymentProvider["getPaymentStatus"]>>>
+		| undefined;
 
 	if (provider.getPaymentStatus) {
 		const creds = await loadPaymentProviderCredentials(ctx.kv, provider.id);
@@ -894,6 +897,7 @@ async function handleNormalizedChargeSucceeded(
 			if (live.currency) currency = live.currency;
 			if (live.paymentReference) paymentReference = live.paymentReference;
 			subscription = live.subscription ?? subscription;
+			verifiedPayment = live;
 		}
 	}
 
@@ -917,6 +921,22 @@ async function handleNormalizedChargeSucceeded(
 				subscription.providerSubscriptionId,
 			);
 			if (existingSub) {
+				// Flutterwave creates its recurring plan from the recurring line total.
+				// Require the verified charge to match that plan and the saved line.
+				if (
+					provider.id === "flutterwave" &&
+					(verifiedPayment?.paymentReference !== event.paymentReference ||
+						verifiedPayment?.subscription?.providerSubscriptionId !==
+							existingSub.providerSubscriptionId ||
+						(event.subscription !== undefined &&
+							event.subscription.providerSubscriptionId !== existingSub.providerSubscriptionId) ||
+						verifiedPayment?.amount !== existingSub.unitAmount.amount * existingSub.quantity ||
+						verifiedPayment.currency?.toUpperCase() !== existingSub.currency.toUpperCase())
+				) {
+					throw new Error(
+						"Flutterwave renewal did not match the original payment plan, amount and currency",
+					);
+				}
 				// The provider may still report the subscription's old period on a
 				// renewal charge. Extend from the local period, which is the last
 				// period we recorded.
@@ -1177,11 +1197,11 @@ export const webhookRoutes = {
 			let dedupRowId: string | null = null;
 			if (providerEventId) {
 				dedupRowId = await recordStripeEvent(
-					ctx,
-					providerEventId,
-					eventTypeForDedup,
-					provider.id,
-				);
+				ctx,
+				providerEventId,
+				eventTypeForDedup,
+				provider.id,
+			);
 				if (!dedupRowId) {
 					return new Response(JSON.stringify({ received: true, duplicate: true }), {
 						status: 200,
@@ -1216,21 +1236,32 @@ export const webhookRoutes = {
 								headers: { "Content-Type": "application/json" },
 							});
 						}
-						await providerSubsStore(ctx).put(sub.id, {
-							...sub,
-							status: normalized.status,
-							...(normalized.currentPeriodStart
-								? { currentPeriodStart: normalized.currentPeriodStart }
-								: {}),
-							...(normalized.currentPeriodEnd
-								? { currentPeriodEnd: normalized.currentPeriodEnd }
-								: {}),
-							...(normalized.cancelAtPeriodEnd !== undefined
-								? { cancelAtPeriodEnd: normalized.cancelAtPeriodEnd }
-								: {}),
-							...(normalized.canceledAt ? { canceledAt: normalized.canceledAt } : {}),
-							updatedAt: new Date().toISOString(),
-						});
+						try {
+							await updateProviderSubscription(ctx, sub.id, (current) => {
+								if (current.status === "canceled") return;
+								return {
+									...current,
+									status: normalized.status,
+									...(normalized.currentPeriodStart
+										? { currentPeriodStart: normalized.currentPeriodStart }
+										: {}),
+									...(normalized.currentPeriodEnd
+										? { currentPeriodEnd: normalized.currentPeriodEnd }
+										: {}),
+									...(normalized.cancelAtPeriodEnd !== undefined
+										? { cancelAtPeriodEnd: normalized.cancelAtPeriodEnd }
+										: {}),
+									...(normalized.status === "canceled"
+										? { canceledAt: normalized.canceledAt ?? new Date().toISOString() }
+										: {}),
+									updatedAt: new Date().toISOString(),
+								};
+							});
+						} catch (err) {
+							throw new RetryableWebhookError(`Could not update subscription ${sub.id}`, {
+								cause: err,
+							});
+						}
 						return new Response(JSON.stringify({ received: true, subscriptionId: sub.id }), {
 							status: 200,
 							headers: { "Content-Type": "application/json" },

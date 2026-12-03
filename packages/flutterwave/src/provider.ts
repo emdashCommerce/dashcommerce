@@ -430,6 +430,7 @@ interface FlutterwaveVerifyData extends FlutterwaveChargeData {
 interface FlutterwaveRefundData {
 	id: number;
 	amount_refunded?: number | string;
+	currency?: string | null;
 	status?: string;
 	comment?: string | null;
 	comments?: string | null;
@@ -1417,9 +1418,20 @@ export const flutterwavePaymentProvider: PaymentProvider = {
 		// retry with the same refundRequestId must find the first refund
 		// rather than create another.
 		const existing = await findRefundForRequest(ctx, client, transactionId, input.refundRequestId);
-		const data =
-			existing ??
-			(await call<FlutterwaveRefundData>(ctx, {
+		if (
+			existing &&
+			((input.amount !== undefined &&
+				toMinorUnits(existing.amount_refunded, input.currency) !== input.amount) ||
+				(existing.currency != null &&
+					existing.currency.toUpperCase() !== input.currency.toUpperCase()))
+		) {
+			throw new Error("Flutterwave refund history did not match the requested amount and currency");
+		}
+
+		let data = existing;
+		if (!data) {
+			await input.beforeDispatch?.();
+			data = await call<FlutterwaveRefundData>(ctx, {
 				client,
 				path: `/transactions/${transactionId}/refund`,
 				body: {
@@ -1428,7 +1440,8 @@ export const flutterwavePaymentProvider: PaymentProvider = {
 						: {}),
 					comments: refundCommentFor(input.refundRequestId, input.reason),
 				},
-			}));
+			});
+		}
 
 		const amount = toMinorUnits(data.amount_refunded, input.currency) ?? input.amount ?? 0;
 		if (disburseStatusOf(data.meta) === "failed") {

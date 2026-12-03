@@ -16,6 +16,7 @@ import {
 	resolveProvider,
 } from "@dashcommerce/core/payment-provider";
 import sandbox from "@dashcommerce/core/sandbox";
+import { versionedMap } from "../../core/test/helpers/route-harness";
 import { registerFlutterwaveProvider } from "../src/index";
 import { flutterwavePaymentProvider } from "../src/provider";
 
@@ -46,6 +47,7 @@ interface FakeTransaction {
 	amountMajor: number;
 	currency: string;
 	status: string;
+	plan?: number;
 }
 
 /**
@@ -75,6 +77,7 @@ function fakeFlutterwave(options: FakeFlutterwaveOptions = {}) {
 				status: options.verifyStatus ?? tx.status,
 				processor_response: "Approved",
 				payment_type: "mpesa",
+				...(tx.plan === undefined ? {} : { plan: tx.plan }),
 				customer: {
 					id: 215604089,
 					name: "Aidi Onyango",
@@ -224,12 +227,16 @@ function makeContext(
 		return col;
 	};
 
+	const storageVersions = new Map<string, ReturnType<typeof versionedMap<unknown>>>();
 	const storage = new Proxy(
 		{},
 		{
 			get(_target, prop: string) {
 				const col = getCol(prop);
+				const versioned = storageVersions.get(prop) ?? versionedMap(col);
+				storageVersions.set(prop, versioned);
 				return {
+					...versioned,
 					async get(id: string) {
 						return col.get(id) ?? null;
 					},
@@ -243,10 +250,10 @@ function makeContext(
 								}
 							}
 						}
-						col.set(id, data);
+						versioned.write(id, data);
 					},
 					async putMany(items: Array<{ id: string; data: unknown }>) {
-						for (const item of items) col.set(item.id, item.data);
+						for (const item of items) versioned.write(item.id, item.data);
 					},
 					async delete(id: string) {
 						col.delete(id);
@@ -687,6 +694,149 @@ describe("@dashcommerce/flutterwave through core", () => {
 			{ secretKey: SECRET_KEY },
 		);
 		expect(flutterwave.refunds).toHaveLength(2);
+	});
+
+	it("reconciles a lost refund response without a second provider refund", async () => {
+		const flutterwave = fakeFlutterwave();
+		let historyUnavailable = true;
+		let loseResponse = true;
+		const { ctx, getCol } = makeContext(flutterwaveSettings, async (url, init) => {
+			const { pathname } = new URL(url);
+			if (pathname === "/v3/refunds" && historyUnavailable) {
+				return json({ status: "error", message: "unauthorized" }, 400);
+			}
+			const response = await flutterwave.fetch(url, init);
+			if (pathname.endsWith("/refund") && loseResponse) {
+				loseResponse = false;
+				throw new Error("Connection dropped after provider accepted the refund");
+			}
+			return response;
+		});
+		const init = await startCheckout(ctx, "sess_flw_refund_recovery");
+		const { orderDraftId } = (await init.json()) as { orderDraftId: string };
+		const txRef = String(flutterwave.getLastInit()?.tx_ref);
+		const tx = flutterwave.transactions.get(txRef);
+		if (!tx) throw new Error("checkout did not register a transaction");
+		await deliverWebhook(ctx, chargeCompleted(txRef, orderDraftId, tx.id), SECRET_HASH);
+		const [order] = getCol("orders").values() as IterableIterator<Order>;
+		if (!order) throw new Error("checkout did not create an order");
+
+		const refund = (refundRequestId: string, amount = 50_000) =>
+			sandbox.routes["admin/orders/refund"].handler(
+				{
+					request: new Request(`http://test/admin/orders/refund?id=${order.id}`, {
+						method: "POST",
+					}),
+					input: { amount, currency: "KES", refundRequestId },
+				} as unknown as import("emdash").RouteContext,
+				ctx,
+			) as Promise<Response>;
+
+		const requestId = "lost-flutterwave-refund";
+		expect((await refund(requestId)).status).toBe(400);
+		expect(flutterwave.refunds).toHaveLength(1);
+		expect(getCol("refunds").size).toBe(0);
+
+		const blocked = await Promise.all([
+			refund(requestId),
+			refund("different-refund"),
+			refund(requestId, 10_000),
+		]);
+		for (const response of blocked) {
+			expect(response.status).toBe(400);
+			expect(await response.json()).toMatchObject({
+				error: expect.stringContaining("awaiting provider verification"),
+			});
+		}
+		expect(flutterwave.refunds).toHaveLength(1);
+
+		historyUnavailable = false;
+		expect((await refund(requestId)).status).toBe(200);
+		expect((await refund(requestId)).status).toBe(200);
+		expect(getCol("refunds").size).toBe(1);
+		expect(flutterwave.refunds).toHaveLength(1);
+		expect((getCol("orders").get(order.id) as Order).refundedTotal.amount).toBe(50_000);
+
+		historyUnavailable = true;
+		let failRefundWrite = true;
+		ctx.storage = new Proxy(ctx.storage, {
+			get(target, name, receiver) {
+				const collection = Reflect.get(target, name, receiver);
+				if (name !== "refunds") return collection;
+				return {
+					...collection,
+					async put(id: string, record: unknown) {
+						if (failRefundWrite) {
+							failRefundWrite = false;
+							throw new Error("Failed to write the refund after the provider response");
+						}
+						return collection.put(id, record);
+					},
+				};
+			},
+		});
+		const nextRequest = "next-partial-refund";
+		expect((await refund(nextRequest)).status).toBe(400);
+		expect(flutterwave.refunds).toHaveLength(2);
+		expect(getCol("refunds").size).toBe(1);
+		expect((await refund(nextRequest)).status).toBe(200);
+		expect(getCol("refunds").size).toBe(2);
+		expect(flutterwave.refunds).toHaveLength(2);
+		expect((getCol("orders").get(order.id) as Order).refundedTotal.amount).toBe(100_000);
+	});
+
+	it("checks the verified Flutterwave renewal total and preserves a cancelled subscription", async () => {
+		const flutterwave = fakeFlutterwave();
+		const { ctx, getCol } = makeContext(flutterwaveSettings, flutterwave.fetch);
+		const subscriptions = getCol("subscriptions");
+		const periodEnd = "2026-04-01T00:00:00.000Z";
+		const canceledAt = "2026-03-08T00:00:00.000Z";
+		const subscription = {
+			id: "local-plan",
+			stripeSubscriptionId: "flutterwave:404",
+			providerId: "flutterwave",
+			providerSubscriptionId: "404",
+			status: "canceled",
+			canceledAt,
+			currency: "KES",
+			unitAmount: { amount: 50_000, currency: "KES" },
+			quantity: 3,
+			interval: "month",
+			intervalCount: 1,
+			currentPeriodEnd: periodEnd,
+		};
+		subscriptions.set(subscription.id, subscription);
+		const renewal = async (
+			id: number,
+			tx: Pick<FakeTransaction, "amountMajor" | "currency" | "plan">,
+		) => {
+			const txRef = `renewal-${id}`;
+			flutterwave.transactions.set(txRef, { id, status: "successful", ...tx });
+			const event = JSON.parse(chargeCompleted(txRef, "", id));
+			event.data.plan = 404;
+			return deliverWebhook(ctx, JSON.stringify(event), SECRET_HASH);
+		};
+
+		for (const [id, transaction] of [
+			[8001, { amountMajor: 500, currency: "KES", plan: 404 }],
+			[8002, { amountMajor: 1500, currency: "USD", plan: 404 }],
+			[8003, { amountMajor: 1500, currency: "KES" }],
+		] as const) {
+			expect((await renewal(id, transaction)).status).toBe(500);
+		}
+		expect(getCol("subscription_invoices").size).toBe(0);
+		expect(subscriptions.get(subscription.id)).toEqual(subscription);
+
+		const valid = { amountMajor: 1500, currency: "KES", plan: 404 };
+		expect((await renewal(8004, valid)).status).toBe(200);
+		expect((await renewal(8004, valid)).status).toBe(200);
+		expect(getCol("subscription_invoices").size).toBe(1);
+		expect([...getCol("subscription_invoices").values()][0]).toMatchObject({
+			status: "paid",
+			amount: { amount: 150_000, currency: "KES" },
+		});
+		expect(getCol("orders").size).toBe(0);
+		expect(subscriptions.get(subscription.id)).toEqual(subscription);
 	});
 
 	it.each(["UGX", "RWF", "XAF", "XOF"])(

@@ -201,21 +201,54 @@ export async function recordProviderSubscriptionInvoice(
 	return invoice;
 }
 
+export async function updateProviderSubscription(
+	ctx: PluginContext,
+	id: string,
+	change: (current: Subscription) => Subscription | undefined,
+): Promise<void> {
+	const store = providerSubsStore(ctx) as SubsStore & {
+		getVersioned?(id: string): Promise<{ value: Subscription; revision: string } | null>;
+		compareAndSet?(
+			id: string,
+			revision: string,
+			value: Subscription,
+		): Promise<{ applied: boolean }>;
+	};
+	if (!store.getVersioned || !store.compareAndSet) {
+		const current = await store.get(id);
+		if (!current) throw new Error(`Subscription ${id} is missing`);
+		const next = change(current);
+		if (next) await store.put(id, next);
+		return;
+	}
+	for (let attempt = 0; attempt < 3; attempt++) {
+		const snapshot = await store.getVersioned(id);
+		if (!snapshot) throw new Error(`Subscription ${id} is missing`);
+		const next = change(snapshot.value);
+		if (!next) return;
+		if ((await store.compareAndSet(id, snapshot.revision, next)).applied) return;
+	}
+	throw new Error(`Subscription ${id} changed during update`);
+}
+
 async function applyProviderInvoicePeriod(
 	ctx: PluginContext,
 	invoice: SubscriptionInvoice,
 ): Promise<void> {
 	const { periodStart, periodEnd } = invoice;
 	if (invoice.status !== "paid" || !periodStart || !periodEnd) return;
-	const store = providerSubsStore(ctx);
-	const subscription = await store.get(invoice.subscriptionId);
-	if (!subscription) throw new Error(`Subscription ${invoice.subscriptionId} is missing`);
-	if (Date.parse(subscription.currentPeriodEnd) >= Date.parse(periodEnd)) return;
-	await store.put(invoice.subscriptionId, {
-		...subscription,
-		status: "active",
-		currentPeriodStart: periodStart,
-		currentPeriodEnd: periodEnd,
-		updatedAt: new Date().toISOString(),
+	await updateProviderSubscription(ctx, invoice.subscriptionId, (subscription) => {
+		if (
+			subscription.status === "canceled" ||
+			Date.parse(subscription.currentPeriodEnd) >= Date.parse(periodEnd)
+		)
+			return;
+		return {
+			...subscription,
+			status: "active",
+			currentPeriodStart: periodStart,
+			currentPeriodEnd: periodEnd,
+			updatedAt: new Date().toISOString(),
+		};
 	});
 }

@@ -21,7 +21,8 @@ import {
 	type StripeSubscription,
 } from "../stripe/subscriptions";
 import type { Subscription } from "../types";
-import { findSubscription, subsStore } from "./create";
+import { findSubscription } from "./create";
+import { updateProviderSubscription } from "./provider";
 
 export type CancelMode = "immediate" | "at_period_end";
 
@@ -101,10 +102,7 @@ export async function resume(
 	const local = await loadLocal(ctx, input.subscriptionId);
 	if (isProviderManaged(local)) {
 		const info = await providerResume(ctx, local);
-		await saveProviderState(ctx, local, info, {
-			cancelAtPeriodEnd: false,
-			canceledAt: undefined,
-		});
+		await saveProviderState(ctx, local, info, { cancelAtPeriodEnd: false }, true);
 		return info;
 	}
 
@@ -202,17 +200,22 @@ async function saveProviderState(
 	ctx: PluginContext,
 	local: Subscription,
 	info: ProviderSubscriptionInfo,
-	extra: { cancelAtPeriodEnd?: boolean; canceledAt?: string | undefined },
+	extra: { cancelAtPeriodEnd?: boolean; canceledAt?: string },
+	resume = false,
 ): Promise<void> {
-	const now = new Date().toISOString();
-	await subsStore(ctx).put(local.id, {
-		...local,
-		status: info.status,
-		...(info.currentPeriodStart ? { currentPeriodStart: info.currentPeriodStart } : {}),
-		...(info.currentPeriodEnd ? { currentPeriodEnd: info.currentPeriodEnd } : {}),
-		cancelAtPeriodEnd: extra.cancelAtPeriodEnd ?? local.cancelAtPeriodEnd,
-		...(extra.canceledAt ? { canceledAt: extra.canceledAt } : {}),
-		updatedAt: now,
+	await updateProviderSubscription(ctx, local.id, (current) => {
+		if (!resume && current.status === "canceled") return;
+		const updated: Subscription = {
+			...current,
+			status: info.status,
+			...(info.currentPeriodStart ? { currentPeriodStart: info.currentPeriodStart } : {}),
+			...(info.currentPeriodEnd ? { currentPeriodEnd: info.currentPeriodEnd } : {}),
+			cancelAtPeriodEnd: extra.cancelAtPeriodEnd ?? current.cancelAtPeriodEnd,
+			...(extra.canceledAt ? { canceledAt: extra.canceledAt } : {}),
+			updatedAt: new Date().toISOString(),
+		};
+		if (resume && info.status !== "canceled") delete updated.canceledAt;
+		return updated;
 	});
 }
 

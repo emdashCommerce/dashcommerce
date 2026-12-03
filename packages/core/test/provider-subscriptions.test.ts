@@ -111,14 +111,21 @@ function failNextPut(
 		get(target, key) {
 			const collection = Reflect.get(target, key);
 			if (key !== collectionName) return collection;
+			const check = (row: Record<string, unknown>) => {
+				if (fail && matches(row)) {
+					fail = false;
+					throw new Error(`Simulated ${collectionName} write failure`);
+				}
+			};
 			return {
 				...collection,
 				async put(id: string, row: Record<string, unknown>) {
-					if (fail && matches(row)) {
-						fail = false;
-						throw new Error(`Simulated ${collectionName} write failure`);
-					}
+					check(row);
 					return collection.put(id, row);
+				},
+				async compareAndSet(id: string, revision: string, row: Record<string, unknown>) {
+					check(row);
+					return collection.compareAndSet(id, revision, row);
 				},
 			};
 		},
@@ -222,6 +229,57 @@ describe("provider-managed subscriptions", () => {
 			expect(getCol("subscription_invoices").size).toBe(1);
 		},
 	);
+
+	it("preserves a cancellation committed while a paid renewal is updating the subscription", async () => {
+		const { ctx, getCol } = makeRouteContext({});
+		const subscription = await upsertProviderSubscription(ctx, {
+			providerId: "acme",
+			providerSubscriptionId: "plan-race",
+			customerId: "customer-1",
+			productId: "product-1",
+			status: "active",
+			currency: "KES",
+			unitAmount: 150_000,
+			quantity: 1,
+			interval: "month",
+			intervalCount: 1,
+			currentPeriodStart: "2026-01-01T00:00:00.000Z",
+		});
+		const canceledAt = "2026-02-01T00:00:00.000Z";
+		let cancelBeforeWrite = true;
+		ctx.storage = new Proxy(ctx.storage, {
+			get(target, name, receiver) {
+				const collection = Reflect.get(target, name, receiver);
+				if (name !== "subscriptions") return collection;
+				return {
+					...collection,
+					async compareAndSet(id: string, revision: string, next: Subscription) {
+						if (cancelBeforeWrite) {
+							cancelBeforeWrite = false;
+							await collection.put(id, { ...subscription, status: "canceled", canceledAt });
+						}
+						return collection.compareAndSet(id, revision, next);
+					},
+				};
+			},
+		});
+
+		const invoice = await recordProviderSubscriptionInvoice(ctx, {
+			subscription,
+			providerId: "acme",
+			providerInvoiceId: "renewal-race",
+			amount: 150_000,
+			currency: "KES",
+			periodStart: subscription.currentPeriodEnd,
+		});
+		expect(invoice.status).toBe("paid");
+		expect(getCol("subscription_invoices").size).toBe(1);
+		expect(getCol("subscriptions").get(subscription.id)).toMatchObject({
+			status: "canceled",
+			canceledAt,
+			currentPeriodEnd: subscription.currentPeriodEnd,
+		});
+	});
 
 	it("creates an order and a local subscription from the first charge", async () => {
 		const current = {

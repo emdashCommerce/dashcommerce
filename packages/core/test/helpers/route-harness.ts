@@ -10,6 +10,38 @@ import type { CartState } from "../../src/types";
 
 type Row = Record<string, unknown>;
 
+// A replacement gets a fresh revision even when the record is recreated.
+export function versionedMap<T>(rows: Map<string, T>) {
+	const revisions = new Map<string, string>();
+	const write = (id: string, value: T) => {
+		const revision = crypto.randomUUID();
+		rows.set(id, value);
+		revisions.set(id, revision);
+		return revision;
+	};
+	return {
+		write,
+		async getVersioned(id: string) {
+			if (!rows.has(id)) return null;
+			return { value: rows.get(id), revision: revisions.get(id) ?? "initial" };
+		},
+		async compareAndSet(id: string, expected: string | null, value: T) {
+			const current = await this.getVersioned(id);
+			// Recheck against the map after reading so simultaneous requests cannot both win.
+			const revision = rows.has(id) ? (revisions.get(id) ?? "initial") : null;
+			if (revision !== expected || (current?.revision ?? null) !== revision)
+				return { applied: false };
+			return { applied: true, revision: write(id, value) };
+		},
+		async compareAndDelete(id: string, expected: string) {
+			if (!rows.has(id) || (revisions.get(id) ?? "initial") !== expected) return { applied: false };
+			rows.delete(id);
+			revisions.delete(id);
+			return { applied: true };
+		},
+	};
+}
+
 export function makeRouteContext(
 	initialKv: Record<string, unknown>,
 	fetchImpl: (url: string, init?: RequestInit) => Promise<Response> = async () => {
@@ -30,12 +62,16 @@ export function makeRouteContext(
 		(DASHCOMMERCE_STORAGE as Record<string, { uniqueIndexes?: string[] }>)[name]?.uniqueIndexes ??
 		[];
 
+	const storageVersions = new Map<string, ReturnType<typeof versionedMap<Row>>>();
 	const storage = new Proxy(
 		{},
 		{
 			get(_target, prop: string) {
 				const col = getCol(prop);
+				const versioned = storageVersions.get(prop) ?? versionedMap(col);
+				storageVersions.set(prop, versioned);
 				return {
+					...versioned,
 					async get(id: string) {
 						return col.get(id) ?? null;
 					},
@@ -48,10 +84,10 @@ export function makeRouteContext(
 								}
 							}
 						}
-						col.set(id, data);
+						versioned.write(id, data);
 					},
 					async putMany(items: Array<{ id: string; data: Row }>) {
-						for (const item of items) col.set(item.id, item.data);
+						for (const item of items) versioned.write(item.id, item.data);
 					},
 					async delete(id: string) {
 						col.delete(id);

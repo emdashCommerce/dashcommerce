@@ -314,6 +314,8 @@ export interface CreateRefundInput {
 	currency: string;
 	reason?: string;
 	metadata?: Record<string, string>;
+	/** Called immediately before submitting a new refund, after checking provider history. */
+	beforeDispatch?: () => Promise<void>;
 }
 
 export interface RefundResult {
