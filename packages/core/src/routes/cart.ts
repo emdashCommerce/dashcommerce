@@ -52,6 +52,7 @@ import type {
 	ShippingZone,
 } from "../types";
 import { randomId } from "../util/ids";
+import { requiresShipping } from "../products/types";
 import { readLiveOnHand, recordStamp } from "../inventory/stock";
 import { sumActiveLocksForProduct } from "../cart/lock";
 
@@ -344,7 +345,7 @@ export const cartRoutes = {
 						amount: priced.unit.amount * qty,
 					},
 					title: fields.title,
-					isDigital: fields.isVirtual || fields.isDownloadable,
+					isDigital: !requiresShipping(fields),
 					...(fields.vendorId ? { vendorId: fields.vendorId } : {}),
 					...(fields.subscriptionConfig
 						? { subscriptionConfig: fields.subscriptionConfig }

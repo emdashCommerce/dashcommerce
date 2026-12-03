@@ -65,7 +65,6 @@ export async function issueGrantsForOrder(
 
 	const results: IssuedGrant[] = [];
 	for (const item of items) {
-		if (!item.isDigital) continue;
 		const product = await loadProduct(ctx, item.productId);
 		if (!product?.isDownloadable) continue;
 		const files = product.downloadableFiles ?? [];
