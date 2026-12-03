@@ -592,9 +592,7 @@ export const checkoutRoutes = {
 			const hasPhysical = recalculated.items.some((line) => !line.isDigital);
 			if (
 				hasPhysical &&
-				(!recalculated.shippingAddress?.country ||
-					!recalculated.shippingAddress.postalCode ||
-					!recalculated.shippingMethod)
+				(!recalculated.shippingAddress?.country || !recalculated.shippingMethod)
 			) {
 				await save(ctx, recalculated);
 				return Response.json(
