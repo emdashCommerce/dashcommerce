@@ -17,7 +17,7 @@
 
 import type { PluginContext, RouteContext } from "emdash";
 import { type PricingPolicy, recalculate } from "../cart/calculate";
-import { createLock, newLock, sumActiveLocksForProduct } from "../cart/lock";
+import { createLock, deleteLock, newLock, sumActiveLocksForProduct } from "../cart/lock";
 import { getCart, save } from "../cart/store";
 import { refreshAppliedCoupons } from "../coupons/refresh";
 import { money, zero } from "../money";
@@ -213,6 +213,30 @@ async function finalizeCheckoutCart(
 	return recalculate(next, policy);
 }
 
+async function saveInitialCheckoutDraft(
+	ctx: PluginContext,
+	orderDraftId: string,
+	sessionId: string,
+	entries: StockLockEntry[],
+	snapshot: CheckoutDraftSnapshot,
+): Promise<void> {
+	try {
+		if (entries.length) {
+			await createLock(ctx, newLock(orderDraftId, sessionId, entries, { ttlMs: LOCK_TTL_MS }));
+		}
+		await ctx.kv.set(draftKey(orderDraftId), snapshot);
+	} catch (err) {
+		if (entries.length) {
+			try {
+				await deleteLock(ctx, orderDraftId);
+			} catch {
+				ctx.log.warn("Could not release checkout stock after a draft write failed", { orderDraftId });
+			}
+		}
+		throw err;
+	}
+}
+
 export const checkoutRoutes = {
 	"checkout/create-intent": {
 		public: true,
@@ -304,16 +328,7 @@ export const checkoutRoutes = {
 
 			const orderDraftId = randomId();
 
-			// Stock soft-lock.
-			if (stockEntries.length > 0) {
-				await createLock(
-					ctx,
-					newLock(orderDraftId, sessionId, stockEntries, { ttlMs: LOCK_TTL_MS }),
-				);
-			}
-
-			// Snapshot for webhook replay.
-			await ctx.kv.set(`${DRAFT_PREFIX}${orderDraftId}`, {
+			await saveInitialCheckoutDraft(ctx, orderDraftId, sessionId, stockEntries, {
 				cart: recalculated,
 				ttlMs: DRAFT_TTL_MS,
 				createdAt: new Date().toISOString(),
@@ -572,14 +587,7 @@ export const checkoutRoutes = {
 
 			const orderDraftId = randomId();
 
-			if (stockEntries.length > 0) {
-				await createLock(
-					ctx,
-					newLock(orderDraftId, sessionId, stockEntries, { ttlMs: LOCK_TTL_MS }),
-				);
-			}
-
-			await ctx.kv.set(`${DRAFT_PREFIX}${orderDraftId}`, {
+			await saveInitialCheckoutDraft(ctx, orderDraftId, sessionId, stockEntries, {
 				cart: recalculated,
 				ttlMs: DRAFT_TTL_MS,
 				createdAt: new Date().toISOString(),
