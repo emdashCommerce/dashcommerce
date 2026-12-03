@@ -12,7 +12,7 @@
  * Critical: we re-price the cart server-side against current product &
  * variant data. The `unit_price` + `lineSubtotal` on the client-submitted
  * cart are recomputed from source. Inventory availability is checked
- * against `stockQuantity − sumActiveLocksForProduct`.
+ * against live plugin stock − `sumActiveLocksForProduct`.
  */
 
 import type { PluginContext, RouteContext } from "emdash";
@@ -33,6 +33,7 @@ import {
 import { normalizeProductFields } from "../products/normalize";
 import { resolvePrice } from "../products/pricing";
 import { isVariantOfProduct } from "../products/variant-guard";
+import { readLiveOnHand } from "../inventory/stock";
 import { getVariant } from "../products/variants";
 import { type CheckoutMode, DEFAULT_CHECKOUT_MODE } from "../settings/schema";
 import { requoteShipping } from "../shipping/requote";
@@ -141,12 +142,22 @@ async function repriceAndCheckStock(ctx: PluginContext, cart: CartState): Promis
 			continue;
 		}
 
-		// Stock quantity check: subtract active locks (excluding this session's own soft-hold).
-		const tracked =
-			(variant && variant.stockQuantity !== null) ||
-			(fields.manageStock && fields.stockQuantity !== null);
+		// Stock quantity check: live plugin stock minus active locks
+		// (excluding this session's own soft-hold). Content stock_quantity
+		// is the merchant baseline, not the live count.
+		const contentQuantity =
+			variant && variant.stockQuantity !== null
+				? variant.stockQuantity
+				: fields.manageStock
+					? fields.stockQuantity
+					: null;
+		const tracked = contentQuantity !== null;
 		if (tracked) {
-			const onHand = variant?.stockQuantity ?? fields.stockQuantity ?? 0;
+			const onHand =
+				(await readLiveOnHand(ctx, line.productId, {
+					variantId: line.variantId,
+					contentQuantity,
+				})) ?? 0;
 			const locked = await sumActiveLocksForProduct(
 				ctx,
 				line.productId,

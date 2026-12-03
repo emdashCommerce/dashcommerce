@@ -29,6 +29,8 @@ import type {
 	VendorPaymentAccount,
 	VendorPayout,
 } from "../types";
+import { restoreOrderItems } from "../inventory/restore";
+import { availableOnHand, getStockLevels, isTrackedProduct, stockLevelId } from "../inventory/stock";
 import { refundOrder } from "../orders/refund";
 import { sendReviewRequest } from "../emails";
 import { normalizeProductFields } from "../products/normalize";
@@ -413,6 +415,22 @@ async function postOrderStatus(
 		...(body.status === "cancelled" ? { cancelledAt: new Date().toISOString() } : {}),
 	};
 	await storeOf<Order>(ctx, "orders").put(orderId, updated);
+
+	const wasPaid =
+		Boolean(order.paidAt) ||
+		order.paymentStatus === "paid" ||
+		order.paymentStatus === "partially-refunded";
+	if (order.status !== "cancelled" && body.status === "cancelled" && wasPaid) {
+		try {
+			const items = await loadOrderItems(ctx, orderId);
+			await restoreOrderItems(ctx, items, "order_cancelled");
+		} catch (err) {
+			ctx.log.warn("Stock restore on cancel skipped", {
+				orderId,
+				error: err instanceof Error ? err.message : String(err),
+			});
+		}
+	}
 
 	// On fulfilment flip, queue a post-purchase review request. Best-effort
 	// and rate-limited inside `sendReviewRequest` via a KV marker, so a
@@ -1939,18 +1957,29 @@ async function widgetLowStock(ctx: PluginContext): Promise<Response> {
 	// Scan at most 200 products; for larger catalogues we'd need an index.
 	if (!ctx.content) return json({ items: [] });
 	const result = await ctx.content.list("products", { limit: 200 });
+	const ids = result.items.map((it) => stockLevelId(it.id));
+	const rows = await getStockLevels(ctx, ids);
 	const items = result.items
 		.map((it) => {
 			const data = normalizeProductFields(it.data as Record<string, unknown>);
+			if (!isTrackedProduct(data)) return null;
+			const row = rows.get(stockLevelId(it.id));
+			const live = availableOnHand(data.stockQuantity, row);
+			const belowThresholdAt = row?.belowThresholdAt ?? data.belowThresholdAt ?? null;
+			const threshold = data.lowStockThreshold;
+			const low =
+				(threshold != null && live != null && live < threshold) ||
+				belowThresholdAt != null;
+			if (!low) return null;
 			return {
 				productId: it.id,
 				title: data.title,
-				stockQuantity: data.stockQuantity,
-				lowStockThreshold: data.lowStockThreshold,
-				belowThresholdAt: data.belowThresholdAt,
+				stockQuantity: live,
+				lowStockThreshold: threshold,
+				belowThresholdAt,
 			};
 		})
-		.filter((p) => p.belowThresholdAt !== null && p.belowThresholdAt !== undefined)
+		.filter((p): p is NonNullable<typeof p> => p != null)
 		.slice(0, 10);
 	return json({ items });
 }

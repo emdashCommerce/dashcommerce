@@ -238,7 +238,11 @@ describe("a failed refund stops counting against the order", () => {
 
 describe("stock put back by a refund that later fails", () => {
 	/** Swap the harness's read-only catalogue for one that tracks stock. */
-	function trackStock(ctx: PluginContext, start: number) {
+	function trackStock(
+		ctx: PluginContext,
+		getCol: (name: string) => Map<string, Record<string, unknown>>,
+		start: number,
+	) {
 		const data: Record<string, unknown> = {
 			title: "Matchday ticket",
 			type: "simple",
@@ -257,7 +261,12 @@ describe("stock put back by a refund that later fails", () => {
 				Object.assign(data, patch);
 			},
 		};
-		return () => data.stock_quantity as number;
+		return () => {
+			const row = getCol("stock_levels").get("p:prod_ticket") as
+				| { onHand?: number }
+				| undefined;
+			return row?.onHand ?? (data.stock_quantity as number);
+		};
 	}
 
 	it("takes the stock back off, with a refund_failed ledger entry", async () => {
@@ -268,7 +277,7 @@ describe("stock put back by a refund that later fails", () => {
 			Array.from(kvStore.entries())
 				.filter(([key]) => key.startsWith(prefix))
 				.map(([key, value]) => ({ key, value }));
-		const stock = trackStock(ctx, 10);
+		const stock = trackStock(ctx, getCol, 10);
 		const draftId = await startCheckout(ctx, `sess_${Math.random()}`);
 		await deliverWebhook(
 			ctx,

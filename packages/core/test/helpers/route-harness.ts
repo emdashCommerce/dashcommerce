@@ -103,6 +103,27 @@ export function makeRouteContext(
 					async count() {
 						return col.size;
 					},
+					async updateIf(
+						id: string,
+						args: {
+							where: Row;
+							set?: Row;
+							delta?: Record<string, { inc?: number; dec?: number }>;
+						},
+					) {
+						const row = col.get(id);
+						if (!row) return { applied: false as const };
+						for (const [k, v] of Object.entries(args.where)) {
+							if (row[k] !== v) return { applied: false as const };
+						}
+						const next: Row = { ...row, ...(args.set ?? {}) };
+						for (const [k, d] of Object.entries(args.delta ?? {})) {
+							const base = typeof next[k] === "number" ? (next[k] as number) : 0;
+							next[k] = base + (d.inc ?? 0) - (d.dec ?? 0);
+						}
+						versioned.write(id, next);
+						return { applied: true as const, data: next };
+					},
 				};
 			},
 		},

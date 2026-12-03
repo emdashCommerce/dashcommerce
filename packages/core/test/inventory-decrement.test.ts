@@ -3,8 +3,11 @@ import {
 	decrementForOrderItem,
 	OversoldError,
 } from "../src/inventory/decrement";
+import { restoreForOrderItem } from "../src/inventory/restore";
+import { availableOnHand, stockLevelId } from "../src/inventory/stock";
 import { money } from "../src/money";
-import type { OrderItem, ProductFields } from "../src/types";
+import type { OrderItem, ProductFields, StockLevel } from "../src/types";
+import { memoryCollection } from "./helpers/memory-store";
 
 /**
  * Convert our camelCase ProductFields fixture into the snake_case
@@ -33,27 +36,25 @@ function toSnake(f: ProductFields): Record<string, unknown> {
 }
 
 /**
- * Minimal stub of PluginContext — only the surfaces decrement hits:
- * ctx.content.get/update, ctx.storage.product_variants.get/put,
- * ctx.storage.inventory_ledger.put.
- *
- * Product `data` uses snake_case field slugs to match emdash's real
- * collection storage — that's what decrement.ts's normalizer reads.
+ * Minimal stub of PluginContext. `draftAware: true` mimics EmDash 1.6:
+ * content.update stages a draft and content.get still returns the live
+ * published row.
  */
 function makeCtx(opts: {
 	product?: ProductFields;
 	variantStock?: number | null;
+	draftAware?: boolean;
 }) {
-	const productStore = new Map<string, unknown>();
+	const productStore = new Map<string, { id: string; data: Record<string, unknown> }>();
 	if (opts.product) {
 		productStore.set("p1", {
 			id: "p1",
 			data: toSnake(opts.product),
 		});
 	}
-	const variantStore = new Map<string, unknown>();
+	const variantStore = memoryCollection<Record<string, unknown>>();
 	if (opts.variantStock !== undefined) {
-		variantStore.set("v1", {
+		void variantStore.put("v1", {
 			id: "v1",
 			productId: "p1",
 			sku: "SKU-V1",
@@ -66,8 +67,10 @@ function makeCtx(opts: {
 			updatedAt: "2026-01-01T00:00:00Z",
 		});
 	}
-	const ledgerWrites: unknown[] = [];
+	const ledger = memoryCollection<Record<string, unknown>>();
+	const stockLevels = memoryCollection<StockLevel>();
 	const productUpdates: Array<[string, Record<string, unknown>]> = [];
+	const drafts: Array<{ id: string; data: Record<string, unknown> }> = [];
 
 	const ctx = {
 		content: {
@@ -82,32 +85,24 @@ function makeCtx(opts: {
 			) {
 				if (collection !== "products") return;
 				productUpdates.push([id, patch]);
-				const row = productStore.get(id) as { data: ProductFields } | undefined;
+				if (opts.draftAware) {
+					const live = productStore.get(id);
+					drafts.push({
+						id,
+						data: { ...(live?.data ?? {}), ...patch },
+					});
+					return;
+				}
+				const row = productStore.get(id);
 				if (row) {
 					productStore.set(id, { ...row, data: { ...row.data, ...patch } });
 				}
 			},
 		},
 		storage: {
-			product_variants: {
-				async get(id: string) {
-					return variantStore.get(id) ?? null;
-				},
-				async put(id: string, data: unknown) {
-					variantStore.set(id, data);
-				},
-				async query() {
-					return { items: [], hasMore: false };
-				},
-				async count() {
-					return 0;
-				},
-			},
-			inventory_ledger: {
-				async put(id: string, data: unknown) {
-					ledgerWrites.push({ id, data });
-				},
-			},
+			product_variants: variantStore,
+			inventory_ledger: ledger,
+			stock_levels: stockLevels,
 		},
 		log: {
 			debug() {},
@@ -117,12 +112,18 @@ function makeCtx(opts: {
 		},
 	} as unknown as import("emdash").PluginContext;
 
-	return { ctx, ledgerWrites, productUpdates, variantStore, productStore };
+	return {
+		ctx,
+		ledger,
+		productUpdates,
+		drafts,
+		variantStore,
+		productStore,
+		stockLevels,
+	};
 }
 
-function orderItem(
-	overrides: Partial<OrderItem> = {},
-): OrderItem {
+function orderItem(overrides: Partial<OrderItem> = {}): OrderItem {
 	return {
 		id: "oi1",
 		orderId: "o1",
@@ -162,14 +163,27 @@ function baseProduct(overrides: Partial<ProductFields> = {}): ProductFields {
 	};
 }
 
+async function liveOnHand(
+	ctx: import("emdash").PluginContext,
+	productId: string,
+	contentQty: number | null,
+	variantId?: string,
+): Promise<number | null> {
+	const { readLiveOnHand } = await import("../src/inventory/stock");
+	return readLiveOnHand(ctx, productId, { variantId, contentQuantity: contentQty });
+}
+
 describe("decrementForOrderItem — product path", () => {
 	it("decrements stock when sufficient", async () => {
-		const { ctx, productUpdates } = makeCtx({
+		const { ctx, productUpdates, stockLevels } = makeCtx({
 			product: baseProduct({ stockQuantity: 5 }),
 		});
 		const result = await decrementForOrderItem(ctx, orderItem({ quantity: 2 }));
 		expect(result.newStock).toBe(3);
-		expect(productUpdates[0]?.[1]).toMatchObject({ stock_quantity: 3 });
+		expect(productUpdates).toHaveLength(0);
+		const row = await stockLevels.get(stockLevelId("p1"));
+		expect(row?.onHand).toBe(3);
+		expect(row?.baseline).toBe(5);
 	});
 
 	it("throws OversoldError when decrement would go negative", async () => {
@@ -180,26 +194,28 @@ describe("decrementForOrderItem — product path", () => {
 	});
 
 	it("leaves stock untouched when throwing (no partial write)", async () => {
-		const { ctx, productUpdates } = makeCtx({
+		const { ctx, productUpdates, stockLevels } = makeCtx({
 			product: baseProduct({ stockQuantity: 1 }),
 		});
 		await expect(
 			decrementForOrderItem(ctx, orderItem({ quantity: 3 })),
 		).rejects.toBeInstanceOf(OversoldError);
 		expect(productUpdates).toHaveLength(0);
+		expect(stockLevels.rows.size).toBe(0);
 	});
 
 	it("skips decrement when product is not tracking stock", async () => {
-		const { ctx, productUpdates } = makeCtx({
+		const { ctx, productUpdates, stockLevels } = makeCtx({
 			product: baseProduct({ manageStock: false, stockQuantity: null }),
 		});
 		const result = await decrementForOrderItem(ctx, orderItem());
 		expect(result.newStock).toBeNull();
 		expect(productUpdates).toHaveLength(0);
+		expect(stockLevels.rows.size).toBe(0);
 	});
 
 	it("stamps belowThresholdAt the first time stock dips below threshold", async () => {
-		const { ctx, productUpdates } = makeCtx({
+		const { ctx, stockLevels } = makeCtx({
 			product: baseProduct({
 				stockQuantity: 10,
 				lowStockThreshold: 5,
@@ -208,11 +224,12 @@ describe("decrementForOrderItem — product path", () => {
 		});
 		const result = await decrementForOrderItem(ctx, orderItem({ quantity: 6 }));
 		expect(result.belowThreshold).toBe(true);
-		expect(productUpdates[0]?.[1]).toHaveProperty("below_threshold_at");
+		const row = await stockLevels.get(stockLevelId("p1"));
+		expect(row?.belowThresholdAt).toBeTruthy();
 	});
 
 	it("does NOT re-stamp belowThresholdAt on subsequent decrements", async () => {
-		const { ctx, productUpdates } = makeCtx({
+		const { ctx, stockLevels } = makeCtx({
 			product: baseProduct({
 				stockQuantity: 3,
 				lowStockThreshold: 5,
@@ -221,20 +238,24 @@ describe("decrementForOrderItem — product path", () => {
 		});
 		const result = await decrementForOrderItem(ctx, orderItem({ quantity: 1 }));
 		expect(result.belowThreshold).toBe(false);
-		expect(productUpdates[0]?.[1]).not.toHaveProperty("below_threshold_at");
+		const row = await stockLevels.get(stockLevelId("p1"));
+		expect(row?.belowThresholdAt).toBe("2026-01-01T00:00:00Z");
 	});
 });
 
 describe("decrementForOrderItem — variant path", () => {
 	it("decrements a variant with sufficient stock", async () => {
-		const { ctx, variantStore } = makeCtx({ variantStock: 4 });
+		const { ctx, variantStore, stockLevels } = makeCtx({ variantStock: 4 });
 		const result = await decrementForOrderItem(
 			ctx,
 			orderItem({ variantId: "v1", quantity: 2 }),
 		);
 		expect(result.newStock).toBe(2);
-		const v = variantStore.get("v1") as { stockQuantity: number };
-		expect(v.stockQuantity).toBe(2);
+		const v = (await variantStore.get("v1")) as { stockQuantity: number };
+		expect(v.stockQuantity).toBe(4);
+		const row = await stockLevels.get(stockLevelId("p1", "v1"));
+		expect(row?.onHand).toBe(2);
+		expect(row?.baseline).toBe(4);
 	});
 
 	it("throws OversoldError for variant going negative", async () => {
@@ -245,13 +266,174 @@ describe("decrementForOrderItem — variant path", () => {
 	});
 
 	it("skips when variant is not tracking stock", async () => {
-		const { ctx, variantStore } = makeCtx({ variantStock: null });
+		const { ctx, variantStore, stockLevels } = makeCtx({ variantStock: null });
 		const result = await decrementForOrderItem(
 			ctx,
 			orderItem({ variantId: "v1" }),
 		);
 		expect(result.newStock).toBeNull();
-		const v = variantStore.get("v1") as { stockQuantity: unknown };
+		const v = (await variantStore.get("v1")) as { stockQuantity: unknown };
 		expect(v.stockQuantity).toBeNull();
+		expect(stockLevels.rows.size).toBe(0);
+	});
+});
+
+describe("draft-staging content.update (EmDash 1.6)", () => {
+	it("lowers live stock even when content.update only stages a draft", async () => {
+		const { ctx, productStore, drafts, productUpdates, stockLevels } = makeCtx({
+			product: baseProduct({ stockQuantity: 25 }),
+			draftAware: true,
+		});
+		const first = await decrementForOrderItem(ctx, orderItem({ quantity: 1 }));
+		expect(first.newStock).toBe(24);
+		expect(productStore.get("p1")?.data.stock_quantity).toBe(25);
+		expect(drafts).toHaveLength(0);
+		expect(productUpdates).toHaveLength(0);
+		expect(await liveOnHand(ctx, "p1", 25)).toBe(24);
+
+		const second = await decrementForOrderItem(
+			ctx,
+			orderItem({ id: "oi2", orderId: "o2", quantity: 1 }),
+		);
+		expect(second.newStock).toBe(23);
+		expect(productStore.get("p1")?.data.stock_quantity).toBe(25);
+		expect(await liveOnHand(ctx, "p1", 25)).toBe(23);
+		const row = await stockLevels.get(stockLevelId("p1"));
+		expect(row?.onHand).toBe(23);
+		expect(row?.baseline).toBe(25);
+	});
+
+	it("would have left live stock stuck if it wrote through content.update", async () => {
+		const { ctx, productStore, drafts } = makeCtx({
+			product: baseProduct({ stockQuantity: 25 }),
+			draftAware: true,
+		});
+		await ctx.content!.update!("products", "p1", { stock_quantity: 24 });
+		expect(productStore.get("p1")?.data.stock_quantity).toBe(25);
+		expect(drafts).toHaveLength(1);
+		expect(drafts[0]?.data.stock_quantity).toBe(24);
+		expect(availableOnHand(25, null)).toBe(25);
+	});
+
+});
+
+describe("merchant baseline reset and restore", () => {
+	it("resets from a published stock_quantity change", async () => {
+		const { ctx, productStore } = makeCtx({
+			product: baseProduct({ stockQuantity: 25 }),
+		});
+		await decrementForOrderItem(ctx, orderItem({ quantity: 1 }));
+		expect(await liveOnHand(ctx, "p1", 25)).toBe(24);
+		const live = productStore.get("p1");
+		if (live) {
+			productStore.set("p1", {
+				...live,
+				data: { ...live.data, stock_quantity: 50 },
+			});
+		}
+		const next = await decrementForOrderItem(
+			ctx,
+			orderItem({ id: "oi2", orderId: "o2", quantity: 1 }),
+		);
+		expect(next.newStock).toBe(49);
+		expect(await liveOnHand(ctx, "p1", 50)).toBe(49);
+	});
+
+	it("restores only units the order actually debited", async () => {
+		const { ctx } = makeCtx({ product: baseProduct({ stockQuantity: 5 }) });
+		await decrementForOrderItem(ctx, orderItem({ quantity: 2 }));
+		expect(await liveOnHand(ctx, "p1", 5)).toBe(3);
+		const restored = await restoreForOrderItem(ctx, {
+			orderItem: orderItem({ quantity: 2 }),
+			quantity: 2,
+			reason: "refund",
+			refundId: "r1",
+		});
+		expect(restored.newStock).toBe(5);
+		const extra = await restoreForOrderItem(ctx, {
+			orderItem: orderItem({ quantity: 2 }),
+			quantity: 2,
+			reason: "refund",
+			refundId: "r2",
+		});
+		expect(extra.newStock).toBeNull();
+		expect(await liveOnHand(ctx, "p1", 5)).toBe(5);
+	});
+
+	it("skips a second decrement for the same order line", async () => {
+		const { ctx, ledger } = makeCtx({ product: baseProduct({ stockQuantity: 5 }) });
+		await decrementForOrderItem(ctx, orderItem({ quantity: 1 }));
+		await decrementForOrderItem(ctx, orderItem({ quantity: 1 }));
+		expect(await liveOnHand(ctx, "p1", 5)).toBe(4);
+		expect(ledger.rows.size).toBe(1);
+	});
+});
+
+describe("concurrent decrements", () => {
+	it("does not lose a unit when two sales race", async () => {
+		const { ctx } = makeCtx({ product: baseProduct({ stockQuantity: 2 }) });
+		const [a, b] = await Promise.all([
+			decrementForOrderItem(ctx, orderItem({ id: "oi-a", orderId: "oa", quantity: 1 })),
+			decrementForOrderItem(ctx, orderItem({ id: "oi-b", orderId: "ob", quantity: 1 })),
+		]);
+		const hands = [a.newStock, b.newStock].sort();
+		expect(hands).toEqual([0, 1]);
+		expect(await liveOnHand(ctx, "p1", 2)).toBe(0);
+	});
+
+	it("lets only one of two last-unit sales succeed", async () => {
+		const { ctx } = makeCtx({ product: baseProduct({ stockQuantity: 1 }) });
+		const results = await Promise.allSettled([
+			decrementForOrderItem(ctx, orderItem({ id: "oi-a", orderId: "oa", quantity: 1 })),
+			decrementForOrderItem(ctx, orderItem({ id: "oi-b", orderId: "ob", quantity: 1 })),
+		]);
+		const ok = results.filter((r) => r.status === "fulfilled");
+		const rejected = results.filter((r) => r.status === "rejected");
+		expect(ok).toHaveLength(1);
+		expect(rejected).toHaveLength(1);
+		expect(rejected[0]?.status === "rejected" && rejected[0].reason).toBeInstanceOf(
+			OversoldError,
+		);
+		expect(await liveOnHand(ctx, "p1", 1)).toBe(0);
+	});
+
+	it("does not lose a variant unit when two sales race", async () => {
+		const { ctx } = makeCtx({ variantStock: 2 });
+		const [a, b] = await Promise.all([
+			decrementForOrderItem(
+				ctx,
+				orderItem({ id: "oi-a", orderId: "oa", variantId: "v1", quantity: 1 }),
+			),
+			decrementForOrderItem(
+				ctx,
+				orderItem({ id: "oi-b", orderId: "ob", variantId: "v1", quantity: 1 }),
+			),
+		]);
+		const hands = [a.newStock, b.newStock].sort();
+		expect(hands).toEqual([0, 1]);
+		expect(await liveOnHand(ctx, "p1", 2, "v1")).toBe(0);
+	});
+});
+
+describe("GET /stock", () => {
+	it("returns live on-hand, not the published content field", async () => {
+		const { ctx, productStore } = makeCtx({
+			product: baseProduct({ stockQuantity: 25 }),
+			draftAware: true,
+		});
+		await decrementForOrderItem(ctx, orderItem({ quantity: 1 }));
+		expect(productStore.get("p1")?.data.stock_quantity).toBe(25);
+		const { stockRoutes } = await import("../src/routes/stock");
+		const request = new Request("http://test/stock?ids=p1");
+		const res = (await stockRoutes.stock.handler(
+			{ ...ctx, request } as unknown as import("emdash").RouteContext,
+			ctx,
+		)) as Response;
+		const body = (await res.json()) as {
+			items: Array<{ productId: string; onHand: number | null; tracked: boolean }>;
+		};
+		expect(body.items[0]?.productId).toBe("p1");
+		expect(body.items[0]?.tracked).toBe(true);
+		expect(body.items[0]?.onHand).toBe(24);
 	});
 });

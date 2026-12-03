@@ -676,6 +676,25 @@ export interface InventoryLedgerEntry {
 	createdAt: IsoDateTime;
 }
 
+/**
+ * Live stock row in plugin storage (`stock_levels`).
+ *
+ * `baseline` is the product's published `stock_quantity` (or the
+ * variant's `stockQuantity`) when this row was last created or reset.
+ * While that content value still equals `baseline`, `onHand` is the
+ * available stock. A published edit of the content value is a reset.
+ */
+export interface StockLevel {
+	productId: string;
+	variantId?: string;
+	onHand: number;
+	baseline: number;
+	belowThresholdAt?: IsoDateTime | null;
+	/** Bumped on every write; used as an `updateIf` guard when present. */
+	rev?: number;
+	updatedAt: IsoDateTime;
+}
+
 // ────────────────────────────────────────────────────────────────────────────
 // Digital download grants
 // ────────────────────────────────────────────────────────────────────────────

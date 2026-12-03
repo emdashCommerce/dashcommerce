@@ -51,6 +51,7 @@ import { ordersPublicRoutes } from "./routes/orders-public";
 import { validateEmDashCompatibility } from "./version-check";
 import { reviewsPublicRoutes } from "./routes/reviews-public";
 import { subscriptionsPublicRoutes } from "./routes/subscriptions-public";
+import { stockRoutes } from "./routes/stock";
 import { webhookRoutes } from "./routes/webhook";
 import { DASHCOMMERCE_STORAGE } from "./storage-collections";
 
@@ -93,6 +94,7 @@ export const ROUTES = {
 	...ordersPublicRoutes,
 	...reviewsPublicRoutes,
 	...subscriptionsPublicRoutes,
+	...stockRoutes,
 	...webhookRoutes,
 	...adminApiRoutes,
 } as unknown as Record<string, CommerceRouteEntry>;

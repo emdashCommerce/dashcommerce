@@ -1,20 +1,17 @@
 /**
  * Stock restoration on refund / order cancel.
  *
- * Symmetric to `inventory/decrement.ts` — writes a positive delta ledger
- * entry with reason `refund` (or `order_cancelled`, `restock`). When
- * restoration lifts stock back above `lowStockThreshold`, `belowThresholdAt`
- * is cleared so the low-stock alert can re-fire if we dip below again.
+ * Symmetric to `inventory/decrement.ts`. Restores only units this order
+ * actually debited (net ledger for the sku), so a cancel or refund of an
+ * order that never took stock does not inflate on-hand.
  */
 
-import type { ContentAccess, PluginContext } from "emdash";
-import { adjustVariantStock } from "../products/variants";
+import type { PluginContext } from "emdash";
 import { normalizeProductFields } from "../products/normalize";
-
-/** Local alias: emdash's ContentAccessWithWrite is not re-exported. */
-type ContentWriteOp = NonNullable<ContentAccess["update"]>;
+import { getVariant } from "../products/variants";
 import type { InventoryLedgerReason, OrderItem, ProductFields } from "../types";
-import { putLedgerEntry } from "./ledger";
+import { listLedgerForOrder, putLedgerEntry } from "./ledger";
+import { adjustLiveStock, isTrackedProduct } from "./stock";
 
 export interface RestoreInput {
 	orderItem: OrderItem;
@@ -38,15 +35,26 @@ async function loadProductData(
 	return normalizeProductFields(record.data as Record<string, unknown>);
 }
 
-async function writeProductData(
-	ctx: PluginContext,
-	productId: string,
-	patch: Record<string, unknown>,
-): Promise<void> {
-	if (!ctx.content) return;
-	const update = ctx.content.update as ContentWriteOp | undefined;
-	if (typeof update !== "function") return;
-	await update.call(ctx.content, "products", productId, patch);
+function sameSku(
+	entry: { productId: string; variantId?: string },
+	item: OrderItem,
+): boolean {
+	return (
+		entry.productId === item.productId &&
+		(entry.variantId ?? undefined) === (item.variantId ?? undefined)
+	);
+}
+
+/** Units this order still has out for the sku (debited minus already restored). */
+export function outstandingDebit(
+	entries: Array<{ productId: string; variantId?: string; delta: number }>,
+	item: OrderItem,
+): number {
+	let net = 0;
+	for (const entry of entries) {
+		if (sameSku(entry, item)) net += entry.delta;
+	}
+	return Math.max(0, -net);
 }
 
 export async function restoreForOrderItem(
@@ -56,47 +64,90 @@ export async function restoreForOrderItem(
 	const { orderItem, quantity, reason, refundId, note } = input;
 	if (quantity <= 0) return { newStock: null };
 
+	const ledger = orderItem.orderId ? await listLedgerForOrder(ctx, orderItem.orderId) : [];
+	if (refundId) {
+		const already = ledger.find(
+			(entry) =>
+				sameSku(entry, orderItem) &&
+				entry.reason === reason &&
+				entry.refundId === refundId &&
+				entry.delta === quantity,
+		);
+		if (already) return { newStock: already.newStockLevel };
+	}
+
+	const qty = Math.min(quantity, outstandingDebit(ledger, orderItem));
+	if (qty <= 0) {
+		return { newStock: null };
+	}
+
 	if (orderItem.variantId) {
-		const newStock = await adjustVariantStock(ctx, orderItem.variantId, quantity);
-		if (newStock === null) return { newStock: null };
+		const variant = await getVariant(ctx, orderItem.variantId);
+		if (!variant || variant.stockQuantity === null) return { newStock: null };
+		const result = await adjustLiveStock(ctx, {
+			productId: orderItem.productId,
+			variantId: orderItem.variantId,
+			baseline: variant.stockQuantity,
+			delta: qty,
+		});
 		await putLedgerEntry(ctx, {
 			productId: orderItem.productId,
 			variantId: orderItem.variantId,
-			delta: quantity,
-			newStockLevel: newStock,
+			delta: qty,
+			newStockLevel: result.onHand,
 			reason,
 			orderId: orderItem.orderId,
 			...(refundId ? { refundId } : {}),
 			...(note ? { note } : {}),
 		});
-		return { newStock };
+		return { newStock: result.onHand };
 	}
 
 	const product = await loadProductData(ctx, orderItem.productId);
-	if (!product || !product.manageStock) return { newStock: null };
-	const current = product.stockQuantity ?? 0;
-	const next = current + quantity;
-	// Emdash content updates expect snake_case field slugs.
-	const patch: Record<string, unknown> = { stock_quantity: next };
-
-	if (
-		product.lowStockThreshold !== null &&
-		product.lowStockThreshold !== undefined &&
-		product.belowThresholdAt !== null &&
-		next >= product.lowStockThreshold
-	) {
-		patch.below_threshold_at = null;
-	}
-
-	await writeProductData(ctx, orderItem.productId, patch);
+	if (!product || !isTrackedProduct(product)) return { newStock: null };
+	const result = await adjustLiveStock(ctx, {
+		productId: orderItem.productId,
+		baseline: product.stockQuantity as number,
+		delta: qty,
+		lowStockThreshold: product.lowStockThreshold,
+		previousBelowThresholdAt: product.belowThresholdAt,
+	});
 	await putLedgerEntry(ctx, {
 		productId: orderItem.productId,
-		delta: quantity,
-		newStockLevel: next,
+		delta: qty,
+		newStockLevel: result.onHand,
 		reason,
 		orderId: orderItem.orderId,
 		...(refundId ? { refundId } : {}),
 		...(note ? { note } : {}),
 	});
-	return { newStock: next };
+	return { newStock: result.onHand };
+}
+
+/** Restore each item, swallowing per-line errors so one failure cannot block the rest. */
+export async function restoreOrderItems(
+	ctx: PluginContext,
+	items: OrderItem[],
+	reason: RestoreInput["reason"],
+	opts: { refundId?: string; note?: string } = {},
+): Promise<void> {
+	for (const orderItem of items) {
+		if (orderItem.quantity <= 0) continue;
+		try {
+			await restoreForOrderItem(ctx, {
+				orderItem,
+				quantity: orderItem.quantity,
+				reason,
+				...(opts.refundId ? { refundId: opts.refundId } : {}),
+				...(opts.note ? { note: opts.note } : {}),
+			});
+		} catch (err) {
+			ctx.log.warn("Stock restore failed", {
+				orderId: orderItem.orderId,
+				orderItemId: orderItem.id,
+				productId: orderItem.productId,
+				error: err instanceof Error ? err.message : String(err),
+			});
+		}
+	}
 }
