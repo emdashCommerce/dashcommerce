@@ -26,8 +26,12 @@ export interface StripeSubscription {
 		| "incomplete"
 		| "incomplete_expired"
 		| "paused";
-	current_period_start: number; // unix seconds
-	current_period_end: number;
+	/**
+	 * Unix seconds. API versions from 2025-03-31 moved the billing period
+	 * onto each subscription item; older versions send it here.
+	 */
+	current_period_start?: number;
+	current_period_end?: number;
 	trial_end?: number | null;
 	cancel_at_period_end: boolean;
 	canceled_at?: number | null;
@@ -40,6 +44,9 @@ export interface StripeSubscription {
 		data: Array<{
 			id: string;
 			quantity: number;
+			/** Unix seconds, on API versions from 2025-03-31. */
+			current_period_start?: number;
+			current_period_end?: number;
 			price: { id: string; currency: string; unit_amount: number; recurring?: { interval: string; interval_count: number } };
 		}>;
 	};
