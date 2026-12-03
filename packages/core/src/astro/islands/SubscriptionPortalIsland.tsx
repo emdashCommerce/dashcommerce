@@ -25,6 +25,8 @@ interface Subscription {
 	status: string;
 	currency: string;
 	unitAmount: Money;
+	/** What each period charges, tax and shipping included. */
+	renewalAmount?: Money;
 	interval: string;
 	intervalCount: number;
 	currentPeriodEnd: string;
@@ -138,7 +140,7 @@ export default function SubscriptionPortalIsland({ token }: SubscriptionPortalIs
 				<strong>Status:</strong> {sub.status}
 			</p>
 			<p>
-				<strong>Price:</strong> {formatMoney(sub.unitAmount)} every{" "}
+				<strong>Price:</strong> {formatMoney(sub.renewalAmount ?? sub.unitAmount)} every{" "}
 				{intervalLabel(sub.interval, sub.intervalCount)}
 			</p>
 			<p>

@@ -141,6 +141,12 @@ export async function upsertFromStripe(
 		currency,
 		unitAmount: money(currency, price.unit_amount),
 		quantity: item.quantity,
+		// Every item recurs: the product, and the tax and shipping lines
+		// checkout adds, so their sum is what each period charges.
+		renewalAmount: money(
+			currency,
+			sub.items.data.reduce((sum, i) => sum + i.price.unit_amount * i.quantity, 0),
+		),
 		interval:
 			(price.recurring?.interval as Subscription["interval"]) ??
 			existing?.interval ??

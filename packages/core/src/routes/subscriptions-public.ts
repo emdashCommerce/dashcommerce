@@ -29,6 +29,7 @@ import { createBillingPortalSession } from "../stripe/checkout-sessions";
 import type { StripeClientOptions } from "../stripe/client";
 import { findSubscription } from "../subscriptions/create";
 import { cancel, pause, resume } from "../subscriptions/lifecycle";
+import { renewalAmountOf } from "../subscriptions/renewal-amount";
 import { verifyToken } from "../subscriptions/tokens";
 import type { Customer, Subscription } from "../types";
 import { getPublicSiteUrl } from "../util/site-url";
@@ -56,6 +57,8 @@ export interface PublicSubscription {
 	status: Subscription["status"];
 	currency: Subscription["currency"];
 	unitAmount: Subscription["unitAmount"];
+	/** What each period charges, everything included (tax, shipping). */
+	renewalAmount: Subscription["unitAmount"];
 	interval: Subscription["interval"];
 	intervalCount: number;
 	currentPeriodEnd: Subscription["currentPeriodEnd"];
@@ -70,6 +73,7 @@ export function toPublicSubscription(sub: Subscription): PublicSubscription {
 		status: sub.status,
 		currency: sub.currency,
 		unitAmount: sub.unitAmount,
+		renewalAmount: renewalAmountOf(sub),
 		interval: sub.interval,
 		intervalCount: sub.intervalCount,
 		currentPeriodEnd: sub.currentPeriodEnd,

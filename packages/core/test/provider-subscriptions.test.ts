@@ -319,7 +319,44 @@ describe("provider-managed subscriptions", () => {
 			currentPeriodEnd: "2026-02-01T00:00:00.000Z",
 		});
 		expect(sub.unitAmount).toEqual({ amount: 150_000, currency: "KES" });
+		// No plan amount from the provider: renewals charge what the first payment did.
+		expect(sub.renewalAmount).toEqual(order.total);
 		expect(getCol("subscription_invoices").size).toBe(0);
+	});
+
+	it("records the provider's plan amount as the renewal amount", async () => {
+		const current = {
+			paymentReference: "pay_sub_plan",
+			subscription: {
+				providerSubscriptionId: "plan_amount",
+				status: "active" as const,
+				amount: 180_000,
+				currency: "KES",
+			},
+		};
+		const { ctx, getCol } = setup(current);
+		const res = await deliver(
+			ctx,
+			JSON.stringify({ id: "evt_plan", orderDraftId: DRAFT_ID, paymentReference: "pay_sub_plan" }),
+		);
+		expect(res.status).toBe(200);
+		const sub = Array.from(getCol("subscriptions").values())[0] as Subscription;
+		expect(sub.renewalAmount).toEqual({ amount: 180_000, currency: "KES" });
+
+		// A later upsert that doesn't know the amount keeps it.
+		const again = await upsertProviderSubscription(ctx, {
+			providerId: "acme",
+			providerSubscriptionId: "plan_amount",
+			customerId: sub.customerId,
+			productId: sub.productId,
+			status: "past_due",
+			currency: "KES",
+			unitAmount: 150_000,
+			quantity: 1,
+			interval: "month",
+			intervalCount: 1,
+		});
+		expect(again.renewalAmount).toEqual({ amount: 180_000, currency: "KES" });
 	});
 
 	it("records a later charge as an invoice and does not create a second order", async () => {
