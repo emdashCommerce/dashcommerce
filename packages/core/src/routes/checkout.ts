@@ -212,6 +212,22 @@ async function finalizeCheckoutCart(
 	return recalculate(next, policy);
 }
 
+/**
+ * What each renewal of a subscription cart charges: the items at full
+ * price, their tax, and the chosen shipping method at its own rate. A
+ * coupon, free shipping included, discounts the first payment only, so
+ * the renewal is the cart without its coupons.
+ */
+async function renewalCartFor(
+	ctx: PluginContext,
+	cart: CartState,
+	policy: PricingPolicy,
+): Promise<CartState> {
+	if (cart.coupons.length === 0) return cart;
+	const next = await requoteShipping(ctx, { ...cart, coupons: [] });
+	return recalculate(next, policy);
+}
+
 export const checkoutRoutes = {
 	"checkout/create-intent": {
 		public: true,
@@ -673,10 +689,27 @@ export const checkoutRoutes = {
 
 			// Build Checkout Session line items from the re-priced cart.
 			// Product lines use unit prices (pre-discount). Shipping is passed
-			// as `shipping_options`. Flat/table tax is appended as its own
+			// as `shipping_options` (the Stripe provider turns it into a
+			// recurring line item in subscription mode, where Stripe refuses
+			// `shipping_options`). Flat/table tax is appended as its own
 			// line item (stripe_tax uses automatic_tax instead). Merchant
 			// coupon discounts are applied via a one-time Stripe Coupon so
 			// the hosted total matches cart.total.
+			//
+			// A subscription's lines describe what every renewal charges
+			// (`renewal`: the cart without its coupons), so tax and shipping
+			// recur with the product. The coupon then takes the first
+			// payment down to the cart total.
+			const renewal = isSubscriptionCart
+				? await renewalCartFor(ctx, recalculated, policy)
+				: undefined;
+			const renewalInterval = subscriptionLines[0]?.subscriptionConfig
+				? {
+						interval: subscriptionLines[0].subscriptionConfig.interval,
+						intervalCount: subscriptionLines[0].subscriptionConfig.intervalCount,
+					}
+				: undefined;
+			const linesSource = renewal ?? recalculated;
 			const lineItems: CheckoutLineItem[] = recalculated.items.map((line) => ({
 				amount: line.unitPrice.amount,
 				currency: line.unitPrice.currency.toLowerCase(),
@@ -697,28 +730,29 @@ export const checkoutRoutes = {
 				...(stripeTaxEnabled ? { taxBehavior: "exclusive" as const } : {}),
 			}));
 
-			if (!stripeTaxEnabled && recalculated.taxTotal.amount > 0) {
+			if (!stripeTaxEnabled && linesSource.taxTotal.amount > 0) {
 				const taxLabel =
-					recalculated.taxLines
+					linesSource.taxLines
 						.map((l) => l.label)
 						.filter(Boolean)
 						.join(", ") || "Tax";
 				lineItems.push({
-					amount: recalculated.taxTotal.amount,
+					amount: linesSource.taxTotal.amount,
 					currency: recalculated.currency.toLowerCase(),
 					name: taxLabel,
 					quantity: 1,
 					metadata: { kind: "tax" },
+					...(renewal && renewalInterval ? { recurring: renewalInterval } : {}),
 				});
 			}
 
-			const shippingOptions: CheckoutShippingOption[] = recalculated.shippingMethod
+			const shippingOptions: CheckoutShippingOption[] = linesSource.shippingMethod
 				? [
 						{
-							displayName: recalculated.shippingMethod.label,
-							amount: recalculated.shippingMethod.amount.amount,
-							currency: recalculated.shippingMethod.amount.currency.toLowerCase(),
-							metadata: { shippingMethodId: recalculated.shippingMethod.id },
+							displayName: linesSource.shippingMethod.label,
+							amount: linesSource.shippingMethod.amount.amount,
+							currency: linesSource.shippingMethod.amount.currency.toLowerCase(),
+							metadata: { shippingMethodId: linesSource.shippingMethod.id },
 						},
 					]
 				: [];
@@ -804,17 +838,36 @@ export const checkoutRoutes = {
 					}
 				: undefined;
 
+			// A subscription's lines add up to the renewal amount, so its
+			// first-payment coupon is whatever takes that down to the cart
+			// total: the cart discount plus the tax and shipping it saved.
+			// Trials are left as they were (no coupon).
+			let couponAmountOff = 0;
+			let couponName = recalculated.coupons.map((c) => c.code).join("+") || "Cart discount";
+			if (!isSubscriptionCart) {
+				couponAmountOff = recalculated.discountTotal.amount;
+			} else if (renewal && subscriptionTrialPeriodDays === 0) {
+				couponAmountOff = renewal.total.amount - recalculated.total.amount;
+				couponName =
+					renewal.taxTotal.amount > recalculated.taxTotal.amount
+						? "First payment discount (incl. tax)"
+						: "First payment discount";
+				if (couponAmountOff < 0) {
+					ctx.log.warn("Subscription renewal is less than the first payment", {
+						orderDraftId,
+						renewal: renewal.total.amount,
+						total: recalculated.total.amount,
+					});
+					couponAmountOff = 0;
+				}
+			}
+
 			let stripeDiscountCouponId: string | undefined;
-			if (
-				provider.id === "stripe" &&
-				recalculated.discountTotal.amount > 0 &&
-				!isSubscriptionCart
-			) {
-				const couponName = recalculated.coupons.map((c) => c.code).join("+") || "Cart discount";
+			if (provider.id === "stripe" && couponAmountOff > 0) {
 				const stripeCoupon = await createOneTimeCoupon(
 					ctx,
 					{
-						amountOff: recalculated.discountTotal.amount,
+						amountOff: couponAmountOff,
 						currency: recalculated.currency,
 						name: couponName,
 					},
@@ -827,6 +880,7 @@ export const checkoutRoutes = {
 			const initCheckout: InitCheckoutInput = {
 				orderDraftId,
 				amount: recalculated.total.amount,
+				...(renewal ? { renewalAmount: renewal.total.amount } : {}),
 				currency: recalculated.currency,
 				customer: {
 					email: recalculated.customerEmail ?? "",

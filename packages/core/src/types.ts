@@ -481,6 +481,12 @@ export interface Subscription {
 	currency: CurrencyCode;
 	unitAmount: Money;
 	quantity: number;
+	/**
+	 * What each period charges, everything included: the items, their tax
+	 * and shipping. Unset on rows saved before it was recorded; read it with
+	 * `renewalAmountOf`, which falls back to `unitAmount × quantity`.
+	 */
+	renewalAmount?: Money;
 	interval: "day" | "week" | "month" | "year";
 	intervalCount: number;
 	trialEndsAt?: IsoDateTime;

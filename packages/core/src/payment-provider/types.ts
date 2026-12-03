@@ -81,6 +81,13 @@ export interface InitCheckoutInput {
 	orderDraftId: string;
 	/** Integer minor units, cart total. */
 	amount: number;
+	/**
+	 * Subscription carts only: what each renewal charges, in integer minor
+	 * units. Items at full price, their tax, and the chosen shipping method
+	 * at its own rate (a coupon discounts the first payment only). Differs
+	 * from `amount` when a coupon applies. Absent in payment mode.
+	 */
+	renewalAmount?: number;
 	currency: string;
 	customer: PaymentProviderCustomer;
 	lineItems: PaymentProviderLineItem[];
