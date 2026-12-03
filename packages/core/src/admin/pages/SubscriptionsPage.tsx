@@ -28,6 +28,8 @@ import type { Subscription, SubscriptionStatus } from "../../types";
 import { useListControls } from "../hooks/useListControls";
 import { T } from "../theme";
 
+type SubscriptionRow = Subscription & { providerLabel?: string };
+
 type Action = "cancel-eop" | "cancel-now" | "pause" | "resume";
 
 interface SubscriptionsFilters {
@@ -92,7 +94,7 @@ export function SubscriptionsPage() {
 	);
 
 	const { filters, setFilter, resetFilters, items, loading, error, hasMore, loadMore, reload } =
-		useListControls<SubscriptionsFilters, Subscription>({
+		useListControls<SubscriptionsFilters, SubscriptionRow>({
 			api,
 			endpoint: "admin/subscriptions",
 			initialFilters: INITIAL,
@@ -238,19 +240,14 @@ export function SubscriptionsPage() {
 				/>
 			) : (
 				<>
-					<Table<Subscription>
+					<Table<SubscriptionRow>
 						data={items}
 						getRowKey={(s) => s.id}
 						columns={[
 							{
 								key: "provider",
 								header: "Provider",
-								render: (s) => {
-									const provider = s.providerId ?? "stripe";
-									if (provider === "stripe") return "Stripe";
-									if (provider === "flutterwave") return "Flutterwave";
-									return provider;
-								},
+								render: (s) => s.providerLabel ?? s.providerId ?? "Stripe",
 							},
 							{
 								key: "status",

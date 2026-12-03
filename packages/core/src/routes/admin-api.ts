@@ -1098,7 +1098,17 @@ async function listSubscriptions(ctx: PluginContext, req: Request): Promise<Resp
 			const emailById = new Map(customers);
 			items = items.filter((s) => (emailById.get(s.customerId) ?? "").includes(email));
 		}
-		return json({ items, cursor: result.cursor, hasMore: result.hasMore });
+		return json({
+			items: items.map((subscription) => {
+				const providerId = subscription.providerId ?? "stripe";
+				return {
+					...subscription,
+					providerLabel: getPaymentProvider(providerId)?.label ?? providerId,
+				};
+			}),
+			cursor: result.cursor,
+			hasMore: result.hasMore,
+		});
 	} catch (err) {
 		ctx.log.error("listSubscriptions failed", {
 			error: err instanceof Error ? err.message : String(err),

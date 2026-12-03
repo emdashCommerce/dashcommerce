@@ -56,10 +56,10 @@ Verified against Flutterwave's real test API with a Nigerian test account (KES w
 
 ## Use
 
-1. **Install** Flutterwave alongside the Core 0.6 release that includes its provider interfaces and currency helpers:
+1. **Install** Flutterwave with Core 0.6.0 or later in the 0.x series:
 
    ```sh
-   npm install @dashcommerce/core@^0.6.0 @dashcommerce/flutterwave
+   npm install "@dashcommerce/core@>=0.6.0 <1.0.0" @dashcommerce/flutterwave
    ```
 
 2. **Register the provider at runtime.** Import the package in a module the server loads before any request, such as `src/middleware.ts`:

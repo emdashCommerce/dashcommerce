@@ -1,4 +1,6 @@
 import { describe, expect, it, mock } from "bun:test";
+import { registerPaymentProvider, resetPaymentProviders } from "../src/payment-provider";
+import { stripePaymentProvider } from "../src/payment-provider/stripe-provider";
 import { adminApiRoutes } from "../src/routes/admin-api";
 import type { PluginContext, RouteContext } from "emdash";
 
@@ -125,6 +127,48 @@ describe("admin orders query error handling", () => {
 		expect(body.error).toBe("query_failed");
 		expect(body.message).toContain("Index not found");
 		expect(ctx.log.error).toHaveBeenCalledTimes(1);
+	});
+
+	it("listSubscriptions: uses registered provider labels and keeps legacy records readable", async () => {
+		registerPaymentProvider({
+			...stripePaymentProvider,
+			id: "subscriptions-test-provider",
+			label: "Example Gateway",
+		});
+		try {
+			const ctx = createMockContext({
+				queryReturns: {
+					items: [
+						{
+							id: "registered",
+							data: { providerId: "subscriptions-test-provider", createdAt: "2026-12-03" },
+						},
+						{ id: "legacy", data: { createdAt: "2026-12-02" } },
+						{ id: "uninstalled", data: { providerId: "removed-gateway", createdAt: "2026-12-01" } },
+					],
+					cursor: null,
+					hasMore: false,
+				},
+			});
+			const request = new Request(
+				"http://localhost/_emdash/api/plugins/dashcommerce/admin/subscriptions",
+			);
+			const response = await adminApiRoutes["admin/subscriptions"].handler(
+				{ request } as RouteContext,
+				ctx,
+			);
+
+			expect(response.status).toBe(200);
+			expect(await response.json()).toMatchObject({
+				items: [
+					{ id: "registered", providerLabel: "Example Gateway" },
+					{ id: "legacy", providerLabel: "Stripe" },
+					{ id: "uninstalled", providerLabel: "removed-gateway" },
+				],
+			});
+		} finally {
+			resetPaymentProviders();
+		}
 	});
 
 	it("listReviews: storage throw → HTTP 500 with error + ctx.log.error called", async () => {
