@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Button, Card, Loading, MoneyMinor, Table, usePluginAPI } from "../kit";
 import { MoneyDisplay } from "../ui/MoneyDisplay";
 import { StatusBadge } from "../ui/StatusBadge";
+import { intervalLabel } from "../../subscriptions/interval-label";
 import type { Customer, Order, Subscription } from "../../types";
 
 function currentCustomerId(): string | null {
@@ -118,7 +119,8 @@ export function CustomerDetailPage() {
 							header: "Price",
 							render: (s) => (
 								<>
-									<MoneyDisplay value={s.unitAmount} /> / {s.intervalCount} {s.interval}
+									<MoneyDisplay value={s.unitAmount} /> /{" "}
+									{intervalLabel(s.interval, s.intervalCount)}
 								</>
 							),
 						},
