@@ -1,6 +1,6 @@
 {
 	"name": "@dashcommerce/flutterwave",
-	"version": "0.0.0",
+	"version": "0.1.0",
 	"description": "Flutterwave payment provider for @dashcommerce/core: card, M-Pesa and mobile money through hosted checkout or Inline, verified webhooks, live status checks, refunds, vendor splits and Payment Plans subscriptions.",
 	"type": "module",
 	"main": "dist/index.mjs",
@@ -16,7 +16,10 @@
 			"types": "./dist/checkout-client.d.mts"
 		}
 	},
-	"files": ["dist", "README.md"],
+	"files": [
+		"dist",
+		"README.md"
+	],
 	"engines": {
 		"node": ">=20"
 	},

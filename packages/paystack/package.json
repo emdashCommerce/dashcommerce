@@ -1,6 +1,6 @@
 {
 	"name": "@dashcommerce/paystack",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"description": "Paystack payment provider for @dashcommerce/core: card and M-Pesa through Paystack's hosted page or its Popup on your checkout, signed webhooks, live status checks and refunds.",
 	"type": "module",
 	"main": "dist/index.mjs",

@@ -1,5 +1,11 @@
 # @dashcommerce/paystack
 
+## 0.2.0
+
+### Minor Changes
+
+- [#128](https://github.com/emdashCommerce/dashcommerce/pull/128) [`8975041`](https://github.com/emdashCommerce/dashcommerce/commit/89750414cdccfde88bc039e6b19078b95ff2bf4b) Thanks [@moset15](https://github.com/moset15)! - Cart coupons work with Paystack. A cart with a coupon used to get a 409 at checkout ("does not support: coupons"). Core already sends Paystack the total after the discount, so the package now declares `coupons`.
+
 ## 0.1.0
 
 ### Minor Changes
