@@ -14,6 +14,7 @@ import { randomId } from "../util/ids";
 import type {
 	Customer,
 	IsoDateTime,
+	Order,
 	Subscription,
 	SubscriptionInvoice,
 	SubscriptionStatus,
@@ -82,8 +83,10 @@ export async function upsertFromStripe(
 	const now = new Date().toISOString();
 	const currency = price.currency.toUpperCase();
 
+	// `||`, not `??`: a subscription event that beat `checkout.session.completed`
+	// stored "" for an unknown customer, and a later event must fill it in.
 	const customerId =
-		existing?.customerId ?? (await resolveCustomerId(ctx, sub.customer)) ?? "";
+		existing?.customerId || (await resolveCustomerId(ctx, sub.customer)) || "";
 	if (!customerId) {
 		ctx.log.warn("Subscription upsert: no customer row for Stripe customer id", {
 			stripeCustomerId: sub.customer,
@@ -176,4 +179,30 @@ export async function upsertInvoiceFromStripe(
 	}
 
 	return record;
+}
+
+/**
+ * Link a Stripe subscription's first-period order and the local
+ * subscription row, whichever webhook arrived first. Fills a blank
+ * subscription customer from the order.
+ */
+export async function linkFirstPeriodOrder(
+	ctx: PluginContext,
+	order: Order,
+	sub: Subscription,
+): Promise<void> {
+	if (!sub.customerId && order.customerId) {
+		await subsStore(ctx).put(sub.id, {
+			...sub,
+			customerId: order.customerId,
+			updatedAt: new Date().toISOString(),
+		});
+	}
+	if (order.subscriptionIds?.includes(sub.id)) return;
+	const orders = (ctx.storage as unknown as { orders: StorageCollection<Order> }).orders;
+	await orders.put(order.id, {
+		...order,
+		subscriptionIds: [...(order.subscriptionIds ?? []), sub.id],
+		updatedAt: new Date().toISOString(),
+	});
 }
