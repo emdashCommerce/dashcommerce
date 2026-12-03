@@ -286,7 +286,7 @@ function makeContext(
 					title: "Matchday ticket",
 					type: "simple",
 					prices: { [ticketPrice.currency]: { amount: ticketPrice.amount } },
-					virtual: true,
+					is_virtual: true,
 					manage_stock: false,
 				},
 			},
