@@ -19,7 +19,12 @@ import type {
 	SubscriptionStatus,
 } from "../types";
 import { money } from "../money";
-import type { StripeInvoice, StripeSubscription } from "../stripe/subscriptions";
+import {
+	type StripeInvoice,
+	type StripeSubscription,
+	invoiceSubscriptionId,
+	invoiceSubscriptionPeriod,
+} from "../stripe/subscriptions";
 
 type SubsStore = StorageCollection<Subscription>;
 type SubsInvoiceStore = StorageCollection<SubscriptionInvoice>;
@@ -152,12 +157,13 @@ export async function upsertInvoiceFromStripe(
 	ctx: PluginContext,
 	inv: StripeInvoice,
 ): Promise<SubscriptionInvoice | null> {
-	if (!inv.subscription) return null;
-	const sub = await findSubscription(ctx, inv.subscription);
+	const stripeSubscriptionId = invoiceSubscriptionId(inv);
+	if (!stripeSubscriptionId) return null;
+	const sub = await findSubscription(ctx, stripeSubscriptionId);
 	if (!sub) {
 		ctx.log.warn("Invoice for unknown subscription", {
 			invoiceId: inv.id,
-			subscriptionId: inv.subscription,
+			subscriptionId: stripeSubscriptionId,
 		});
 		return null;
 	}
@@ -184,11 +190,12 @@ export async function upsertInvoiceFromStripe(
 	};
 	await invoiceStore(ctx).put(id, record);
 
-	if (inv.status === "paid" && inv.period_start && inv.period_end) {
+	const period = invoiceSubscriptionPeriod(inv);
+	if (inv.status === "paid" && period) {
 		await subsStore(ctx).put(sub.id, {
 			...sub,
-			currentPeriodStart: new Date(inv.period_start * 1000).toISOString(),
-			currentPeriodEnd: new Date(inv.period_end * 1000).toISOString(),
+			currentPeriodStart: new Date(period.start * 1000).toISOString(),
+			currentPeriodEnd: new Date(period.end * 1000).toISOString(),
 			status: "active",
 			updatedAt: new Date().toISOString(),
 		});
