@@ -243,7 +243,7 @@ describe("stock put back by a refund that later fails", () => {
 			title: "Matchday ticket",
 			type: "simple",
 			prices: { KES: { amount: 150000 } },
-			virtual: true,
+			is_virtual: true,
 			manage_stock: true,
 			stock_quantity: start,
 		};
