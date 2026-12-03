@@ -6,6 +6,7 @@ import {
 	registerPaymentProvider,
 	resetPaymentProviders,
 } from "../src/payment-provider";
+import { cartRoutes } from "../src/routes/cart";
 import { type CheckoutDraftSnapshot, checkoutRoutes, draftKey } from "../src/routes/checkout";
 import {
 	deliverWebhook,
@@ -40,6 +41,50 @@ function charge(draftId: string, checkoutReference = `mock_ref_${draftId}`) {
 }
 
 describe("checkout draft binding", () => {
+	it("rejects variable products with no selected variant in new and saved carts", async () => {
+		const { ctx, kvStore } = makeRouteContext({ ...settings, "settings:defaultCurrency": "KES" });
+		const provider = createMockPaymentProvider();
+		let paymentCalls = 0;
+		registerPaymentProvider({
+			...provider,
+			async initCheckout(...args) {
+				paymentCalls++;
+				return provider.initCheckout(...args);
+			},
+		});
+		const getProduct = ctx.content!.get.bind(ctx.content);
+		ctx.content!.get = async (...args) => {
+			const product = await getProduct(...args);
+			return product && { ...product, data: { ...product.data, type: "variable" } };
+		};
+		const sessionId = "variant_required";
+		const route = (path: string, input: Record<string, unknown> = {}) =>
+			({
+				...ctx,
+				input,
+				request: new Request(`https://shop.example/${path}`, {
+					method: "POST",
+					headers: { Cookie: `dashcommerce_sid=${sessionId}` },
+				}),
+			}) as RouteContext;
+		const add = await cartRoutes["cart/items"].handler(
+			route("cart/items", { productId: "prod_ticket" }),
+			ctx,
+		);
+		expect(add.status).toBe(400);
+		expect(await add.json()).toMatchObject({ error: "Choose a variant for this product" });
+
+		await ctx.kv.set(`cart:${sessionId}`, ticketCart(sessionId));
+		const checkout = await checkoutRoutes["checkout/create-session"].handler(
+			route("checkout/create-session"),
+			ctx,
+		);
+		expect(checkout.status).toBe(409);
+		expect(await checkout.text()).toContain("variant required");
+		expect(paymentCalls).toBe(0);
+		expect([...kvStore.keys()].some((key) => key.startsWith("draft:"))).toBe(false);
+	});
+
 	it("requires POST before contacting the payment provider", async () => {
 		const { ctx, kvStore } = makeRouteContext(settings);
 		const provider = createMockPaymentProvider();

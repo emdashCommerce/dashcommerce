@@ -203,6 +203,10 @@ export const cartRoutes = {
 			// are stable even when the client passed a slug.
 			const productId = product.id;
 
+			if (fields.type === "variable" && !body.variantId) {
+				return errorResponse("Choose a variant for this product", 400, setCookie);
+			}
+
 			let variant = null;
 			if (body.variantId) {
 				variant = await getVariant(ctx, body.variantId);

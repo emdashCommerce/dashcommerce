@@ -110,6 +110,10 @@ async function repriceAndCheckStock(ctx: PluginContext, cart: CartState): Promis
 			continue;
 		}
 		const fields = normalizeProductFields(record.data as Record<string, unknown>);
+		if (fields.type === "variable" && !line.variantId) {
+			errors.push({ lineId: line.lineId, productId: line.productId, reason: "variant required" });
+			continue;
+		}
 		const variant = line.variantId ? await getVariant(ctx, line.variantId) : null;
 		if (line.variantId) {
 			if (!isVariantOfProduct(variant, record.id)) {
