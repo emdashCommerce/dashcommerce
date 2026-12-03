@@ -406,7 +406,7 @@ const payHint = hasProviderChoice
     if (methStep) methStep.hidden = true;
     if (payStep) payStep.dataset.ready = "1";
     if (payStepNum) payStepNum.textContent = "1";
-    if (payStepHint) {
+    if (payStepHint && !providerChoices) {
       payStepHint.textContent =
         hcRoot?.dataset.onPage === "1"
           ? `${providerLabel} opens over this page to take payment. We never see your card or mobile money details.`
@@ -568,12 +568,10 @@ const payHint = hasProviderChoice
       },
       onClosed() {
         setError(payErr, "Payment not completed. You can try again.");
-        payBtn!.disabled = false;
         resetPayButton();
       },
       onError(message) {
         setError(payErr, message);
-        payBtn!.disabled = false;
         resetPayButton();
       },
     });
@@ -581,6 +579,8 @@ const payHint = hasProviderChoice
 
   function resetPayButton() {
     if (!payBtn) return;
+    payBtn.disabled = false;
+    if (providerChoices) providerChoices.disabled = false;
     const lock = document.createElement("span");
     lock.className = "hc-lock";
     lock.setAttribute("aria-hidden", "true");
@@ -624,8 +624,6 @@ const payHint = hasProviderChoice
       window.location.href = body.url;
     } catch (err) {
       setError(payErr, err instanceof Error ? err.message : "Could not start checkout.");
-      payBtn.disabled = false;
-      if (providerChoices) providerChoices.disabled = false;
       resetPayButton();
     }
   });
