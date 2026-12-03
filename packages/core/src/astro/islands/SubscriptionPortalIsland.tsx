@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { intervalLabel } from "../../subscriptions/interval-label";
 
 /**
  * Subscription self-service island.
@@ -138,8 +139,7 @@ export default function SubscriptionPortalIsland({
 			</p>
 			<p>
 				<strong>Price:</strong> {formatMoney(sub.unitAmount)} every{" "}
-				{sub.intervalCount > 1 ? `${sub.intervalCount} ` : ""}
-				{sub.interval}
+				{intervalLabel(sub.interval, sub.intervalCount)}
 			</p>
 			<p>
 				<strong>Next billed:</strong>{" "}
