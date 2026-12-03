@@ -13,7 +13,7 @@
     },
     "packages/core": {
       "name": "@dashcommerce/core",
-      "version": "0.3.6",
+      "version": "0.5.0",
       "bin": {
         "dashcommerce-merge-seed": "dist/cli/merge-seed.js",
       },
@@ -57,6 +57,18 @@
         "typescript": "^5.9.0",
       },
     },
+    "packages/flutterwave": {
+      "name": "@dashcommerce/flutterwave",
+      "version": "0.0.0",
+      "devDependencies": {
+        "@dashcommerce/core": "workspace:*",
+        "tsdown": "^0.20.0",
+        "typescript": "^5.9.3",
+      },
+      "peerDependencies": {
+        "@dashcommerce/core": ">=0.6.0 <1.0.0",
+      },
+    },
     "packages/lite": {
       "name": "@dashcommerce/lite",
       "version": "0.2.0",
@@ -75,14 +87,14 @@
     },
     "packages/paystack": {
       "name": "@dashcommerce/paystack",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "devDependencies": {
         "@dashcommerce/core": "workspace:*",
         "tsdown": "^0.20.0",
         "typescript": "^5.9.3",
       },
       "peerDependencies": {
-        "@dashcommerce/core": "^0.4.0",
+        "@dashcommerce/core": ">=0.4.0 <1.0.0",
       },
     },
     "packages/registry-setup": {
@@ -100,7 +112,7 @@
     },
     "packages/starter": {
       "name": "@dashcommerce/starter",
-      "version": "0.3.11",
+      "version": "0.3.13",
       "dependencies": {
         "@astrojs/cloudflare": "^13.1.10",
         "@astrojs/node": "^10.0.0",
@@ -350,6 +362,8 @@
     "@dashcommerce/core": ["@dashcommerce/core@workspace:packages/core"],
 
     "@dashcommerce/create": ["@dashcommerce/create@workspace:packages/create"],
+
+    "@dashcommerce/flutterwave": ["@dashcommerce/flutterwave@workspace:packages/flutterwave"],
 
     "@dashcommerce/lite": ["@dashcommerce/lite@workspace:packages/lite"],
 
