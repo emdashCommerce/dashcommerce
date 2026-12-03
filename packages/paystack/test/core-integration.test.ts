@@ -272,7 +272,7 @@ function makeContext(
 					title: "Matchday ticket",
 					type: "simple",
 					prices: { KES: { amount: 150000 } },
-					virtual: true,
+					is_virtual: true,
 					manage_stock: false,
 				},
 			},

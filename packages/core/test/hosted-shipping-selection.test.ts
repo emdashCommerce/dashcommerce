@@ -5,6 +5,7 @@ import {
 	registerPaymentProvider,
 	resetPaymentProviders,
 } from "../src/payment-provider";
+import { cartRoutes } from "../src/routes/cart";
 import { checkoutRoutes } from "../src/routes/checkout";
 import { makeRouteContext, ticketCart } from "./helpers/route-harness";
 
@@ -59,4 +60,44 @@ it("requires a fresh shipping selection for a physical download bundle with a wi
 	expect(result.cart.shippingMethod).toBeUndefined();
 	expect(providerCalls).toBe(0);
 	expect([...kvStore.keys()].some((key) => key.startsWith("draft:"))).toBe(false);
+});
+
+it("lists only delivery destinations viable for the cart's currency and zone precedence", async () => {
+	const { ctx, getCol } = makeRouteContext({});
+	const getProduct = ctx.content!.get.bind(ctx.content);
+	ctx.content!.get = async (...args) => {
+		const product = await getProduct(...args);
+		return product && { ...product, data: { ...product.data, is_virtual: false } };
+	};
+	const cart = ticketCart("delivery-destinations");
+	await ctx.kv.set(`cart:${cart.sessionId}`, cart);
+	const zones = getCol("shipping_zones");
+	zones.set("exclude-region", { order: 0, locations: [{ country: "KE", regions: ["Coast"] }] });
+	zones.set("country", { order: 1, locations: [{ country: "KE" }] });
+	zones.set("foreign", { order: 2, locations: [{ country: "US" }] });
+	const methods = getCol("shipping_methods");
+	methods.set("kes", {
+		enabled: true,
+		zoneId: "country",
+		config: { type: "flat_rate", amount: { amount: 500, currency: "KES" } },
+	});
+	methods.set("usd", {
+		enabled: true,
+		zoneId: "foreign",
+		config: { type: "flat_rate", amount: { amount: 500, currency: "USD" } },
+	});
+
+	const response = await cartRoutes["cart/delivery"].handler(
+		{
+			request: new Request("https://shop.example/cart/delivery", {
+				headers: { Cookie: `dashcommerce_sid=${cart.sessionId}` },
+			}),
+		} as RouteContext,
+		ctx,
+	);
+	expect(response.headers.get("cache-control")).toBe("private, no-store");
+	expect(await response.json()).toEqual({
+		digitalOnly: false,
+		destinations: [{ country: "KE", anyRegion: true, regions: [], excludedRegions: ["Coast"] }],
+	});
 });
