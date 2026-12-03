@@ -55,6 +55,7 @@ export interface StripeSubscription {
 
 export interface StripeInvoice {
 	id: string;
+	payment_intent?: string | null;
 	subscription?: string;
 	customer?: string;
 	status: "draft" | "open" | "paid" | "uncollectible" | "void";

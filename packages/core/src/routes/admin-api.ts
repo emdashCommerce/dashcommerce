@@ -35,6 +35,7 @@ import { normalizeProductFields } from "../products/normalize";
 import { recomputeSummary } from "../reviews/moderate";
 import { moderateReview } from "../reviews/moderate";
 import { cancel, pause, resume } from "../subscriptions/lifecycle";
+import { listSubscriptionInvoiceRefunds } from "../subscriptions/invoice-refunds";
 import type { StripeClientOptions } from "../stripe/client";
 import { call as stripeCall } from "../stripe/client";
 import { startOnboarding } from "../vendors/onboarding";
@@ -2083,6 +2084,14 @@ async function widgetFailedSubscriptions(ctx: PluginContext): Promise<Response> 
 // ────────────────────────────────────────────────────────────────────────────
 
 export const adminApiRoutes = {
+	"admin/subscription-invoice/refunds": {
+		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
+			const invoiceId = new URL(routeCtx.request.url).searchParams.get("invoiceId");
+			if (!invoiceId) return json({ error: "Missing invoice id" }, 400);
+			const result = await listSubscriptionInvoiceRefunds(getCtx(routeCtx, _c), invoiceId);
+			return result ? json(result) : json({ error: "Invoice not found" }, 404);
+		},
+	},
 	// Orders
 	"admin/orders": {
 		permission: EDITOR_ROUTE_PERMISSION,

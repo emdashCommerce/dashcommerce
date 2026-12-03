@@ -64,6 +64,7 @@ import {
 	upsertInvoiceFromStripe,
 } from "../subscriptions/create";
 import { handleInvoicePaymentFailed } from "../subscriptions/dunning";
+import { recordStripeInvoiceRefund } from "../subscriptions/invoice-refunds";
 import {
 	addSubscriptionInterval,
 	findProviderSubscription,
@@ -1539,6 +1540,7 @@ export const webhookRoutes = {
 			let event: {
 				id: string;
 				type: string;
+				created?: number;
 				data: { object: unknown };
 			};
 			try {
@@ -1574,6 +1576,20 @@ export const webhookRoutes = {
 						);
 					case "charge.refunded":
 						return await handleChargeRefunded(ctx, event.data.object as StripeCharge);
+					case "refund.created":
+					case "refund.updated":
+					case "refund.failed": {
+						try {
+							const recorded = await recordStripeInvoiceRefund(
+								ctx, event.data.object as StripeRefund, event.id, event.created ?? 0,
+							);
+							return Response.json({ received: true, subscriptionInvoiceRefund: recorded });
+						} catch (err) {
+							throw new ConfirmationFailure(
+								`Could not record subscription invoice refund: ${err instanceof Error ? err.message : String(err)}`,
+							);
+						}
+					}
 					case "customer.subscription.created":
 					case "customer.subscription.updated":
 					case "customer.subscription.resumed":
