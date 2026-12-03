@@ -217,7 +217,7 @@ export async function deliverWebhook(
 	url = "http://test/checkout/webhook",
 ): Promise<Response> {
 	const request = new Request(url, { method: "POST", headers, body: payload });
-	const routeCtx = { ...ctx, request } as unknown as RouteContext;
+	const routeCtx = { ...ctx, request, input: payload } as unknown as RouteContext;
 	try {
 		return (await sandbox.routes["checkout/webhook"].handler(routeCtx, ctx)) as Response;
 	} catch (err) {

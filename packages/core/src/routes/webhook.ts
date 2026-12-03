@@ -701,17 +701,15 @@ async function handleChargeRefunded(ctx: PluginContext, charge: StripeCharge): P
 }
 
 export const EMDASH_BODY_CONSUMED_ERROR =
-	"EmDash consumed the request body before DashCommerce could verify the webhook signature. Apply the version-exact patch from @dashcommerce/core/patches (request.clone().json()). Unpatched EmDash 1.2 fails webhooks this way. See packages/core/patches/README.md.";
+	'EmDash consumed the request body before DashCommerce could verify the webhook signature. Declare request: { body: "text" } on checkout/webhook (DashCommerce 0.5.1+) or apply the EmDash patch in @dashcommerce/core/patches/README.md.';
 
-async function readRawBody(req: Request): Promise<string> {
-	// EmDash guards ctx.request.text()/json() after parsing into ctx.input.
-	// Our emdash patch parses via request.clone().json(), so the original
-	// body stream is still readable through an unguarded clone — required
-	// for Stripe signature verification over the exact raw payload.
-	if (req.bodyUsed) {
-		throw new Error(EMDASH_BODY_CONSUMED_ERROR);
-	}
-	return req.clone().text();
+async function readWebhookPayload(routeCtx: RouteContext, req: Request): Promise<string> {
+	const { input } = routeCtx;
+	if (typeof input === "string") return input;
+	if (input instanceof Uint8Array) return new TextDecoder().decode(input);
+	// Direct unit tests invoke the handler without going through EmDash dispatch.
+	if (!req.bodyUsed) return req.text();
+	throw new Error(EMDASH_BODY_CONSUMED_ERROR);
 }
 
 function toCartAddress(addr: PaymentProviderAddress): Address {
@@ -1102,6 +1100,11 @@ async function handleNormalizedChargeFailed(
 export const webhookRoutes = {
 	"checkout/webhook": {
 		public: true,
+		methods: ["POST"],
+		request: {
+			body: "text",
+			maxBytes: 8 * 1024 * 1024,
+		},
 		handler: async (routeCtx: RouteContext, _ctx?: PluginContext) => {
 			const ctx = (_ctx ?? (routeCtx as unknown as PluginContext)) as PluginContext;
 			const req = routeCtx.request;
@@ -1141,15 +1144,17 @@ export const webhookRoutes = {
 				});
 			}
 
-			if (req.bodyUsed) {
-				ctx.log.error(EMDASH_BODY_CONSUMED_ERROR);
-				return new Response(JSON.stringify({ error: EMDASH_BODY_CONSUMED_ERROR }), {
+			let payload: string;
+			try {
+				payload = await readWebhookPayload(routeCtx, req);
+			} catch (err) {
+				const message = err instanceof Error ? err.message : EMDASH_BODY_CONSUMED_ERROR;
+				ctx.log.error(message);
+				return new Response(JSON.stringify({ error: message }), {
 					status: 500,
 					headers: { "Content-Type": "application/json" },
 				});
 			}
-
-			const payload = await readRawBody(req);
 			const verified = await provider.verifyWebhook({
 				rawBody: payload,
 				signatureHeader: sigHeader,
