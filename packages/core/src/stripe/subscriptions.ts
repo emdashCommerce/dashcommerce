@@ -79,6 +79,21 @@ export interface StripeInvoice {
 	period_end?: number;
 	paid?: boolean;
 	hosted_invoice_url?: string | null;
+	/** From API version 2025-03-31, a subscription invoice names its subscription here. */
+	parent?: {
+		type?: string;
+		subscription_details?: { subscription?: string | null } | null;
+	} | null;
+	/** The invoice's lines; a subscription line carries the period it bills. */
+	lines?: {
+		data?: Array<{
+			period?: { start?: number; end?: number };
+			parent?: {
+				type?: string;
+				subscription_item_details?: { subscription?: string | null } | null;
+			} | null;
+		}>;
+	};
 }
 
 export interface StripePrice {
@@ -250,4 +265,36 @@ export async function createProduct(
 		idempotencyKey,
 		client,
 	});
+}
+
+/** The subscription an invoice belongs to, on any Stripe API version. */
+export function invoiceSubscriptionId(inv: StripeInvoice): string | undefined {
+	return inv.subscription ?? inv.parent?.subscription_details?.subscription ?? undefined;
+}
+
+/**
+ * The subscription period an invoice bills, from its subscription lines. The
+ * invoice's own `period_start`/`period_end` aren't that: on the first invoice
+ * they're both the creation time. Older payloads without line periods fall
+ * back to them.
+ */
+export function invoiceSubscriptionPeriod(
+	inv: StripeInvoice,
+): { start: number; end: number } | undefined {
+	const periods = (inv.lines?.data ?? [])
+		.map((line) => line.period)
+		.filter(
+			(p): p is { start: number; end: number } =>
+				typeof p?.start === "number" && typeof p?.end === "number" && p.end > p.start,
+		);
+	if (periods.length > 0) {
+		return {
+			start: Math.min(...periods.map((p) => p.start)),
+			end: Math.max(...periods.map((p) => p.end)),
+		};
+	}
+	if (inv.period_start && inv.period_end && inv.period_end > inv.period_start) {
+		return { start: inv.period_start, end: inv.period_end };
+	}
+	return undefined;
 }
