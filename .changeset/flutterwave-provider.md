@@ -16,4 +16,4 @@ New package: a Flutterwave payment provider for DashCommerce, built on core's Pa
 - Split reconciliation: parses `meta.split_settlement_info` and `app_fee` into core's `splitSettlement`, so the order records what each subaccount earned.
 - "Test Flutterwave connection" checks the saved key in test or live mode with a read-only balances call.
 
-Needs core 0.4.0 or later with the provider seams (public key, split allocations, payout onboarding, split settlement). Register with `import "@dashcommerce/flutterwave"`, add `api.flutterwave.com` to `allowedHosts`, and point the webhook at `…/checkout/webhook?provider=flutterwave`.
+Install alongside the Core 0.6 release that includes the payout onboarding, split settlement, subscription and currency conversion changes used by this provider. Register with `import "@dashcommerce/flutterwave"`, add `api.flutterwave.com` to `allowedHosts`, and point the webhook at `…/checkout/webhook?provider=flutterwave`.
