@@ -1169,6 +1169,53 @@ describe("flutterwavePaymentProvider", () => {
 			expect(paths).toContain("/v3/transactions/908790/refund");
 		});
 
+		it.each(["charge-ref", "different-ref"])(
+			"checks the provider charge reference on a refund whose numeric transaction differs (%s)",
+			async (refundRef) => {
+				let posts = 0;
+				const ctx = makeMockRuntimeContext(async (url, init) => {
+					const path = new URL(url).pathname;
+					if (path === "/v3/refunds") {
+						return flutterwaveOk([
+							{
+								id: 44,
+								status: "completed-mpgs",
+								transaction_id: 222,
+								flw_ref: refundRef,
+								amount_refunded: 50,
+								currency: "KES",
+								comment: "(refundRequestId=refund-44)",
+							},
+						]);
+					}
+					if (path === "/v3/transactions/111/verify") {
+						return flutterwaveOk({ id: 111, flw_ref: "charge-ref", currency: "KES" });
+					}
+					if (init?.method === "POST") posts++;
+					throw new Error(`Unexpected request to ${path}`);
+				});
+				const recover = flutterwavePaymentProvider.refund(
+					ctx,
+					{
+						paymentReference: "111",
+						refundRequestId: "refund-44",
+						currency: "KES",
+						amount: 5000,
+						beforeDispatch: async () => {
+							throw new Error("Original refund already dispatched");
+						},
+					},
+					credentials,
+				);
+				if (refundRef === "charge-ref") {
+					expect(await recover).toMatchObject({ providerRefundId: "44", amount: 5000 });
+				} else {
+					await expect(recover).rejects.toThrow("Original refund already dispatched");
+				}
+				expect(posts).toBe(0);
+			},
+		);
+
 		it("requires a usable refundRequestId and a payment reference", async () => {
 			const ctx = makeMockRuntimeContext(async () => flutterwaveOk({}));
 			await expect(

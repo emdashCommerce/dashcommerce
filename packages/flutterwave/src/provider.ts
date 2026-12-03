@@ -626,8 +626,8 @@ function refundTransactionId(refund: FlutterwaveRefundData): number | undefined 
 /**
  * Find a refund on this transaction already made for `refundRequestId`.
  * Flutterwave's refund list is not filterable by transaction, so this walks
- * recent pages and matches the id and the tag. A failed refund does not
- * count, so it can be retried. The earliest match wins.
+ * recent pages for the request tag and confirms ownership of the original charge.
+ * A failed refund does not count. Ambiguous matching refunds require review.
  *
  * `GET /v3/refunds` is not available to every key: a real test-mode run
  * (24 Nov 2026) answered `400 {"message":"unauthorized"}` on an account that
@@ -640,8 +640,8 @@ function refundTransactionId(refund: FlutterwaveRefundData): number | undefined 
 async function findRefundForRequest(
 	ctx: PaymentProviderRuntimeContext,
 	client: FlutterwaveCallOptions["client"],
-	transactionId: number,
 	refundRequestId: string,
+	matchesCharge: (refund: FlutterwaveRefundData) => Promise<boolean>,
 ): Promise<FlutterwaveRefundData | undefined> {
 	const matches: FlutterwaveRefundData[] = [];
 	try {
@@ -658,7 +658,6 @@ async function findRefundForRequest(
 			}
 			const result = await listRefundPage(ctx, client, page);
 			for (const refund of result.data) {
-				if (refundTransactionId(refund) !== transactionId) continue;
 				const note = refund.comment ?? refund.comments ?? "";
 				if (COMMENT_REQUEST_ID.exec(note)?.[1] !== refundRequestId) continue;
 				if (!isFailedRefund(refund.status)) matches.push(refund);
@@ -680,12 +679,12 @@ async function findRefundForRequest(
 		return undefined;
 	}
 
-	matches.sort(
-		(a, b) =>
-			(a.created_at ?? a.createdAt ?? "").localeCompare(b.created_at ?? b.createdAt ?? "") ||
-			a.id - b.id,
-	);
-	return matches[0];
+	const confirmed = new Map<string, FlutterwaveRefundData>();
+	for (const refund of matches) {
+		if (await matchesCharge(refund)) confirmed.set(String(refund.id), refund);
+	}
+	if (confirmed.size > 1) throw new Error("Flutterwave returned multiple refunds for this request");
+	return confirmed.values().next().value;
 }
 
 /** Resolve a transaction id from either a numeric id or a `tx_ref`. */
@@ -1443,7 +1442,23 @@ export const flutterwavePaymentProvider: PaymentProvider = {
 		// Flutterwave accepts an identical second refund as a new one, so a
 		// retry with the same refundRequestId must find the first refund
 		// rather than create another.
-		const existing = await findRefundForRequest(ctx, client, transactionId, input.refundRequestId);
+		let charge: Promise<FlutterwaveVerifyData> | undefined;
+		const matchesCharge = async (refund: FlutterwaveRefundData) => {
+			if (refundTransactionId(refund) === transactionId) return true;
+			if (!refund.flw_ref?.trim()) return false;
+			charge ??= call<FlutterwaveVerifyData>(ctx, {
+				client,
+				method: "GET",
+				path: `/transactions/${transactionId}/verify`,
+			});
+			const verified = await charge;
+			return (
+				Number(verified.id) === transactionId &&
+				verified.currency?.toUpperCase() === input.currency.toUpperCase() &&
+				verified.flw_ref === refund.flw_ref
+			);
+		};
+		const existing = await findRefundForRequest(ctx, client, input.refundRequestId, matchesCharge);
 		if (
 			existing &&
 			((input.amount !== undefined &&
@@ -1467,6 +1482,10 @@ export const flutterwavePaymentProvider: PaymentProvider = {
 					comments: refundCommentFor(input.refundRequestId, input.reason),
 				},
 			});
+		}
+
+		if (refundTransactionId(data) !== undefined && !(await matchesCharge(data))) {
+			throw new Error("Flutterwave refund did not match the original verified charge");
 		}
 
 		const amount = toMinorUnits(data.amount_refunded, input.currency) ?? input.amount ?? 0;
