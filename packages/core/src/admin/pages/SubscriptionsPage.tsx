@@ -24,6 +24,8 @@ import {
 import { MoneyDisplay } from "../ui/MoneyDisplay";
 import { StatusBadge } from "../ui/StatusBadge";
 import { EmptyState } from "../ui/EmptyState";
+import { intervalLabel } from "../../subscriptions/interval-label";
+import { renewalAmountOf } from "../../subscriptions/renewal-amount";
 import type { Subscription, SubscriptionStatus } from "../../types";
 import { useListControls } from "../hooks/useListControls";
 import { T } from "../theme";
@@ -272,12 +274,10 @@ export function SubscriptionsPage() {
 								header: "Amount",
 								render: (s) => (
 									<>
-										<MoneyDisplay value={s.unitAmount} />
+										<MoneyDisplay value={renewalAmountOf(s)} />
 										<span style={{ color: T.textMuted }}>
 											{" "}
-											/ {s.intervalCount > 1 ? `${s.intervalCount} ` : ""}
-											{s.interval}
-											{s.quantity > 1 ? ` × ${s.quantity}` : ""}
+											/ {intervalLabel(s.interval, s.intervalCount)}
 										</span>
 									</>
 								),

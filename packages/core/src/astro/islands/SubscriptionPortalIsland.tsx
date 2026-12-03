@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { intervalLabel } from "../../subscriptions/interval-label";
 
 /**
  * Subscription self-service island.
@@ -24,6 +25,8 @@ interface Subscription {
 	status: string;
 	currency: string;
 	unitAmount: Money;
+	/** What each period charges, tax and shipping included. */
+	renewalAmount?: Money;
 	interval: string;
 	intervalCount: number;
 	currentPeriodEnd: string;
@@ -137,9 +140,8 @@ export default function SubscriptionPortalIsland({ token }: SubscriptionPortalIs
 				<strong>Status:</strong> {sub.status}
 			</p>
 			<p>
-				<strong>Price:</strong> {formatMoney(sub.unitAmount)} every{" "}
-				{sub.intervalCount > 1 ? `${sub.intervalCount} ` : ""}
-				{sub.interval}
+				<strong>Price:</strong> {formatMoney(sub.renewalAmount ?? sub.unitAmount)} every{" "}
+				{intervalLabel(sub.interval, sub.intervalCount)}
 			</p>
 			<p>
 				<strong>Next billed:</strong> {new Date(sub.currentPeriodEnd).toLocaleDateString()}
