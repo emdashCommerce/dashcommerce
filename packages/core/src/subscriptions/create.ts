@@ -190,6 +190,9 @@ export async function upsertInvoiceFromStripe(
 	const record: SubscriptionInvoice = {
 		id,
 		stripeInvoiceId: inv.id,
+		...(inv.status === "paid" && inv.billing_reason === "subscription_cycle" && inv.payment_intent
+			? { stripePaymentIntentId: inv.payment_intent }
+			: { stripePaymentIntentId: existing?.data.stripePaymentIntentId }),
 		subscriptionId: sub.id,
 		amount: money(inv.currency.toUpperCase(), inv.amount_paid || inv.amount_due),
 		status: inv.status,
