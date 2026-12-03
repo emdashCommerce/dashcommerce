@@ -1,0 +1,94 @@
+/**
+ * Public live-stock lookup for product cards and add-to-cart.
+ *
+ *   GET /stock?ids={id,id,...}
+ *
+ * `ids` are product content ids. Response on-hand is the plugin-owned
+ * live count (baseline plus movements), not the published content field.
+ * Caps at 50 ids.
+ */
+
+import type { PluginContext, RouteContext } from "emdash";
+import {
+	availableOnHand,
+	getStockLevels,
+	isTrackedProduct,
+	stockLevelId,
+} from "../inventory/stock";
+import { normalizeProductFields } from "../products/normalize";
+import { listVariantsForProduct } from "../products/variants";
+import type { ProductVariant } from "../types";
+
+function json(body: unknown, status = 200): Response {
+	return new Response(JSON.stringify(body), {
+		status,
+		headers: { "Content-Type": "application/json" },
+	});
+}
+
+export const stockRoutes = {
+	stock: {
+		public: true,
+		handler: async (routeCtx: RouteContext, _ctx?: PluginContext) => {
+			const ctx = (_ctx ?? (routeCtx as unknown as PluginContext)) as PluginContext;
+			const raw = new URL(routeCtx.request.url).searchParams.get("ids") ?? "";
+			const ids = raw
+				.split(",")
+				.map((id) => id.trim())
+				.filter(Boolean)
+				.slice(0, 50);
+			if (ids.length === 0 || !ctx.content) return json({ items: [] });
+
+			const loaded = await Promise.all(
+				ids.map(async (id) => {
+					const record = await ctx.content!.get("products", id);
+					if (!record) return null;
+					return { id: record.id, data: record.data as Record<string, unknown> };
+				}),
+			);
+			const products: Array<{ id: string; data: Record<string, unknown> }> = [];
+			for (const p of loaded) {
+				if (p) products.push(p);
+			}
+
+			const variantsByProduct = new Map<string, ProductVariant[]>();
+			const levelIds: string[] = [];
+			for (const p of products) {
+				levelIds.push(stockLevelId(p.id));
+				let listedItems: ProductVariant[] = [];
+				try {
+					listedItems = (await listVariantsForProduct(ctx, p.id, { activeOnly: true })).items;
+				} catch {
+					listedItems = [];
+				}
+				variantsByProduct.set(p.id, listedItems);
+				for (const variant of listedItems) {
+					if (variant.stockQuantity !== null) {
+						levelIds.push(stockLevelId(p.id, variant.id));
+					}
+				}
+			}
+			const rows = await getStockLevels(ctx, levelIds);
+
+			const items = products.map((p) => {
+				const fields = normalizeProductFields(p.data as Record<string, unknown>);
+				const tracked = isTrackedProduct(fields);
+				const row = rows.get(stockLevelId(p.id));
+				const onHand = tracked ? availableOnHand(fields.stockQuantity, row) : null;
+				const variants = (variantsByProduct.get(p.id) ?? [])
+					.filter((v) => v.stockQuantity !== null)
+					.map((v) => ({
+						variantId: v.id,
+						onHand: availableOnHand(v.stockQuantity, rows.get(stockLevelId(p.id, v.id))),
+					}));
+				return {
+					productId: p.id,
+					tracked,
+					onHand,
+					...(variants.length > 0 ? { variants } : {}),
+				};
+			});
+			return json({ items });
+		},
+	},
+};

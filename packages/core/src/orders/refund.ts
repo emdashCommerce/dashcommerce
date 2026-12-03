@@ -8,7 +8,7 @@
  *        │
  *        ├─→ PaymentProvider.refund (idempotency-keyed by refundRequestId)
  *        ├─→ refunds.put (unique-indexed on stripeRefundId)
- *        ├─→ inventory.restore (when lineItemRefunds + restock)
+ *        ├─→ inventory.restore (when restock; all lines if none listed)
  *        ├─→ order.status / paymentStatus / refundedTotal update
  *        └─→ refund email
  *
@@ -20,7 +20,7 @@
 
 import type { PluginContext, StorageCollection } from "emdash";
 import { OversoldError, decrementForOrderItem } from "../inventory/decrement";
-import { restoreForOrderItem } from "../inventory/restore";
+import { restoreForOrderItem, restoreOrderItems } from "../inventory/restore";
 import { CurrencyMismatchError, type Money, add, money } from "../money";
 import { loadPaymentProviderCredentials, requirePaymentProvider } from "../payment-provider";
 import type { StripeClientOptions } from "../stripe/client";
@@ -265,28 +265,33 @@ async function applyOrderRefund(
 		return refund;
 	}
 
-	// Optional restock per line item.
-	if (input.restock && input.lineItemRefunds?.length) {
+	// Optional restock. A full refund with restock and no line list
+	// restores every item the order actually debited.
+	if (input.restock) {
 		const items = await loadOrderItems(ctx, order.id);
-		const byId = new Map(items.map((it) => [it.id, it]));
-		for (const li of input.lineItemRefunds) {
-			const orderItem = byId.get(li.orderItemId);
-			if (!orderItem) continue;
-			if (li.quantity <= 0) continue;
-			try {
-				await restoreForOrderItem(ctx, {
-					orderItem,
-					quantity: li.quantity,
-					reason: "refund",
-					refundId: refund.id,
-				});
-			} catch (err) {
-				ctx.log.warn("Stock restore failed during refund", {
-					refundId: refund.id,
-					orderItemId: li.orderItemId,
-					error: err instanceof Error ? err.message : String(err),
-				});
+		if (input.lineItemRefunds?.length) {
+			const byId = new Map(items.map((it) => [it.id, it]));
+			for (const li of input.lineItemRefunds) {
+				const orderItem = byId.get(li.orderItemId);
+				if (!orderItem) continue;
+				if (li.quantity <= 0) continue;
+				try {
+					await restoreForOrderItem(ctx, {
+						orderItem,
+						quantity: li.quantity,
+						reason: "refund",
+						refundId: refund.id,
+					});
+				} catch (err) {
+					ctx.log.warn("Stock restore failed during refund", {
+						refundId: refund.id,
+						orderItemId: li.orderItemId,
+						error: err instanceof Error ? err.message : String(err),
+					});
+				}
 			}
+		} else {
+			await restoreOrderItems(ctx, items, "refund", { refundId: refund.id });
 		}
 	}
 

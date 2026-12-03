@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 export interface VariantOption {
 	id: string;
@@ -37,6 +37,29 @@ export default function AddToCartIsland({
 	const [mismatch, setMismatch] = useState<CurrencyMismatch | null>(null);
 	const [selected, setSelected] = useState<Record<string, string>>({});
 	const [quantity, setQuantity] = useState(1);
+	const [soldOut, setSoldOut] = useState(false);
+
+	useEffect(() => {
+		if (!productId) return;
+		let cancelled = false;
+		void fetch(
+			`/_emdash/api/plugins/dashcommerce/stock?ids=${encodeURIComponent(productId)}`,
+			{ credentials: "include" },
+		)
+			.then((res) => (res.ok ? res.json() : null))
+			.then((body: { items?: Array<{ onHand: number | null; tracked?: boolean; variants?: Array<{ variantId: string; onHand: number | null }> }> } | null) => {
+				if (cancelled || !body?.items?.[0]) return;
+				const row = body.items[0];
+				const live = variantId
+					? (row.variants?.find((v) => v.variantId === variantId)?.onHand ?? row.onHand)
+					: row.onHand;
+				if (row.tracked && live !== null && live <= 0) setSoldOut(true);
+			})
+			.catch(() => {});
+		return () => {
+			cancelled = true;
+		};
+	}, [productId, variantId]);
 
 	async function switchCurrencyAndRetry(next: string) {
 		setError(null);
@@ -107,6 +130,11 @@ export default function AddToCartIsland({
 					cartCurrency?: string;
 					switchableCurrencies?: string[];
 				};
+				if (body.code === "insufficient_stock") {
+					setSoldOut(true);
+					setError(body.error ?? "Not enough stock");
+					return;
+				}
 				if (
 					body.code === "currency_not_priced" &&
 					body.cartCurrency &&
@@ -173,10 +201,16 @@ export default function AddToCartIsland({
 				</label>
 				<button
 					type="button"
-					disabled={disabled || adding || needsVariantPick}
+					disabled={disabled || adding || needsVariantPick || soldOut}
 					onClick={add}
 				>
-					{adding ? "Adding…" : needsVariantPick ? "Pick a variant" : label}
+					{adding
+						? "Adding…"
+						: soldOut
+							? "Sold out"
+							: needsVariantPick
+								? "Pick a variant"
+								: label}
 				</button>
 			</div>
 			{error && <p role="alert" className="dc-add-to-cart__error">{error}</p>}
