@@ -50,6 +50,7 @@ import type {
 } from "../types";
 import { resolvePrice } from "../products/pricing";
 import { normalizeProductFields } from "../products/normalize";
+import { requiresShipping } from "../products/types";
 import { getVariant } from "../products/variants";
 import { isVariantOfProduct } from "../products/variant-guard";
 import { readLiveOnHand, recordStamp } from "../inventory/stock";
@@ -358,7 +359,7 @@ export const cartRoutes = {
 						amount: priced.unit.amount * qty,
 					},
 					title: fields.title,
-					isDigital: fields.isVirtual || fields.isDownloadable,
+					isDigital: !requiresShipping(fields),
 					...(fields.vendorId ? { vendorId: fields.vendorId } : {}),
 					...(fields.subscriptionConfig
 						? { subscriptionConfig: fields.subscriptionConfig }

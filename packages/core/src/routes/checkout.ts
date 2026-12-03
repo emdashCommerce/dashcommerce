@@ -34,6 +34,7 @@ import {
 	unsupportedHostedCheckoutFeatures,
 } from "../payment-provider";
 import { normalizeProductFields } from "../products/normalize";
+import { requiresShipping } from "../products/types";
 import { resolvePrice } from "../products/pricing";
 import { isVariantOfProduct } from "../products/variant-guard";
 import { readLiveOnHand, recordStamp } from "../inventory/stock";
@@ -206,7 +207,7 @@ async function repriceAndCheckStock(ctx: PluginContext, cart: CartState): Promis
 			unitPrice: priced.unit,
 			lineSubtotal: money(priced.unit.currency, priced.unit.amount * line.quantity),
 			title: fields.title,
-			isDigital: fields.isVirtual || fields.isDownloadable,
+			isDigital: !requiresShipping(fields),
 		};
 		out.push(repriced);
 
@@ -558,29 +559,6 @@ export const checkoutRoutes = {
 			}
 			const client = { secretKey: creds.secretKey };
 
-			// Hosted mode needs a shippingMethod + at least a partial ship-to
-			// address. `cart/shipping-methods` populates the method; the
-			// storefront pre-checkout micro-form populates the address. A
-			// cart with zero physical items (all isDigital) is allowed
-			// without either — Stripe collects only billing in that case.
-			const hasPhysical = cart.items.some((l) => !l.isDigital);
-			if (hasPhysical) {
-				if (!cart.shippingAddress?.country) {
-					return new Response(
-						JSON.stringify({
-							error: "Pick a ship-to country before paying.",
-						}),
-						{ status: 409, headers: { "Content-Type": "application/json" } },
-					);
-				}
-				if (!cart.shippingMethod) {
-					return new Response(JSON.stringify({ error: "Select a shipping method first." }), {
-						status: 409,
-						headers: { "Content-Type": "application/json" },
-					});
-				}
-			}
-
 			const withContact: CartState = {
 				...cart,
 				...(input.customerEmail ? { customerEmail: input.customerEmail } : {}),
@@ -611,6 +589,23 @@ export const checkoutRoutes = {
 				);
 			}
 			const recalculated = await finalizeCheckoutCart(ctx, withContact, items, policy);
+			const hasPhysical = recalculated.items.some((line) => !line.isDigital);
+			if (
+				hasPhysical &&
+				(!recalculated.shippingAddress?.country ||
+					!recalculated.shippingAddress.postalCode ||
+					!recalculated.shippingMethod)
+			) {
+				await save(ctx, recalculated);
+				return Response.json(
+					{
+						error: "Choose an available delivery option before paying.",
+						code: "shipping_selection_required",
+						cart: recalculated,
+					},
+					{ status: 409 },
+				);
+			}
 			if (totalsChanged(withContact, recalculated)) {
 				await save(ctx, recalculated);
 				return new Response(
