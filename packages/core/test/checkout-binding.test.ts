@@ -85,6 +85,48 @@ describe("checkout draft binding", () => {
 		expect([...kvStore.keys()].some((key) => key.startsWith("draft:"))).toBe(false);
 	});
 
+	it("selects a configured gateway and returns 409 for unavailable selections", async () => {
+		const sessionId = "hosted-provider-choice";
+		for (const id of ["mock", "other", "no-credentials"]) {
+			registerPaymentProvider(createMockPaymentProvider({ id }));
+		}
+		const { ctx, getCol } = makeRouteContext(settings);
+		await ctx.kv.set(`cart:${sessionId}`, ticketCart(sessionId));
+		const start = (input: { providerId?: string }) =>
+			checkoutRoutes["checkout/create-session"].handler(
+				{
+					...ctx,
+					request: new Request("https://shop.example/checkout/create-session", {
+						method: "POST",
+						headers: { Cookie: `dashcommerce_sid=${sessionId}` },
+					}),
+					input,
+				} as RouteContext,
+				ctx,
+			);
+		for (const providerId of ["unregistered", "no-credentials"]) {
+			expect((await start({ providerId })).status).toBe(409);
+		}
+		const selected = await start({ providerId: "other" });
+		expect(selected.status).toBe(200);
+		const { orderDraftId } = await selected.json();
+		expect(await ctx.kv.get(draftKey(orderDraftId))).toMatchObject({ providerId: "other" });
+		const payload = JSON.stringify(charge(orderDraftId));
+		expect((await deliverWebhook(ctx, payload, mockHeaders)).status).toBe(500);
+		expect(getCol("orders").size).toBe(0);
+		expect((await deliverWebhook(ctx, payload, { "x-other-signature": "signed" })).status).toBe(
+			200,
+		);
+
+		await ctx.kv.set(`cart:${sessionId}`, ticketCart(sessionId));
+		const defaultProvider = await start({});
+		expect(defaultProvider.status).toBe(200);
+		const defaultDraft = await defaultProvider.json();
+		expect(await ctx.kv.get(draftKey(defaultDraft.orderDraftId))).toMatchObject({
+			providerId: "mock",
+		});
+	});
+
 	it("requires POST before contacting the payment provider", async () => {
 		const { ctx, kvStore } = makeRouteContext(settings);
 		const provider = createMockPaymentProvider();

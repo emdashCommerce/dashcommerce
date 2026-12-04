@@ -24,6 +24,8 @@ export interface Props {
   providerId?: string;
   /** Shown to the customer, e.g. "Paystack". */
   providerLabel?: string;
+  /** Configured providers the buyer can use for this hosted checkout. */
+  providerChoices?: readonly { id: string; label: string }[];
   /**
    * Whether the provider's hosted page collects email and address (Stripe
    * does). When false, this form collects them before payment.
@@ -45,12 +47,17 @@ const {
   digitalOnly = false,
   providerId = "stripe",
   providerLabel = "Stripe",
+  providerChoices = [],
   collectsDetails = true,
   onPage = false,
   defaultCountry,
 } = Astro.props;
 const isStripe = providerId === "stripe";
-const payHint = onPage
+const hasProviderChoice = providerChoices.length > 1;
+const payAction = hasProviderChoice ? "Continue to payment →" : `Pay with ${providerLabel} →`;
+const payHint = hasProviderChoice
+  ? "Your selected provider will open a secure payment page."
+  : onPage
   ? `${providerLabel} opens over this page to take payment. We never see your card or mobile money details.`
   : isStripe
     ? `You'll be redirected to Stripe to enter your email, ${digitalOnly ? "billing address, " : "full address, "}and card details. We never see your card.`
@@ -63,6 +70,7 @@ const payHint = onPage
   data-digital-only={digitalOnly ? "1" : "0"}
   data-provider-id={providerId}
   data-provider-label={providerLabel}
+  data-pay-action={payAction}
   data-on-page={onPage ? "1" : "0"}
 >
   {!digitalOnly && (
@@ -150,15 +158,34 @@ const payHint = onPage
         </fieldset>
       </form>
     )}
+    {hasProviderChoice && (
+      <fieldset class="hc-fieldset hc-provider-choices">
+        <legend class="hc-legend">Payment provider</legend>
+        {providerChoices.map((provider) => (
+          <label class="hc-provider-choice">
+            <input type="radio" name="hc-provider" value={provider.id} checked={provider.id === providerId} />
+            {provider.label}
+          </label>
+        ))}
+      </fieldset>
+    )}
     <p id="hc-pay-error" class="hc-error" role="alert"></p>
     <button id="hc-pay-btn" type="button" class="btn-primary hc-submit" disabled={!digitalOnly}>
       <span class="hc-lock" aria-hidden="true">🔒</span>
-      Pay with {providerLabel} →
+      {payAction}
     </button>
   </div>
 </section>
 
 <style>
+  .hc-provider-choices { margin-block: 1rem; }
+  .hc-provider-choice {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    min-block-size: 3rem;
+    cursor: pointer;
+  }
   .hc-step { margin-bottom: 2.5rem; }
   .hc-step[hidden] { display: none; }
   .hc-step-header {
@@ -293,6 +320,8 @@ const payHint = onPage
   let digitalOnly = hcRoot?.dataset.digitalOnly === "1";
   const providerId = hcRoot?.dataset.providerId ?? "stripe";
   const providerLabel = hcRoot?.dataset.providerLabel ?? "Stripe";
+  const payAction = hcRoot?.dataset.payAction ?? `Pay with ${providerLabel} →`;
+  const providerChoices = hcRoot?.querySelector<HTMLFieldSetElement>(".hc-provider-choices");
   const collectsDetails = hcRoot?.dataset.collectsDetails !== "0";
   const detailsForm = document.getElementById("hc-details-form") as HTMLFormElement | null;
 
@@ -377,7 +406,7 @@ const payHint = onPage
     if (methStep) methStep.hidden = true;
     if (payStep) payStep.dataset.ready = "1";
     if (payStepNum) payStepNum.textContent = "1";
-    if (payStepHint) {
+    if (payStepHint && !providerChoices) {
       payStepHint.textContent =
         hcRoot?.dataset.onPage === "1"
           ? `${providerLabel} opens over this page to take payment. We never see your card or mobile money details.`
@@ -539,12 +568,10 @@ const payHint = onPage
       },
       onClosed() {
         setError(payErr, "Payment not completed. You can try again.");
-        payBtn!.disabled = false;
         resetPayButton();
       },
       onError(message) {
         setError(payErr, message);
-        payBtn!.disabled = false;
         resetPayButton();
       },
     });
@@ -552,26 +579,31 @@ const payHint = onPage
 
   function resetPayButton() {
     if (!payBtn) return;
+    payBtn.disabled = false;
+    if (providerChoices) providerChoices.disabled = false;
     const lock = document.createElement("span");
     lock.className = "hc-lock";
     lock.setAttribute("aria-hidden", "true");
     lock.textContent = "🔒";
-    payBtn.replaceChildren(lock, document.createTextNode(`Pay with ${providerLabel} →`));
+    payBtn.replaceChildren(lock, document.createTextNode(payAction));
   }
   payBtn?.addEventListener("click", async () => {
     setError(payErr, null);
     payBtn.disabled = true;
+    const selectedProvider = providerChoices?.querySelector<HTMLInputElement>("input:checked");
+    if (providerChoices) providerChoices.disabled = true;
     try {
       if (!(await saveCustomerDetails())) {
         payBtn.disabled = false;
+        if (providerChoices) providerChoices.disabled = false;
         return;
       }
-      payBtn.textContent = `Redirecting to ${providerLabel}…`;
+      payBtn.textContent = selectedProvider ? "Opening payment page…" : `Redirecting to ${providerLabel}…`;
       const res = await fetch(`${API}/checkout/create-session`, {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({}),
+        body: JSON.stringify(selectedProvider ? { providerId: selectedProvider.value } : {}),
       });
       if (!res.ok) {
         throw new Error(await errorMessage(res, "Payment couldn't start. Please try again in a moment."));
@@ -592,7 +624,6 @@ const payHint = onPage
       window.location.href = body.url;
     } catch (err) {
       setError(payErr, err instanceof Error ? err.message : "Could not start checkout.");
-      payBtn.disabled = false;
       resetPayButton();
     }
   });
