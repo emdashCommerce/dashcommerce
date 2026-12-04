@@ -16,10 +16,11 @@
  *   settings:abandonedCartTokenTtlDays default 7
  */
 
-import type { PluginContext } from "emdash";
-import { save } from "../cart/store";
+import type { PluginContext, StorageCollection } from "emdash";
 import { composeAbandonedCart } from "../emails";
 import type { CartState } from "../types";
+import { randomId } from "../util/ids";
+import { isUniqueViolation } from "../util/storage";
 
 const SECRET_KEY = "state:cartRestoreSigningSecret";
 const DEFAULT_DELAY_HOURS = 4;
@@ -80,10 +81,7 @@ async function hmacHex(secretHex: string, data: string): Promise<string> {
 	return bytesToHex(sig);
 }
 
-export async function issueRestoreToken(
-	ctx: PluginContext,
-	sessionId: string,
-): Promise<string> {
+export async function issueRestoreToken(ctx: PluginContext, sessionId: string): Promise<string> {
 	const secret = await getSecret(ctx);
 	const ttlDays =
 		(await ctx.kv.get<number>("settings:abandonedCartTokenTtlDays")) ?? DEFAULT_TTL_DAYS;
@@ -123,46 +121,66 @@ export interface RecoverResult {
 	scanned: number;
 }
 
+interface ReminderClaim {
+	cartLifetime: string;
+	claimedAt: string;
+}
+
 export async function recoverAbandoned(ctx: PluginContext): Promise<RecoverResult> {
+	const email = ctx.email;
+	if (!email) return { sent: 0, scanned: 0 };
+
+	const store = (
+		ctx.storage as unknown as {
+			abandoned_cart_reminders: StorageCollection<ReminderClaim>;
+		}
+	).abandoned_cart_reminders;
 	const delayHours =
 		(await ctx.kv.get<number>("settings:abandonedCartDelayHours")) ?? DEFAULT_DELAY_HOURS;
 	const staleThreshold = Date.now() - delayHours * 3_600_000;
 	const rows = await ctx.kv.list("cart:");
 	let sent = 0;
-	for (const row of rows) {
-		const cart = row.value as CartState | null;
-		if (!cart) continue;
-		if (!cart.customerEmail || !cart.customerEmail.includes("@")) continue;
-		if (cart.items.length === 0) continue;
-		if (cart.abandonedEmailSentAt) continue;
-		if (Date.parse(cart.updatedAt) > staleThreshold) continue;
+	for (const { key } of rows) {
+		const cart = await ctx.kv.get<CartState>(key);
+		if (!cart?.customerEmail?.includes("@") || !cart.items.length || cart.abandonedEmailSentAt) {
+			continue;
+		}
+		if (!(Date.parse(cart.updatedAt) <= staleThreshold)) continue;
 
-		const token = await issueRestoreToken(ctx, cart.sessionId);
-		const restoreUrl = ctx.url(
-			`/_emdash/api/plugins/${ctx.plugin.id}/cart/restore?token=${encodeURIComponent(token)}`,
-		);
-		const { subject, text, html } = composeAbandonedCart({
-			cart,
-			restoreUrl,
-			siteName: ctx.site.name,
-		});
-
+		const claimId = randomId();
+		const cartLifetime = JSON.stringify([cart.sessionId, cart.createdAt]);
 		try {
-			if (ctx.email) {
-				await ctx.email.send({
-					to: cart.customerEmail,
-					subject,
-					text,
-					html,
-				});
-				await save(ctx, { ...cart, abandonedEmailSentAt: new Date().toISOString() });
-				sent += 1;
-			}
+			await store.put(claimId, { cartLifetime, claimedAt: new Date().toISOString() });
 		} catch (err) {
-			ctx.log.warn("Abandoned-cart email send failed", {
+			if (isUniqueViolation(err)) continue;
+			throw err;
+		}
+
+		let sending = false;
+		try {
+			const token = await issueRestoreToken(ctx, cart.sessionId);
+			const restoreUrl = ctx.url(
+				`/_emdash/api/plugins/${ctx.plugin.id}/cart/restore?token=${encodeURIComponent(token)}`,
+			);
+			const { subject, text, html } = composeAbandonedCart({
+				cart,
+				restoreUrl,
+				siteName: ctx.site.name,
+			});
+
+			// A scan must not resurrect a cleared cart or overwrite newer cart edits.
+			if (JSON.stringify(await ctx.kv.get<CartState>(key)) !== JSON.stringify(cart)) continue;
+			sending = true;
+			await email.send({ to: cart.customerEmail, subject, text, html });
+			sent++;
+		} catch (err) {
+			ctx.log.warn("Abandoned-cart reminder failed", {
 				sessionId: cart.sessionId,
 				error: err instanceof Error ? err.message : String(err),
 			});
+		} finally {
+			// A failed transport response may still mean the email was accepted.
+			if (!sending) await store.delete(claimId);
 		}
 	}
 	return { sent, scanned: rows.length };

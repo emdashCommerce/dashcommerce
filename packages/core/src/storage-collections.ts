@@ -32,6 +32,9 @@ export const DASHCOMMERCE_STORAGE: StorageConfig = {
 	refund_dispatches: {
 		uniqueIndexes: ["orderId"],
 	},
+	abandoned_cart_reminders: {
+		uniqueIndexes: ["cartLifetime"],
+	},
 	customers: {
 		indexes: ["userId", "createdAt"],
 		uniqueIndexes: ["email"],
