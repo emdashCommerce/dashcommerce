@@ -11,13 +11,12 @@
  */
 
 import type { PluginContext } from "emdash";
-import { normalizeProductFields } from "../products/normalize";
 import { getVariant } from "../products/variants";
-import type { InventoryLedgerReason, OrderItem, ProductFields } from "../types";
+import type { InventoryLedgerReason, OrderItem } from "../types";
 import { putLedgerEntry, listLedgerForOrder } from "./ledger";
 import {
 	adjustLiveStock,
-	isTrackedProduct,
+	loadTrackedBaseline,
 	OversoldError,
 } from "./stock";
 
@@ -39,19 +38,9 @@ export interface DecrementResult {
 	overSold?: true;
 }
 
-async function loadProductData(
-	ctx: PluginContext,
-	productId: string,
-): Promise<ProductFields | null> {
-	if (!ctx.content) return null;
-	const record = await ctx.content.get("products", productId);
-	if (!record) return null;
-	return normalizeProductFields(record.data as Record<string, unknown>);
-}
-
 function sameSku(
 	entry: { productId: string; variantId?: string },
-	item: OrderItem,
+	item: { productId: string; variantId?: string },
 ): boolean {
 	return (
 		entry.productId === item.productId &&
@@ -71,14 +60,19 @@ export async function decrementForOrderItem(
 	ctx: PluginContext,
 	orderItem: OrderItem,
 	reason: InventoryLedgerReason = "order_paid",
+	refundId?: string,
 ): Promise<DecrementResult> {
 	const qty = orderItem.quantity;
 	if (qty <= 0) return { newStock: null, belowThreshold: false };
 
 	if (orderItem.orderId) {
-		const existing = (await listLedgerForOrder(ctx, orderItem.orderId)).find(
-			(entry) => sameSku(entry, orderItem) && entry.reason === reason && entry.delta === -qty,
-		);
+		const existing = (await listLedgerForOrder(ctx, orderItem.orderId)).find((entry) => {
+			if (!sameSku(entry, orderItem) || entry.reason !== reason || entry.delta !== -qty) {
+				return false;
+			}
+			if (refundId) return entry.refundId === refundId;
+			return !entry.refundId;
+		});
 		if (existing) {
 			return { newStock: existing.newStockLevel, belowThreshold: false };
 		}
@@ -89,43 +83,37 @@ export async function decrementForOrderItem(
 		if (!variant) {
 			throw new Error(`Variant ${orderItem.variantId} not found`);
 		}
-		if (variant.stockQuantity === null) {
-			return { newStock: null, belowThreshold: false };
-		}
-		const result = await adjustLiveStock(ctx, {
-			productId: orderItem.productId,
-			variantId: orderItem.variantId,
-			baseline: variant.stockQuantity,
-			delta: -qty,
-		});
-		await putLedgerEntry(ctx, {
-			productId: orderItem.productId,
-			variantId: orderItem.variantId,
-			delta: -qty,
-			newStockLevel: result.onHand,
-			reason,
-			orderId: orderItem.orderId,
-		});
-		return { newStock: result.onHand, belowThreshold: false };
 	}
 
-	const product = await loadProductData(ctx, orderItem.productId);
-	if (!product || !isTrackedProduct(product) || product.stockQuantity === null) {
+	const tracked = await loadTrackedBaseline(ctx, orderItem.productId, orderItem.variantId);
+	if (!tracked) {
 		return { newStock: null, belowThreshold: false };
 	}
+
 	const result = await adjustLiveStock(ctx, {
 		productId: orderItem.productId,
-		baseline: product.stockQuantity,
+		...(orderItem.variantId ? { variantId: orderItem.variantId } : {}),
+		baseline: tracked.baseline,
+		...(tracked.baselineAt ? { baselineAt: tracked.baselineAt } : {}),
 		delta: -qty,
-		lowStockThreshold: product.lowStockThreshold,
-		previousBelowThresholdAt: product.belowThresholdAt,
+		...(tracked.lowStockThreshold !== undefined
+			? { lowStockThreshold: tracked.lowStockThreshold }
+			: {}),
+		...(tracked.previousBelowThresholdAt !== undefined
+			? { previousBelowThresholdAt: tracked.previousBelowThresholdAt }
+			: {}),
 	});
 	await putLedgerEntry(ctx, {
 		productId: orderItem.productId,
+		...(orderItem.variantId ? { variantId: orderItem.variantId } : {}),
 		delta: -qty,
 		newStockLevel: result.onHand,
 		reason,
 		orderId: orderItem.orderId,
+		...(refundId ? { refundId } : {}),
 	});
-	return { newStock: result.onHand, belowThreshold: result.belowThreshold };
+	return {
+		newStock: result.onHand,
+		belowThreshold: result.belowThreshold,
+	};
 }

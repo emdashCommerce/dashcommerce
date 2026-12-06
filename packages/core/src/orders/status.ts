@@ -75,7 +75,7 @@ export function deriveOrderStatusFromRefunds(
 ): OrderStatus {
 	if (refundedMinorUnits <= 0) return currentStatus;
 	if (refundedMinorUnits >= paidMinorUnits) return "refunded";
-	// Partial refund — preserve completed; otherwise mark partially-refunded.
-	if (currentStatus === "completed") return "partially-refunded";
+	// A hold (oversell or payment mismatch) stays until an operator moves it.
+	if (currentStatus === "on-hold") return "on-hold";
 	return "partially-refunded";
 }

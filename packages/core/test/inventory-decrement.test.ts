@@ -50,6 +50,7 @@ function makeCtx(opts: {
 		productStore.set("p1", {
 			id: "p1",
 			data: toSnake(opts.product),
+			updatedAt: "2026-01-01T00:00:00Z",
 		});
 	}
 	const variantStore = memoryCollection<Record<string, unknown>>();
@@ -329,6 +330,7 @@ describe("merchant baseline reset and restore", () => {
 			productStore.set("p1", {
 				...live,
 				data: { ...live.data, stock_quantity: 50 },
+				updatedAt: "2026-01-02T00:00:00Z",
 			});
 		}
 		const next = await decrementForOrderItem(
@@ -412,6 +414,65 @@ describe("concurrent decrements", () => {
 		const hands = [a.newStock, b.newStock].sort();
 		expect(hands).toEqual([0, 1]);
 		expect(await liveOnHand(ctx, "p1", 2, "v1")).toBe(0);
+	});
+});
+
+describe("baseline races and same-number republish", () => {
+	it("refuses to let an older published quantity overwrite a newer one", async () => {
+		const { ctx, stockLevels } = makeCtx({
+			product: baseProduct({ stockQuantity: 20 }),
+		});
+		const { adjustLiveStock } = await import("../src/inventory/stock");
+		await stockLevels.put("p:p1", {
+			productId: "p1",
+			onHand: 19,
+			baseline: 20,
+			baselineAt: "2026-02-01T00:00:00Z",
+			rev: 2,
+			updatedAt: "2026-02-01T00:00:00Z",
+		});
+		const result = await adjustLiveStock(ctx, {
+			productId: "p1",
+			baseline: 10,
+			baselineAt: "2026-01-01T00:00:00Z",
+			delta: -1,
+		});
+		expect(result.onHand).toBe(18);
+		const row = await stockLevels.get("p:p1");
+		expect(row?.baseline).toBe(20);
+		expect(row?.onHand).toBe(18);
+		expect(availableOnHand(20, row)).toBe(18);
+	});
+
+	it("persists a published quantity change so toggling back cannot revive old on-hand", async () => {
+		const { ctx, productStore, stockLevels } = makeCtx({
+			product: baseProduct({ stockQuantity: 24 }),
+		});
+		await decrementForOrderItem(ctx, orderItem({ quantity: 1 }));
+		expect(await liveOnHand(ctx, "p1", 24)).toBe(23);
+
+		const live = productStore.get("p1");
+		if (live) {
+			productStore.set("p1", {
+				...live,
+				data: { ...live.data, stock_quantity: 25 },
+				updatedAt: "2026-01-02T00:00:00Z",
+			});
+		}
+		expect(await liveOnHand(ctx, "p1", 25)).toBe(25);
+		expect((await stockLevels.get("p:p1"))?.baseline).toBe(25);
+		expect((await stockLevels.get("p:p1"))?.onHand).toBe(25);
+
+		const after = productStore.get("p1");
+		if (after) {
+			productStore.set("p1", {
+				...after,
+				data: { ...after.data, stock_quantity: 24 },
+				updatedAt: "2026-01-03T00:00:00Z",
+			});
+		}
+		expect(await liveOnHand(ctx, "p1", 24)).toBe(24);
+		expect((await stockLevels.get("p:p1"))?.onHand).toBe(24);
 	});
 });
 

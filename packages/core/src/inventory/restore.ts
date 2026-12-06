@@ -7,11 +7,9 @@
  */
 
 import type { PluginContext } from "emdash";
-import { normalizeProductFields } from "../products/normalize";
-import { getVariant } from "../products/variants";
-import type { InventoryLedgerReason, OrderItem, ProductFields } from "../types";
+import type { InventoryLedgerReason, OrderItem } from "../types";
 import { listLedgerForOrder, putLedgerEntry } from "./ledger";
-import { adjustLiveStock, isTrackedProduct } from "./stock";
+import { adjustLiveStock, loadTrackedBaseline, OversoldError } from "./stock";
 
 export interface RestoreInput {
 	orderItem: OrderItem;
@@ -25,19 +23,9 @@ export interface RestoreResult {
 	newStock: number | null;
 }
 
-async function loadProductData(
-	ctx: PluginContext,
-	productId: string,
-): Promise<ProductFields | null> {
-	if (!ctx.content) return null;
-	const record = await ctx.content.get("products", productId);
-	if (!record) return null;
-	return normalizeProductFields(record.data as Record<string, unknown>);
-}
-
 function sameSku(
 	entry: { productId: string; variantId?: string },
-	item: OrderItem,
+	item: { productId: string; variantId?: string },
 ): boolean {
 	return (
 		entry.productId === item.productId &&
@@ -81,39 +69,24 @@ export async function restoreForOrderItem(
 		return { newStock: null };
 	}
 
-	if (orderItem.variantId) {
-		const variant = await getVariant(ctx, orderItem.variantId);
-		if (!variant || variant.stockQuantity === null) return { newStock: null };
-		const result = await adjustLiveStock(ctx, {
-			productId: orderItem.productId,
-			variantId: orderItem.variantId,
-			baseline: variant.stockQuantity,
-			delta: qty,
-		});
-		await putLedgerEntry(ctx, {
-			productId: orderItem.productId,
-			variantId: orderItem.variantId,
-			delta: qty,
-			newStockLevel: result.onHand,
-			reason,
-			orderId: orderItem.orderId,
-			...(refundId ? { refundId } : {}),
-			...(note ? { note } : {}),
-		});
-		return { newStock: result.onHand };
-	}
-
-	const product = await loadProductData(ctx, orderItem.productId);
-	if (!product || !isTrackedProduct(product)) return { newStock: null };
+	const tracked = await loadTrackedBaseline(ctx, orderItem.productId, orderItem.variantId);
+	if (!tracked) return { newStock: null };
 	const result = await adjustLiveStock(ctx, {
 		productId: orderItem.productId,
-		baseline: product.stockQuantity as number,
+		...(orderItem.variantId ? { variantId: orderItem.variantId } : {}),
+		baseline: tracked.baseline,
+		...(tracked.baselineAt ? { baselineAt: tracked.baselineAt } : {}),
 		delta: qty,
-		lowStockThreshold: product.lowStockThreshold,
-		previousBelowThresholdAt: product.belowThresholdAt,
+		...(tracked.lowStockThreshold !== undefined
+			? { lowStockThreshold: tracked.lowStockThreshold }
+			: {}),
+		...(tracked.previousBelowThresholdAt !== undefined
+			? { previousBelowThresholdAt: tracked.previousBelowThresholdAt }
+			: {}),
 	});
 	await putLedgerEntry(ctx, {
 		productId: orderItem.productId,
+		...(orderItem.variantId ? { variantId: orderItem.variantId } : {}),
 		delta: qty,
 		newStockLevel: result.onHand,
 		reason,
@@ -147,6 +120,59 @@ export async function restoreOrderItems(
 				orderItemId: orderItem.id,
 				productId: orderItem.productId,
 				error: err instanceof Error ? err.message : String(err),
+			});
+		}
+	}
+}
+
+/**
+ * Take back units a refund put on the ledger. Uses the refund's restock
+ * rows, so a full-order restock with no line list still reverses.
+ */
+export async function reverseRestockForRefund(
+	ctx: PluginContext,
+	orderId: string,
+	refundId: string,
+): Promise<void> {
+	const ledger = await listLedgerForOrder(ctx, orderId);
+	for (const entry of ledger) {
+		if (entry.refundId !== refundId || entry.delta <= 0) continue;
+		const already = ledger.find(
+			(row) =>
+				row.refundId === refundId &&
+				row.reason === "refund_failed" &&
+				sameSku(row, entry) &&
+				row.delta === -entry.delta,
+		);
+		if (already) continue;
+		const tracked = await loadTrackedBaseline(ctx, entry.productId, entry.variantId);
+		if (!tracked) continue;
+		try {
+			const result = await adjustLiveStock(ctx, {
+				productId: entry.productId,
+				...(entry.variantId ? { variantId: entry.variantId } : {}),
+				baseline: tracked.baseline,
+				...(tracked.baselineAt ? { baselineAt: tracked.baselineAt } : {}),
+				delta: -entry.delta,
+				...(tracked.lowStockThreshold !== undefined
+					? { lowStockThreshold: tracked.lowStockThreshold }
+					: {}),
+			});
+			await putLedgerEntry(ctx, {
+				productId: entry.productId,
+				...(entry.variantId ? { variantId: entry.variantId } : {}),
+				delta: -entry.delta,
+				newStockLevel: result.onHand,
+				reason: "refund_failed",
+				orderId,
+				refundId,
+			});
+		} catch (err) {
+			ctx.log.warn("Stock put back by a failed refund was not taken back", {
+				refundId,
+				productId: entry.productId,
+				variantId: entry.variantId,
+				reason: err instanceof OversoldError ? "already sold again" : String(err),
 			});
 		}
 	}

@@ -19,8 +19,7 @@
  */
 
 import type { PluginContext, StorageCollection } from "emdash";
-import { OversoldError, decrementForOrderItem } from "../inventory/decrement";
-import { restoreForOrderItem, restoreOrderItems } from "../inventory/restore";
+import { restoreForOrderItem, restoreOrderItems, reverseRestockForRefund } from "../inventory/restore";
 import { CurrencyMismatchError, type Money, add, money } from "../money";
 import { loadPaymentProviderCredentials, requirePaymentProvider } from "../payment-provider";
 import type { StripeClientOptions } from "../stripe/client";
@@ -265,9 +264,13 @@ async function applyOrderRefund(
 		return refund;
 	}
 
-	// Optional restock. A full refund with restock and no line list
-	// restores every item the order actually debited.
+	// Optional restock. Line quantities win when present. With none, a
+	// full remaining-balance refund restores every line the order
+	// actually debited. A partial refund without quantities leaves
+	// stock unchanged (the admin form does not send line lists).
 	if (input.restock) {
+		const remaining = order.paidTotal.amount - order.refundedTotal.amount;
+		const fullRefund = input.amount.amount >= remaining;
 		const items = await loadOrderItems(ctx, order.id);
 		if (input.lineItemRefunds?.length) {
 			const byId = new Map(items.map((it) => [it.id, it]));
@@ -290,8 +293,15 @@ async function applyOrderRefund(
 					});
 				}
 			}
-		} else {
+		} else if (fullRefund) {
 			await restoreOrderItems(ctx, items, "refund", { refundId: refund.id });
+		} else {
+			ctx.log.warn("Partial refund with Restock and no line quantities; stock unchanged", {
+				refundId: refund.id,
+				orderId: order.id,
+				amount: input.amount.amount,
+				remaining,
+			});
 		}
 	}
 
@@ -537,21 +547,8 @@ async function reverseFailedRefund(
 		updatedAt: new Date().toISOString(),
 	});
 
-	if (!refund.restocked || !refund.lineItemRefunds?.length) return;
-	const items = new Map((await loadOrderItems(ctx, order.id)).map((it) => [it.id, it]));
-	for (const li of refund.lineItemRefunds) {
-		const orderItem = items.get(li.orderItemId);
-		if (!orderItem || li.quantity <= 0) continue;
-		try {
-			await decrementForOrderItem(ctx, { ...orderItem, quantity: li.quantity }, "refund_failed");
-		} catch (err) {
-			ctx.log.warn("Stock put back by a failed refund was not taken back", {
-				refundId: refund.id,
-				orderItemId: li.orderItemId,
-				reason: err instanceof OversoldError ? "already sold again" : String(err),
-			});
-		}
-	}
+	if (!refund.restocked) return;
+	await reverseRestockForRefund(ctx, order.id, refund.id);
 }
 
 /** The order status recorded by the order's earliest refund, if any. */

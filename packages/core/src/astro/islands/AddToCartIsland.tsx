@@ -131,7 +131,11 @@ export default function AddToCartIsland({
 					switchableCurrencies?: string[];
 				};
 				if (body.code === "insufficient_stock") {
-					setSoldOut(true);
+					const available =
+						typeof (body as { available?: unknown }).available === "number"
+							? (body as { available: number }).available
+							: null;
+					setSoldOut(available === 0);
 					setError(body.error ?? "Not enough stock");
 					return;
 				}

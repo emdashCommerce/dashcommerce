@@ -13,6 +13,8 @@ import {
 	availableOnHand,
 	getStockLevels,
 	isTrackedProduct,
+	observePublishedQuantity,
+	recordStamp,
 	stockLevelId,
 } from "../inventory/stock";
 import { normalizeProductFields } from "../products/normalize";
@@ -43,10 +45,18 @@ export const stockRoutes = {
 				ids.map(async (id) => {
 					const record = await ctx.content!.get("products", id);
 					if (!record) return null;
-					return { id: record.id, data: record.data as Record<string, unknown> };
+					return {
+						id: record.id,
+						data: record.data as Record<string, unknown>,
+						baselineAt: recordStamp(record),
+					};
 				}),
 			);
-			const products: Array<{ id: string; data: Record<string, unknown> }> = [];
+			const products: Array<{
+				id: string;
+				data: Record<string, unknown>;
+				baselineAt?: string;
+			}> = [];
 			for (const p of loaded) {
 				if (p) products.push(p);
 			}
@@ -54,6 +64,13 @@ export const stockRoutes = {
 			const variantsByProduct = new Map<string, ProductVariant[]>();
 			const levelIds: string[] = [];
 			for (const p of products) {
+				const fields = normalizeProductFields(p.data);
+				if (isTrackedProduct(fields) && fields.stockQuantity !== null) {
+					await observePublishedQuantity(ctx, p.id, {
+						contentQuantity: fields.stockQuantity,
+						...(p.baselineAt ? { baselineAt: p.baselineAt } : {}),
+					});
+				}
 				levelIds.push(stockLevelId(p.id));
 				let listedItems: ProductVariant[] = [];
 				try {
@@ -64,6 +81,11 @@ export const stockRoutes = {
 				variantsByProduct.set(p.id, listedItems);
 				for (const variant of listedItems) {
 					if (variant.stockQuantity !== null) {
+						await observePublishedQuantity(ctx, p.id, {
+							variantId: variant.id,
+							contentQuantity: variant.stockQuantity,
+							...(variant.updatedAt ? { baselineAt: variant.updatedAt } : {}),
+						});
 						levelIds.push(stockLevelId(p.id, variant.id));
 					}
 				}

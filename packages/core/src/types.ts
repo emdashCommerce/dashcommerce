@@ -695,6 +695,12 @@ export interface StockLevel {
 	variantId?: string;
 	onHand: number;
 	baseline: number;
+	/**
+	 * Content `updatedAt` / `_rev` (or variant `updatedAt`) when this
+	 * baseline was accepted. A write carrying an older stamp cannot
+	 * replace a newer published baseline.
+	 */
+	baselineAt?: IsoDateTime | null;
 	belowThresholdAt?: IsoDateTime | null;
 	/** Bumped on every write; used as an `updateIf` guard when present. */
 	rev?: number;

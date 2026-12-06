@@ -294,6 +294,34 @@ describe("checkout draft binding", () => {
 		expect(getCol("orders").size).toBe(1);
 	});
 
+	it("releases the stock lock if the checkout draft write fails", async () => {
+		registerPaymentProvider(createMockPaymentProvider());
+		const { ctx, kvStore } = makeRouteContext({ ...settings, "settings:defaultCurrency": "KES" });
+		(ctx.kv as unknown as { list: unknown }).list = async (prefix: string) =>
+			Array.from(kvStore.entries())
+				.filter(([key]) => key.startsWith(prefix))
+				.map(([key, value]) => ({ key, value }));
+		const getProduct = ctx.content!.get.bind(ctx.content);
+		ctx.content!.get = async (...args) => {
+			const product = await getProduct(...args);
+			return product
+				? {
+						...product,
+						data: { ...product.data, manage_stock: true, stock_quantity: 5, backorders: "no" },
+					}
+				: product;
+		};
+		const innerSet = ctx.kv.set.bind(ctx.kv);
+		ctx.kv.set = async (key: string, value: unknown) => {
+			if (key.startsWith("draft:")) throw new Error("draft write failed");
+			return innerSet(key, value);
+		};
+		const sessionId = "sess_draft_write_fail";
+		await innerSet(`cart:${sessionId}`, ticketCart(sessionId));
+		await expect(startCheckout(ctx, sessionId)).rejects.toThrow(/draft write failed|create-session failed/);
+		expect([...kvStore.keys()].filter((k) => k.startsWith("lock:"))).toEqual([]);
+	});
+
 	it("still settles a legacy draft that has no provider or checkout reference", async () => {
 		registerPaymentProvider(createMockPaymentProvider());
 		const draftId = "0123456789abcdef0123456789abcdef";

@@ -29,8 +29,16 @@ import type {
 	VendorPaymentAccount,
 	VendorPayout,
 } from "../types";
+import { decrementForOrderItem, OversoldError } from "../inventory/decrement";
 import { restoreOrderItems } from "../inventory/restore";
-import { availableOnHand, getStockLevels, isTrackedProduct, stockLevelId } from "../inventory/stock";
+import {
+	availableOnHand,
+	getStockLevels,
+	isTrackedProduct,
+	observePublishedQuantity,
+	stockLevelId,
+} from "../inventory/stock";
+import { issueGrantsForOrder } from "../downloads/grant";
 import { refundOrder } from "../orders/refund";
 import { sendReviewRequest } from "../emails";
 import { normalizeProductFields } from "../products/normalize";
@@ -483,8 +491,45 @@ async function postOrderStatus(
 	} catch (err) {
 		return json({ error: err instanceof Error ? err.message : "Invalid transition" }, 400);
 	}
+
+	let working = order;
+	if (order.status === "on-hold" && body.status === "processing" && order.metadata?.stockOversold) {
+		const items = await loadOrderItems(ctx, orderId);
+		let blocked: "oversold" | "uncertain" | null = null;
+		for (const item of items) {
+			try {
+				await decrementForOrderItem(ctx, item);
+			} catch (err) {
+				blocked = err instanceof OversoldError ? "oversold" : "uncertain";
+				ctx.log.warn("Staff retry could not debit remaining stock", {
+					orderId,
+					orderItemId: item.id,
+					productId: item.productId,
+					error: err instanceof Error ? err.message : String(err),
+				});
+			}
+		}
+		if (blocked === "oversold") {
+			return json({ error: "Stock is still insufficient. Replenish and try again." }, 409);
+		}
+		if (blocked === "uncertain") {
+			return json({ error: "Could not debit remaining stock. Leave the order on hold." }, 409);
+		}
+		const metadata = { ...order.metadata };
+		delete metadata.stockOversold;
+		working = { ...order, metadata };
+		try {
+			await issueGrantsForOrder(ctx, { ...working, status: "processing" }, items);
+		} catch (err) {
+			ctx.log.warn("Download grant issuance failed on stock-hold retry", {
+				orderId,
+				error: err instanceof Error ? err.message : String(err),
+			});
+		}
+	}
+
 	const updated: Order = {
-		...order,
+		...working,
 		status: body.status,
 		updatedAt: new Date().toISOString(),
 		...(body.status === "completed" ? { completedAt: new Date().toISOString() } : {}),
@@ -496,7 +541,7 @@ async function postOrderStatus(
 		Boolean(order.paidAt) ||
 		order.paymentStatus === "paid" ||
 		order.paymentStatus === "partially-refunded";
-	if (order.status !== "cancelled" && body.status === "cancelled" && wasPaid) {
+	if (working.status !== "cancelled" && body.status === "cancelled" && wasPaid) {
 		try {
 			const items = await loadOrderItems(ctx, orderId);
 			await restoreOrderItems(ctx, items, "order_cancelled");
@@ -511,7 +556,7 @@ async function postOrderStatus(
 	// On fulfilment flip, queue a post-purchase review request. Best-effort
 	// and rate-limited inside `sendReviewRequest` via a KV marker, so a
 	// merchant flipping statuses back and forth won't cause duplicate sends.
-	if (order.status !== "completed" && body.status === "completed") {
+	if (working.status !== "completed" && body.status === "completed") {
 		try {
 			const items = await loadOrderItems(ctx, orderId);
 			// Best guess at product permalinks — the host site decides the
@@ -2046,6 +2091,11 @@ async function widgetLowStock(ctx: PluginContext): Promise<Response> {
 	// Scan at most 200 products; for larger catalogues we'd need an index.
 	if (!ctx.content) return json({ items: [] });
 	const result = await ctx.content.list("products", { limit: 200 });
+	for (const it of result.items) {
+		const data = normalizeProductFields(it.data as Record<string, unknown>);
+		if (!isTrackedProduct(data) || data.stockQuantity === null) continue;
+		await observePublishedQuantity(ctx, it.id, { contentQuantity: data.stockQuantity });
+	}
 	const ids = result.items.map((it) => stockLevelId(it.id));
 	const rows = await getStockLevels(ctx, ids);
 	const items = result.items

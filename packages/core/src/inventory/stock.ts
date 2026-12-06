@@ -18,6 +18,8 @@
  */
 
 import type { PluginContext, StorageCollection } from "emdash";
+import { normalizeProductFields } from "../products/normalize";
+import { getVariant } from "../products/variants";
 import type { ProductFields, StockLevel } from "../types";
 
 export class OversoldError extends Error {
@@ -112,14 +114,94 @@ export async function getStockLevels(
 	return out;
 }
 
+/** Stamp on an EmDash content record or variant row used to order baselines. */
+export function recordStamp(record: unknown): string | undefined {
+	if (!record || typeof record !== "object") return undefined;
+	const r = record as { updatedAt?: unknown; _rev?: unknown; revision?: unknown };
+	if (typeof r.updatedAt === "string" && r.updatedAt.length > 0) return r.updatedAt;
+	if (typeof r._rev === "string" && r._rev.length > 0) return r._rev;
+	if (typeof r.revision === "string" && r.revision.length > 0) return r.revision;
+	return undefined;
+}
+
+export interface TrackedBaseline {
+	baseline: number;
+	baselineAt?: string;
+	lowStockThreshold?: number | null;
+	previousBelowThresholdAt?: string | null;
+}
+
+/** Published quantity plus its content/variant stamp, or null when untracked. */
+export async function loadTrackedBaseline(
+	ctx: PluginContext,
+	productId: string,
+	variantId?: string,
+): Promise<TrackedBaseline | null> {
+	if (variantId) {
+		const variant = await getVariant(ctx, variantId);
+		if (!variant || variant.stockQuantity === null) return null;
+		return {
+			baseline: variant.stockQuantity,
+			...(variant.updatedAt ? { baselineAt: variant.updatedAt } : {}),
+		};
+	}
+	if (!ctx.content) return null;
+	const record = await ctx.content.get("products", productId);
+	if (!record) return null;
+	const fields = normalizeProductFields(record.data as Record<string, unknown>);
+	if (!isTrackedProduct(fields) || fields.stockQuantity === null) return null;
+	const stamp = recordStamp(record);
+	return {
+		baseline: fields.stockQuantity,
+		...(stamp ? { baselineAt: stamp } : {}),
+		lowStockThreshold: fields.lowStockThreshold,
+		previousBelowThresholdAt: fields.belowThresholdAt,
+	};
+}
+
+/**
+ * If a live row still holds an older published quantity, persist a reset
+ * so toggling the content number and back cannot revive the old on-hand.
+ */
+export async function observePublishedQuantity(
+	ctx: PluginContext,
+	productId: string,
+	opts: { variantId?: string; contentQuantity: number; baselineAt?: string },
+): Promise<StockLevel | null> {
+	const levels = store(ctx);
+	if (!levels) return null;
+	const id = stockLevelId(productId, opts.variantId);
+	for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt++) {
+		const row = (await levels.get(id)) ?? null;
+		if (!row || row.baseline === opts.contentQuantity) return row;
+		const now = new Date().toISOString();
+		const next: StockLevel = {
+			productId,
+			...(opts.variantId ? { variantId: opts.variantId } : {}),
+			onHand: opts.contentQuantity,
+			baseline: opts.contentQuantity,
+			baselineAt: opts.baselineAt ?? now,
+			belowThresholdAt: null,
+			rev: nextRev(row),
+			updatedAt: now,
+		};
+		if (await commitRow(levels, id, row, next)) return next;
+	}
+	return (await levels.get(id)) ?? null;
+}
+
 export async function readLiveOnHand(
 	ctx: PluginContext,
 	productId: string,
-	opts: { variantId?: string; contentQuantity: number | null },
+	opts: { variantId?: string; contentQuantity: number | null; baselineAt?: string },
 ): Promise<number | null> {
 	if (opts.contentQuantity === null) return null;
-	const row = await getStockLevel(ctx, productId, opts.variantId);
-	return availableOnHand(opts.contentQuantity, row);
+	const observed = await observePublishedQuantity(ctx, productId, {
+		contentQuantity: opts.contentQuantity,
+		...(opts.variantId ? { variantId: opts.variantId } : {}),
+		...(opts.baselineAt ? { baselineAt: opts.baselineAt } : {}),
+	});
+	return availableOnHand(opts.contentQuantity, observed);
 }
 
 export interface AdjustStockInput {
@@ -127,6 +209,8 @@ export interface AdjustStockInput {
 	variantId?: string;
 	/** Published content quantity used as the baseline. */
 	baseline: number;
+	/** Content/variant stamp for this baseline; older stamps cannot overwrite newer ones. */
+	baselineAt?: string;
 	delta: number;
 	lowStockThreshold?: number | null;
 	previousBelowThresholdAt?: string | null;
@@ -169,14 +253,62 @@ export async function adjustLiveStock(
 			);
 }
 
+function isStaleBaseline(input: AdjustStockInput, row: StockLevel): boolean {
+	if (row.baseline === input.baseline) return false;
+	const inputAt = input.baselineAt;
+	const rowAt = row.baselineAt ?? undefined;
+	if (inputAt && rowAt) return inputAt < rowAt;
+	if (!inputAt && rowAt) return true;
+	return false;
+}
+
+async function commitRow(
+	levels: StockStore,
+	id: string,
+	row: StockLevel | null,
+	next: StockLevel,
+): Promise<boolean> {
+	if (!row) {
+		if (typeof levels.compareAndSet === "function") {
+			const res = await levels.compareAndSet(id, null, next);
+			return res.applied;
+		}
+		await levels.put(id, next);
+		return true;
+	}
+
+	if (typeof levels.updateIf === "function") {
+		const where =
+			typeof row.rev === "number" ? { rev: row.rev } : { updatedAt: row.updatedAt };
+		const res = await levels.updateIf(id, { where, set: next });
+		return res.applied;
+	}
+
+	if (typeof levels.getVersioned === "function" && typeof levels.compareAndSet === "function") {
+		const snap = await levels.getVersioned(id);
+		if (!snap) return false;
+		if (snap.value.onHand !== row.onHand || snap.value.baseline !== row.baseline) {
+			return false;
+		}
+		const res = await levels.compareAndSet(id, snap.revision, next);
+		return res.applied;
+	}
+
+	await levels.put(id, next);
+	return true;
+}
+
 async function attemptAdjust(
 	levels: StockStore,
 	id: string,
 	input: AdjustStockInput,
 ): Promise<AdjustStockResult | null> {
 	const row = (await levels.get(id)) ?? null;
-	const start =
-		row && row.baseline === input.baseline ? row.onHand : input.baseline;
+	const stale = row ? isStaleBaseline(input, row) : false;
+	const keepRow = Boolean(row && (row.baseline === input.baseline || stale));
+	const start = keepRow && row ? row.onHand : input.baseline;
+	const nextBaseline = keepRow && row ? row.baseline : input.baseline;
+	const nextBaselineAt = keepRow && row ? (row.baselineAt ?? input.baselineAt) : input.baselineAt;
 	if (input.delta < 0 && start + input.delta < 0) {
 		throw new OversoldError(
 			input.productId,
@@ -188,7 +320,7 @@ async function attemptAdjust(
 	const onHand = start + input.delta;
 	const now = new Date().toISOString();
 	let belowThresholdAt: string | null =
-		row && row.baseline === input.baseline ? (row.belowThresholdAt ?? null) : null;
+		keepRow && row ? (row.belowThresholdAt ?? null) : null;
 	if (input.previousBelowThresholdAt !== undefined && belowThresholdAt === null) {
 		belowThresholdAt = input.previousBelowThresholdAt;
 	}
@@ -206,38 +338,13 @@ async function attemptAdjust(
 		productId: input.productId,
 		...(input.variantId ? { variantId: input.variantId } : {}),
 		onHand,
-		baseline: input.baseline,
+		baseline: nextBaseline,
+		...(nextBaselineAt ? { baselineAt: nextBaselineAt } : {}),
 		belowThresholdAt,
 		rev: nextRev(row),
 		updatedAt: now,
 	};
 
-	if (!row) {
-		if (typeof levels.compareAndSet === "function") {
-			const res = await levels.compareAndSet(id, null, next);
-			return res.applied ? { onHand, belowThreshold, belowThresholdAt } : null;
-		}
-		await levels.put(id, next);
-		return { onHand, belowThreshold, belowThresholdAt };
-	}
-
-	if (typeof levels.updateIf === "function") {
-		const where =
-			typeof row.rev === "number" ? { rev: row.rev } : { updatedAt: row.updatedAt };
-		const res = await levels.updateIf(id, { where, set: next });
-		return res.applied ? { onHand, belowThreshold, belowThresholdAt } : null;
-	}
-
-	if (typeof levels.getVersioned === "function" && typeof levels.compareAndSet === "function") {
-		const snap = await levels.getVersioned(id);
-		if (!snap) return null;
-		if (snap.value.onHand !== row.onHand || snap.value.baseline !== row.baseline) {
-			return null;
-		}
-		const res = await levels.compareAndSet(id, snap.revision, next);
-		return res.applied ? { onHand, belowThreshold, belowThresholdAt } : null;
-	}
-
-	await levels.put(id, next);
+	if (!(await commitRow(levels, id, row, next))) return null;
 	return { onHand, belowThreshold, belowThresholdAt };
 }

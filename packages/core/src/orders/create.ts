@@ -480,12 +480,8 @@ export async function createOrderFromPaymentIntent(
 	// (8) Digital download grants (no-op when no digital items present).
 	// Withhold grants when amount_received or currency does not match the
 	// cart — operator must review the on-hold order before releasing downloads.
-<<<<<<< HEAD
 	let issued: IssuedGrant[] = [];
-	if (!integrityHold) {
-=======
 	if (!integrityHold && !stockHold) {
->>>>>>> 05baf2f (fix(core): keep live stock in plugin storage on EmDash 1.6)
 		try {
 			issued = await issueGrantsForOrder(ctx, order, items);
 			if (issued.length > 0) {
