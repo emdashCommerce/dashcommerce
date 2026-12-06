@@ -19,6 +19,9 @@ export interface CurrencySwitcherIslandProps {
 	afterChange?: "auto-reload" | "event-only";
 }
 
+/** Why the picker is disabled: the cart route won't switch a cart with items in it. */
+export const CURRENCY_LOCKED_HINT = "Empty your cart to change currency.";
+
 interface ConfigCheck {
 	defaultCurrency: string | null;
 	enabledCurrencies?: string[];
@@ -147,9 +150,9 @@ export default function CurrencySwitcherIsland({
 		return null;
 	}
 
-	const title = cartHasItems
-		? "Empty your cart to switch currency"
-		: "Change display currency";
+	// The cart route refuses to change the currency of a cart with items in
+	// it, so say so where shoppers can see it, not only in a tooltip.
+	const title = cartHasItems ? CURRENCY_LOCKED_HINT : "Change display currency";
 
 	return (
 		<label className="dc-currency-switcher" title={title}>
@@ -159,6 +162,7 @@ export default function CurrencySwitcherIsland({
 				onChange={(e) => change(e.currentTarget.value)}
 				disabled={pending || cartHasItems}
 				aria-label={label}
+				aria-describedby={cartHasItems ? "dc-currency-switcher-hint" : undefined}
 			>
 				{currencies.map((c) => (
 					<option key={c} value={c}>
@@ -166,6 +170,11 @@ export default function CurrencySwitcherIsland({
 					</option>
 				))}
 			</select>
+			{cartHasItems && (
+				<span id="dc-currency-switcher-hint" className="dc-currency-switcher__hint">
+					{CURRENCY_LOCKED_HINT}
+				</span>
+			)}
 			{error && (
 				<span role="alert" className="dc-currency-switcher__error">
 					{error}
