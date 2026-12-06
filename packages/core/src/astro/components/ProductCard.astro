@@ -5,6 +5,8 @@
 // snake_case field slugs as declared in `defineProductsCollection()`.
 // We read those slugs verbatim; callers don't need to normalize.
 
+import { storefrontCurrency } from "../currency";
+
 interface RawPrice {
 	amount: number;
 	compareAtAmount?: number;
@@ -34,7 +36,7 @@ interface Props {
 const { product, href, currency, locale } = Astro.props;
 const d = product.data;
 const prices = d.prices ?? {};
-const cc = (currency ?? Object.keys(prices)[0] ?? "USD").toUpperCase();
+const cc = (currency ?? storefrontCurrency(Astro.cookies) ?? Object.keys(prices)[0] ?? "USD").toUpperCase();
 const price = prices[cc];
 
 const formatMoney = (amountMinor: number) => {

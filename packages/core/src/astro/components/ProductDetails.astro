@@ -6,6 +6,7 @@
 // need to pre-normalize.
 
 import AddToCartIsland from "../islands/AddToCartIsland.tsx";
+import { shopperCurrency } from "../currency";
 
 interface Variant {
 	id: string;
@@ -51,7 +52,8 @@ interface Props {
 	} | null;
 }
 
-const { product, variants = [], currency, locale, reviewsSummary } = Astro.props;
+const { product, variants = [], locale, reviewsSummary } = Astro.props;
+const currency = Astro.props.currency ?? (await shopperCurrency(Astro.cookies));
 const d = product.data;
 const prices = d.prices ?? {};
 const cc = (currency ?? Object.keys(prices)[0] ?? "USD").toUpperCase();
