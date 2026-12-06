@@ -17,7 +17,7 @@ import {
 } from "../kit";
 import { EmptyState } from "../ui/EmptyState";
 import type { Customer } from "../../types";
-import { useListControls } from "../hooks/useListControls";
+import { listBody, useListControls } from "../hooks/useListControls";
 import { CustomerDetailPage } from "./CustomerDetailPage";
 import { T } from "../theme";
 
@@ -87,6 +87,8 @@ function CustomersList() {
 		filters.to,
 	].filter((v) => v !== "" && v !== undefined).length;
 
+	const body = listBody({ itemCount: items.length, loading, error });
+
 	return (
 		<Card title="Customers">
 			<div
@@ -152,7 +154,7 @@ function CustomersList() {
 				</Alert>
 			)}
 
-			{items.length === 0 && !loading ? (
+			{body === "none" ? null : body === "empty" ? (
 				<EmptyState
 					title={
 						activeFilters > 0 ? "No customers match" : "No customers yet"

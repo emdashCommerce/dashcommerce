@@ -250,3 +250,18 @@ export function useListControls<F extends object, T>(
 		loadMore,
 	};
 }
+
+/**
+ * What a list page shows under its filters: the empty state only when the
+ * list loaded and is empty, nothing when the first page failed to load (the
+ * page's error says why), else the list.
+ */
+export function listBody(state: {
+	itemCount: number;
+	loading: boolean;
+	error: string | null;
+}): "empty" | "list" | "none" {
+	if (state.itemCount > 0) return "list";
+	if (state.error) return "none";
+	return state.loading ? "list" : "empty";
+}
