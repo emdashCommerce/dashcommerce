@@ -611,6 +611,15 @@ export interface PaymentProvider {
 		credentials: PaymentProviderCredentials,
 	): Promise<PaymentProviderBank[]>;
 
+	/**
+	 * ISO 3166-1 alpha-2 countries where `resolvePayoutAccount` can confirm
+	 * an account name, for a provider whose look-up only works in some
+	 * countries. In any other country the Vendors page doesn't ask for a
+	 * look-up and saves the account as unverified. Omit it when the look-up
+	 * works wherever the provider pays out.
+	 */
+	payoutVerificationCountries?: readonly string[];
+
 	resolvePayoutAccount?(
 		ctx: PaymentProviderRuntimeContext,
 		input: ResolvePayoutAccountInput,

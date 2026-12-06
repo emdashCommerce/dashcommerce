@@ -266,5 +266,76 @@ describe("provider payout onboarding", () => {
 		const row = providers.find((provider) => provider.id === "flw");
 		expect(row?.payoutOnboarding).toBe(true);
 		expect(row?.payoutVerification).toBe(true);
+		expect(row?.payoutVerificationCountries).toBeNull();
+	});
+
+	it("tells the Vendors page which countries the account look-up covers", async () => {
+		registerPaymentProvider({
+			...onboardingProvider(),
+			payoutVerificationCountries: ["ng", "GH", "Nigeria", ""],
+		});
+		const { ctx } = makeRouteContext({});
+		const res = await call(ctx, "admin/settings", "GET");
+		const providers = res.body._providers as Array<Record<string, unknown>>;
+		const row = providers.find((provider) => provider.id === "flw");
+		expect(row?.payoutVerification).toBe(true);
+		expect(row?.payoutVerificationCountries).toEqual(["NG", "GH"]);
+	});
+
+	it("reports no look-up countries for a provider without a look-up", async () => {
+		const { resolvePayoutAccount: _drop, ...withoutLookup } = onboardingProvider();
+		registerPaymentProvider({ ...withoutLookup, payoutVerificationCountries: ["NG"] });
+		const { ctx } = makeRouteContext({});
+		const res = await call(ctx, "admin/settings", "GET");
+		const providers = res.body._providers as Array<Record<string, unknown>>;
+		const row = providers.find((provider) => provider.id === "flw");
+		expect(row?.payoutVerification).toBe(false);
+		expect(row?.payoutVerificationCountries).toBeNull();
+	});
+
+	it("creates an account in a country the look-up doesn't cover, saved unverified", async () => {
+		registerPaymentProvider({
+			...onboardingProvider(),
+			payoutVerificationCountries: ["NG"],
+			async createPayoutAccount(_ctx: unknown, input: { accountNumber: string; bankCode: string }) {
+				return {
+					accountReference: "ACCT_ke",
+					bankCode: input.bankCode,
+					country: "KE",
+					maskedAccountNumber: `••••${input.accountNumber.slice(-4)}`,
+					verified: false,
+				};
+			},
+		});
+		const { ctx, getCol } = makeRouteContext({ "settings:flwSecretKey": "test-key" });
+		getCol("vendors").set("v1", vendor());
+
+		const res = await call(ctx, "admin/vendors/payout-account", "POST", {
+			...createInput,
+			country: "KE",
+			bankCode: "MPESA",
+			accountNumber: "0712345678",
+		});
+		expect(res.status).toBe(201);
+		const account = (res.body.vendor as Vendor).paymentAccounts?.flw;
+		expect(account?.accountReference).toBe("ACCT_ke");
+		expect(account?.status).toBe("active");
+		expect(account?.verified).toBe(false);
+	});
+
+	it("still needs the account name in a country the look-up covers", async () => {
+		registerPaymentProvider({
+			...onboardingProvider(),
+			payoutVerificationCountries: ["NG"],
+			async createPayoutAccount() {
+				return { accountReference: "RS_ng" };
+			},
+		});
+		const { ctx, getCol } = makeRouteContext({ "settings:flwSecretKey": "test-key" });
+		getCol("vendors").set("v1", vendor());
+
+		const res = await call(ctx, "admin/vendors/payout-account", "POST", createInput);
+		expect(res.status).toBe(502);
+		expect(res.body.error).toBe("Provider returned no account name");
 	});
 });

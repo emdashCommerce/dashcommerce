@@ -49,6 +49,7 @@ import {
 } from "../settings/schema";
 import { normalizeCurrencyList } from "../data/currencies";
 import {
+	type PaymentProvider,
 	getPaymentProvider,
 	listPaymentProviders,
 	loadPaymentProviderCredentials,
@@ -202,6 +203,19 @@ async function secretStatus(ctx: PluginContext, key: string) {
  * the fixed Stripe settings), then each other provider with its declared
  * credential fields and whether each secret is set. Never the secrets.
  */
+/**
+ * The countries a provider's account look-up covers, as upper-case ISO-2
+ * codes, or null when it covers every country (or the provider has none).
+ */
+function payoutVerificationCountries(provider: PaymentProvider): string[] | null {
+	if (typeof provider.resolvePayoutAccount !== "function") return null;
+	const countries = provider.payoutVerificationCountries;
+	if (!Array.isArray(countries)) return null;
+	return countries
+		.filter((c): c is string => typeof c === "string" && /^[A-Za-z]{2}$/.test(c))
+		.map((c) => c.toUpperCase());
+}
+
 async function providerSettingsRows(ctx: PluginContext) {
 	const rows: Array<Record<string, unknown>> = [];
 	for (const provider of listPaymentProviders()) {
@@ -224,6 +238,7 @@ async function providerSettingsRows(ctx: PluginContext) {
 			canCheckConnection: typeof provider.checkConnection === "function",
 			payoutOnboarding: typeof provider.createPayoutAccount === "function",
 			payoutVerification: typeof provider.resolvePayoutAccount === "function",
+			payoutVerificationCountries: payoutVerificationCountries(provider),
 			secrets: {
 				secretKey: await secretStatus(ctx, `${provider.id}SecretKey`),
 				webhookSecret: await secretStatus(ctx, `${provider.id}WebhookSecret`),
@@ -1599,7 +1614,10 @@ async function createProviderPayoutAccount(
 			400,
 		);
 	}
-	const canVerify = typeof provider.resolvePayoutAccount === "function";
+	const lookupCountries = payoutVerificationCountries(provider);
+	const canVerify =
+		typeof provider.resolvePayoutAccount === "function" &&
+		(lookupCountries === null || lookupCountries.includes(country.toUpperCase()));
 	const credentials = await loadPaymentProviderCredentials(ctx.kv, providerId);
 	if (!credentials) {
 		return json({ error: `Payment provider "${providerId}" is not configured` }, 400);
