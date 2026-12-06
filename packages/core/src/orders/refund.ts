@@ -464,6 +464,104 @@ export async function recordRefundFromWebhook(
 	return refund;
 }
 
+/**
+ * Count a lost dispute like a refund: the provider has given the money back
+ * to the customer. Stored as a succeeded refund row keyed
+ * `dispute:<providerId>:<providerDisputeId>`, so the unique index on
+ * `stripeRefundId` stops it counting twice and it shows with the order's
+ * refunds. Capped at what is still refundable. No customer email: the
+ * customer's bank, not the shop, returned the money.
+ */
+export async function recordLostDispute(
+	ctx: PluginContext,
+	order: Order,
+	dispute: { providerId: string; providerDisputeId: string; amount: Money },
+): Promise<Refund | null> {
+	const key = `dispute:${dispute.providerId}:${dispute.providerDisputeId}`;
+	const existing = await refundsStore(ctx).query({ where: { stripeRefundId: key }, limit: 1 });
+	if (existing.items[0]) return null;
+	if (dispute.amount.currency !== order.currency) {
+		ctx.log.error("Lost dispute currency differs from the order; not counted", {
+			orderId: order.id,
+			providerDisputeId: dispute.providerDisputeId,
+			disputeCurrency: dispute.amount.currency,
+			orderCurrency: order.currency,
+		});
+		return null;
+	}
+	const remaining = Math.max(0, order.paidTotal.amount - order.refundedTotal.amount);
+	const amount = money(order.currency, Math.min(dispute.amount.amount, remaining));
+	const refund: Refund = {
+		id: randomId(),
+		orderId: order.id,
+		amount,
+		reason: "Dispute lost",
+		status: "succeeded",
+		stripeRefundId: key,
+		restocked: false,
+		orderStatusBefore: order.status,
+		createdAt: new Date().toISOString(),
+	};
+	await refundsStore(ctx).put(refund.id, refund);
+
+	const newRefundedTotal = add(order.refundedTotal, amount);
+	await ordersStore(ctx).put(order.id, {
+		...order,
+		refundedTotal: newRefundedTotal,
+		paymentStatus: derivePaymentStatus(order.paidTotal.amount, newRefundedTotal.amount),
+		status: deriveOrderStatusFromRefunds(
+			order.status,
+			order.paidTotal.amount,
+			newRefundedTotal.amount,
+		),
+		updatedAt: new Date().toISOString(),
+	});
+	return refund;
+}
+
+/**
+ * Undo `recordLostDispute` when a lost dispute later turns won: the refund
+ * row stays, marked failed so it no longer counts, and the order's refunded
+ * total and statuses are worked out again (as for a refund the provider
+ * failed). Returns false when there was nothing counted to undo.
+ */
+export async function reverseLostDispute(
+	ctx: PluginContext,
+	order: Order,
+	dispute: { providerId: string; providerDisputeId: string },
+): Promise<boolean> {
+	const key = `dispute:${dispute.providerId}:${dispute.providerDisputeId}`;
+	const row = (await refundsStore(ctx).query({ where: { stripeRefundId: key }, limit: 1 }))
+		.items[0];
+	if (!row) return false;
+	const refund = { ...(row.data as Refund), id: row.id };
+	// The order records which dispute refunds it has stopped counting, in the
+	// same write as its new totals. A retry after a failure between the two
+	// writes below then neither skips nor repeats the subtraction.
+	const reversed = reversedDisputeKeys(order);
+	if (!reversed.includes(key)) {
+		if (refund.status !== "succeeded") return false;
+		await reverseFailedRefund(
+			ctx,
+			{ ...order, metadata: { ...order.metadata, reversedDisputeRefunds: [...reversed, key] } },
+			refund,
+		);
+	}
+	if (refund.status === "succeeded") {
+		await refundsStore(ctx).put(refund.id, {
+			...refund,
+			status: "failed",
+			reason: "Dispute lost, then won: no longer counted",
+		});
+	}
+	return true;
+}
+
+function reversedDisputeKeys(order: Order): string[] {
+	const keys = order.metadata?.reversedDisputeRefunds;
+	return Array.isArray(keys) ? keys.filter((k): k is string => typeof k === "string") : [];
+}
+
 export type ProviderRefundUpdateOutcome = "updated" | "unchanged" | "unknown" | "other-provider";
 
 /**

@@ -2,7 +2,8 @@
  * Cron handler — fires on each scheduled task matching our plugin.
  *
  * Tasks registered (via `plugin:install` in phase 17):
- *   - `sweep-stock-locks` every 5 min → release expired cart locks.
+ *   - `sweep-stock-locks` every 5 min → release expired cart locks and
+ *     forget expired early disputes whose payment never became an order.
  *
  * Future (wired in later phases):
  *   - `dunning-retry` daily → phase 7 subscription retries
@@ -12,6 +13,7 @@
 import type { PluginContext } from "emdash";
 import { recoverAbandoned } from "../abandoned-cart/recover";
 import { sweepExpiredLocks } from "../cart/lock";
+import { sweepExpiredPendingDisputes } from "../orders/dispute";
 
 /**
  * Minimal CronEvent shape — emdash's runtime type is not re-exported from
@@ -32,6 +34,12 @@ export async function cronHandler(event: CronEvent, ctx: PluginContext): Promise
 			const swept = await sweepExpiredLocks(ctx);
 			if (swept > 0) {
 				ctx.log.info(`Swept ${swept} expired stock lock(s)`, { task: event.name });
+			}
+			const disputes = await sweepExpiredPendingDisputes(ctx);
+			if (disputes > 0) {
+				ctx.log.info(`Forgot ${disputes} expired early dispute(s) with no order`, {
+					task: event.name,
+				});
 			}
 			return;
 		}
