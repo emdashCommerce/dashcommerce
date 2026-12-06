@@ -272,6 +272,24 @@ export interface SellerSplit {
 	transferId?: string;
 }
 
+/**
+ * A dispute (chargeback) on an order's payment, as the provider reported it.
+ * The merchant answers it in the provider's dashboard.
+ */
+export interface OrderDispute {
+	providerId: string;
+	providerDisputeId: string;
+	status: "open" | "won" | "lost";
+	amount: Money;
+	/** The provider's display name (e.g. "Paystack"), for the admin. */
+	providerLabel?: string;
+	reason?: string;
+	/** When the merchant must answer by, if the provider said. */
+	dueAt?: IsoDateTime;
+	openedAt: IsoDateTime;
+	updatedAt: IsoDateTime;
+}
+
 /** One vendor's share of a split payment, as the provider settled it. */
 export interface OrderProviderSplitAllocation {
 	/** Matched vendor, when core can resolve the provider account reference. */
@@ -330,6 +348,8 @@ export interface Order {
 	providerSplitRequested?: boolean;
 	/** Provider-reported settlement of a split payment, for reconciliation. */
 	providerSplits?: OrderProviderSplit;
+	/** Disputes (chargebacks) the payment provider reported on this order. */
+	disputes?: OrderDispute[];
 	subscriptionIds?: string[];
 	/**
 	 * `in_person` for a counter sale taken in the admin. Unset means the
@@ -699,6 +719,12 @@ export interface SubscriptionInvoice {
 	periodStart?: IsoDateTime;
 	periodEnd?: IsoDateTime;
 	attemptCount: number;
+	/**
+	 * Disputes on this renewal charge. Renewals have no order, so a dispute
+	 * on one is recorded here and alerted, but never counted as an order
+	 * refund.
+	 */
+	disputes?: OrderDispute[];
 	createdAt: IsoDateTime;
 }
 
