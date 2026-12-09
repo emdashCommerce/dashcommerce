@@ -24,7 +24,8 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { apiFetch, API_BASE, throwResponseError } from "@emdash-cms/admin";
+import { apiFetch, API_BASE } from "@emdash-cms/admin";
+import { responseErrorMessage } from "./response-error";
 export {
 	confirm,
 	toast,
@@ -72,7 +73,7 @@ function pluginRoute(path: string): string {
  */
 async function parse<T>(res: Response): Promise<T> {
 	if (!res.ok) {
-		await throwResponseError(res, `Request failed with ${res.status}`);
+		throw new Error(await responseErrorMessage(res, `Request failed with ${res.status}`));
 	}
 	const body = (await res.json()) as Record<string, unknown> | null;
 	if (
