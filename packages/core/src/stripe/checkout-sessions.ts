@@ -112,6 +112,8 @@ export interface StripeCheckoutSession {
 	customer?: string;
 	customer_email?: string;
 	subscription?: string;
+	/** Subscription mode: the subscription's first invoice. */
+	invoice?: string;
 	client_reference_id?: string;
 	metadata?: Record<string, string>;
 	amount_total?: number;
