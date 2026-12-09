@@ -7,6 +7,7 @@
 // actual render.
 
 import ProductCard from "./ProductCard.astro";
+import { shopperCurrency } from "../currency";
 
 interface Node {
   _type: "product-embed";
@@ -21,7 +22,9 @@ interface Props {
   locale?: string;
 }
 
-const { node, currency, locale } = Astro.props;
+const { node, locale } = Astro.props;
+// Blocks render inside Portable Text without a currency prop: follow the shopper's.
+const currency = Astro.props.currency ?? (await shopperCurrency(Astro.cookies));
 const slug = node.value?.product_slug?.trim();
 
 // Prefer the host's content helper when available. Falls back to the
