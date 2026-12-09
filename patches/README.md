@@ -23,13 +23,19 @@ The package manager applies the matching file for the version you installed.
 
 ## Why Patches Are Required
 
-DashCommerce requires two fixes to EmDash's plugin route handling:
+DashCommerce requires one EmDash fix for most routes, and optionally a legacy body patch:
 
-### 1. Request Body Cloning (`request.clone().json()`)
+### 1. Webhook raw body (preferred: declared route — no EmDash patch)
 
-EmDash's `parseRouteInput()` calls `request.json()` directly, consuming the request body. This breaks Stripe webhook signature verification, which needs to read the raw body using `request.clone().text()` (EmDash 1.x also guards `ctx.request.text()` after parse).
+`POST checkout/webhook` declares `request: { body: "text" }` so the exact payload is available as
+`routeCtx.input` for HMAC verification. This is the supported EmDash pattern (see
+[Plugin API routes → Webhook signature verification](https://docs.emdashcms.com/plugins/creating-plugins/api-routes)).
 
-**Fix**: Change `request.json()` to `request.clone().json()` so the original body can still be cloned.
+### 1b. Request Body Cloning (`request.clone().json()`) — legacy hosts only
+
+If an older DashCommerce build has not yet declared the webhook body, EmDash's default JSON parse
+consumes the stream and breaks `request.clone().text()`. The patch changes `request.json()` to
+`request.clone().json()` so undeclared routes can still verify signatures.
 
 On 0.37 this lives in a hashed `dist/menus-*.mjs` chunk. On 1.1 through 1.7.x it lives in `dist/routes-*.mjs` (the hash changes per version).
 
