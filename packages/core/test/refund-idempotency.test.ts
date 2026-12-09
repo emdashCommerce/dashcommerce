@@ -15,7 +15,12 @@ import {
 } from "../src/payment-provider";
 import { adminApiRoutes } from "../src/routes/admin-api";
 import type { Order, Refund } from "../src/types";
-import { deliverWebhook, makeRouteContext, startCheckout } from "./helpers/route-harness";
+import {
+	ADMIN_USER,
+	deliverWebhook,
+	makeRouteContext,
+	startCheckout,
+} from "./helpers/route-harness";
 
 afterEach(() => resetPaymentProviders());
 
@@ -117,7 +122,8 @@ describe("refund idempotency", () => {
 						method: "POST",
 					}),
 					input,
-				} as RouteContext,
+					user: ADMIN_USER,
+				} as unknown as RouteContext,
 				ctx,
 			);
 
