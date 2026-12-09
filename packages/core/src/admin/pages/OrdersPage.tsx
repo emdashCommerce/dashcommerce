@@ -30,7 +30,7 @@ import { EmptyState } from "../ui/EmptyState";
 import { MoneyDisplay } from "../ui/MoneyDisplay";
 import { StatusBadge } from "../ui/StatusBadge";
 import type { Order, OrderStatus, PaymentStatus } from "../../types";
-import { useListControls } from "../hooks/useListControls";
+import { listBody, useListControls } from "../hooks/useListControls";
 import { OrderDetailPage } from "./OrderDetailPage";
 import { T } from "../theme";
 
@@ -142,6 +142,8 @@ function OrdersList() {
 		filters.to,
 	].filter((v) => v !== "" && v !== undefined && v !== null).length;
 
+	const body = listBody({ itemCount: items.length, loading, error });
+
 	return (
 		<Card title="Orders">
 			<div
@@ -232,7 +234,7 @@ function OrdersList() {
 				</Alert>
 			)}
 
-			{items.length === 0 && !loading ? (
+			{body === "none" ? null : body === "empty" ? (
 				<EmptyState
 					title={
 						activeFilterCount > 0 ? "No orders match" : "No orders yet"

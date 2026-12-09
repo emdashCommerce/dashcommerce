@@ -25,7 +25,7 @@ import {
 import { EmptyState } from "../ui/EmptyState";
 import { StatusBadge } from "../ui/StatusBadge";
 import type { Review, ReviewStatus } from "../../types";
-import { useListControls } from "../hooks/useListControls";
+import { listBody, useListControls } from "../hooks/useListControls";
 import { T } from "../theme";
 
 type ModerationTarget = Exclude<ReviewStatus, "pending">;
@@ -190,6 +190,8 @@ export function ReviewsPage() {
 		filters.to,
 	].filter((v) => v !== "").length;
 
+	const body = listBody({ itemCount: items.length, loading, error });
+
 	return (
 		<Card title="Reviews">
 			<div
@@ -318,7 +320,7 @@ export function ReviewsPage() {
 				</Alert>
 			)}
 
-			{items.length === 0 && !loading ? (
+			{body === "none" ? null : body === "empty" ? (
 				<EmptyState
 					title={`No ${filters.queue} reviews`}
 					description={
