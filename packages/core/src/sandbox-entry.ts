@@ -64,6 +64,13 @@ const DEFAULT_CAPABILITIES: PluginCapability[] = [
 ];
 const DEFAULT_ALLOWED_HOSTS = ["api.stripe.com", "files.stripe.com"];
 
+/** Declared request policy (EmDash 1.1+). Omitted on routes that use legacy JSON parse. */
+type CommerceRouteRequestDecl = {
+	body: "none" | "json" | "text" | "bytes" | "form-data";
+	maxBytes?: number;
+	headers?: string[];
+};
+
 /**
  * DashCommerce's route handlers are authored in the two-arg convention
  * `(routeCtx, ctx)` — `routeCtx` for request data (`.request`, `.input`) and
@@ -73,6 +80,9 @@ const DEFAULT_ALLOWED_HOSTS = ["api.stripe.com", "files.stripe.com"];
  */
 type CommerceRouteEntry = {
 	public?: boolean;
+	methods?: Array<"GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE">;
+	request?: CommerceRouteRequestDecl;
+	response?: "json" | "raw";
 	input?: PluginRoute["input"];
 	handler: (routeCtx: RouteContext, ctx: PluginContext) => Promise<unknown>;
 };
@@ -116,7 +126,10 @@ export function toNativeRoutes(
 			public: route.public,
 			input: route.input,
 			handler: (ctx) => route.handler(ctx, ctx),
-		};
+			...(route.methods ? { methods: route.methods } : {}),
+			...(route.request ? { request: route.request } : {}),
+			...(route.response ? { response: route.response } : {}),
+		} as PluginRoute;
 	}
 	return out;
 }
