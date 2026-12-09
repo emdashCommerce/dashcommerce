@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Loading, usePluginAPI } from "../kit";
 import { MoneyDisplay } from "../ui/MoneyDisplay";
 import { intervalLabel } from "../../subscriptions/interval-label";
+import { renewalAmountOf } from "../../subscriptions/renewal-amount";
 import type { Subscription } from "../../types";
 import { T } from "../theme";
 
@@ -32,7 +33,8 @@ export function FailedSubscriptions() {
 			<ul style={{ margin: 0, paddingLeft: 18 }}>
 				{(data.items ?? []).map((s) => (
 					<li key={s.id}>
-						<MoneyDisplay value={s.unitAmount} /> / {intervalLabel(s.interval, s.intervalCount)}
+						<MoneyDisplay value={renewalAmountOf(s)} /> /{" "}
+						{intervalLabel(s.interval, s.intervalCount)}
 					</li>
 				))}
 			</ul>

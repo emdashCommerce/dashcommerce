@@ -111,6 +111,8 @@ describe("GET /subscriptions/state (public shape)", () => {
 			status: "active",
 			currency: "USD",
 			unitAmount: { currency: "USD", amount: 2500 },
+			// A row saved before renewalAmount was recorded: price × quantity (2).
+			renewalAmount: { currency: "USD", amount: 5000 },
 			interval: "month",
 			intervalCount: 1,
 			currentPeriodEnd: "2026-12-01T00:00:00.000Z",
@@ -210,6 +212,7 @@ describe("toPublicSubscription", () => {
 				"id",
 				"interval",
 				"intervalCount",
+				"renewalAmount",
 				"status",
 				"unitAmount",
 			].sort(),

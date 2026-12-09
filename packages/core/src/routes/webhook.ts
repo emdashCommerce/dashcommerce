@@ -1034,6 +1034,8 @@ async function linkProviderOrderSubscription(
 				trialEndsAt: subscription.trialEndsAt,
 				cancelAtPeriodEnd: subscription.cancelAtPeriodEnd,
 				canceledAt: subscription.canceledAt,
+				// The provider's plan amount; the first payment otherwise.
+				renewalAmount: subscription.amount ?? order.total.amount,
 			}));
 		const store = ordersStore(ctx);
 		const latest = await store.get(order.id);

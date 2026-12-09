@@ -94,6 +94,8 @@ export interface UpsertProviderSubscriptionInput {
 	trialEndsAt?: IsoDateTime;
 	cancelAtPeriodEnd?: boolean;
 	canceledAt?: IsoDateTime;
+	/** Integer minor units: what each renewal charges, when known. */
+	renewalAmount?: number;
 }
 
 export async function upsertProviderSubscription(
@@ -126,6 +128,11 @@ export async function upsertProviderSubscription(
 		quantity: input.quantity,
 		interval: input.interval,
 		intervalCount: input.intervalCount,
+		...(input.renewalAmount !== undefined
+			? { renewalAmount: money(input.currency, input.renewalAmount) }
+			: existing?.renewalAmount
+				? { renewalAmount: existing.renewalAmount }
+				: {}),
 		...(input.trialEndsAt ? { trialEndsAt: input.trialEndsAt } : {}),
 		currentPeriodStart,
 		currentPeriodEnd,
