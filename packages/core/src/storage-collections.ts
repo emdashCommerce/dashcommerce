@@ -33,7 +33,8 @@ export const DASHCOMMERCE_STORAGE: StorageConfig = {
 		uniqueIndexes: ["orderId"],
 	},
 	customers: {
-		indexes: ["userId", "createdAt"],
+		// stripeCustomerId: customer.subscription.* webhooks find the customer by it.
+		indexes: ["userId", "createdAt", "stripeCustomerId"],
 		uniqueIndexes: ["email"],
 	},
 	customer_addresses: {
