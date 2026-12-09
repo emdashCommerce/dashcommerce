@@ -40,6 +40,10 @@ const PAYSTACK_REFERENCE = /^[A-Za-z0-9.=-]+$/;
 describe("paystackPaymentProvider", () => {
 	const credentials = { secretKey: "sk_test_1234567890abcdef" };
 
+	it("limits the account-name look-up to Nigeria and Ghana, where Paystack offers it", () => {
+		expect(paystackPaymentProvider.payoutVerificationCountries).toEqual(["NG", "GH"]);
+	});
+
 	describe("supportsCurrency", () => {
 		it("supports the currencies Paystack settles", () => {
 			expect(paystackPaymentProvider.supportsCurrency("KES")).toBe(true);

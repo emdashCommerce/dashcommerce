@@ -66,6 +66,8 @@ interface SettingsGateState {
 		label: string;
 		payoutOnboarding: boolean;
 		payoutVerification: boolean;
+		/** Countries the account look-up covers; null means everywhere. */
+		payoutVerificationCountries: string[] | null;
 	}>;
 }
 
@@ -114,6 +116,7 @@ export function VendorsPage() {
 							capabilities?: { splits?: boolean };
 							payoutOnboarding?: boolean;
 							payoutVerification?: boolean;
+							payoutVerificationCountries?: string[] | null;
 						}>)
 					: [];
 				const splitsProviders = providers
@@ -123,6 +126,9 @@ export function VendorsPage() {
 						label: provider.label,
 						payoutOnboarding: provider.payoutOnboarding === true,
 						payoutVerification: provider.payoutVerification === true,
+						payoutVerificationCountries: Array.isArray(provider.payoutVerificationCountries)
+							? provider.payoutVerificationCountries
+							: null,
 					}));
 				setGate({
 					connectEnabled: enabled,
@@ -712,6 +718,8 @@ function PayoutAccountForm({
 		label: string;
 		payoutOnboarding: boolean;
 		payoutVerification: boolean;
+		/** Countries the account look-up covers; null means everywhere. */
+		payoutVerificationCountries: string[] | null;
 	};
 	vendor: Vendor;
 	api: ReturnType<typeof usePluginAPI>;
@@ -807,7 +815,12 @@ function PayoutAccountForm({
 		);
 	}
 
-	const requiresVerification = provider.payoutVerification;
+	// A look-up that only covers some countries isn't asked for elsewhere;
+	// the account is then saved unverified, as the provider itself does.
+	const requiresVerification =
+		provider.payoutVerification &&
+		(provider.payoutVerificationCountries === null ||
+			provider.payoutVerificationCountries.includes(country));
 	const normalizedAccountNumber = accountNumber.trim();
 	const verificationKey = JSON.stringify([provider.id, country, bankCode, normalizedAccountNumber]);
 	const currentVerification = verification?.key === verificationKey ? verification : null;
@@ -938,8 +951,8 @@ function PayoutAccountForm({
 				</>
 			) : (
 				<Alert type="info" title="Verification is not available">
-					This provider cannot verify account names here. The account will be saved as
-					unverified.
+					This provider cannot verify account names here. Check the number with the vendor; the
+					account will be saved as unverified.
 				</Alert>
 			)}
 			<FormField label="Business name">
@@ -1020,6 +1033,8 @@ function EditVendorModal({
 		label: string;
 		payoutOnboarding: boolean;
 		payoutVerification: boolean;
+		/** Countries the account look-up covers; null means everywhere. */
+		payoutVerificationCountries: string[] | null;
 	}>;
 	api: ReturnType<typeof usePluginAPI>;
 	defaultFeePercent: number;

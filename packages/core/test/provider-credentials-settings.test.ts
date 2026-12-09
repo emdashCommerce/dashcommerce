@@ -187,6 +187,7 @@ describe("provider credentials in the settings API", () => {
 			canCheckConnection: false,
 			payoutOnboarding: false,
 			payoutVerification: false,
+			payoutVerificationCountries: null,
 			secrets: {
 				secretKey: { isSet: true, hint: "••••1234" },
 				webhookSecret: { isSet: false, hint: null },
