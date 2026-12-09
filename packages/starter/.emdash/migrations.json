@@ -1,6 +1,6 @@
 {
 	"schemaVersion": 1,
-	"emdashVersion": "1.6.0",
+	"emdashVersion": "1.7.1",
 	"migrationSet": {
 		"names": [
 			"001_initial",
@@ -99,9 +99,11 @@
 			"095_plugin_storage_unique_scope",
 			"096_revision_kind_and_editors",
 			"097_room_storage",
-			"098_user_last_login"
+			"098_user_last_login",
+			"099_editorial_comments",
+			"100_options_prefix_index"
 		],
-		"fingerprint": "d50e7fc8e5a27b6cafd71322b6733594528471f3d57ea43746db1813dcc6aa2a"
+		"fingerprint": "c4f13c9c26ff42f3fa27034ff190cb06262964c6fb6dd13d7390a30ee3783f88"
 	},
 	"i18n": null,
 	"database": {
