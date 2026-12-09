@@ -25,6 +25,7 @@ import {
 	DEFAULT_PAYMENT_PROVIDER_ID,
 	type InitCheckoutInput,
 	type PaymentProviderSplitAllocation,
+	isCurrencyNotSupportedError,
 	loadPaymentProviderCredentials,
 	providerCheckoutStyles,
 	resolveProvider,
@@ -958,11 +959,28 @@ export const checkoutRoutes = {
 					: {}),
 			};
 
-			const checkoutResult = await provider.initCheckout(
-				ctx,
-				{ ...initCheckout, checkoutStyle: onPage ? "on_page" : "hosted" },
-				creds,
-			);
+			let checkoutResult: Awaited<ReturnType<typeof provider.initCheckout>>;
+			try {
+				checkoutResult = await provider.initCheckout(
+					ctx,
+					{ ...initCheckout, checkoutStyle: onPage ? "on_page" : "hosted" },
+					creds,
+				);
+			} catch (err) {
+				if (!isCurrencyNotSupportedError(err)) throw err;
+				ctx.log.warn("Payment provider refused the cart's currency", {
+					providerId: provider.id,
+					currency: err.currency,
+				});
+				return new Response(
+					JSON.stringify({
+						error: `This shop can't take payments in ${err.currency} right now. Choose another currency, or contact the shop.`,
+						code: "currency_not_supported",
+						currency: err.currency,
+					}),
+					{ status: 400, headers: { "Content-Type": "application/json" } },
+				);
+			}
 			const snapshot: CheckoutDraftSnapshot = {
 				cart: recalculated,
 				ttlMs: DRAFT_TTL_MS,
