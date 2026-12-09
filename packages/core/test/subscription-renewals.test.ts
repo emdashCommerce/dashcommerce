@@ -238,7 +238,7 @@ describe("Stripe subscription renewals", () => {
 		const ls = lines(sessions[0] ?? {});
 		expect(ls).toEqual([
 			{ name: "Monthly box", amount: 300000, interval: "month", intervalCount: "1" },
-			{ name: "Sales tax", amount: 48000, interval: "month", intervalCount: "1" },
+			{ name: "Tax", amount: 48000, interval: "month", intervalCount: "1" },
 			{ name: "Shipping · Courier", amount: 50000, interval: "month", intervalCount: "1" },
 		]);
 		expect(total(ls)).toBe(398000);
@@ -274,7 +274,7 @@ describe("Stripe subscription renewals", () => {
 
 		expect((await call(ctx, "checkout/create-session", {}, "sess_pickup")).status).toBe(200);
 		const ls = lines(sessions[0] ?? {});
-		expect(ls.map((l) => l.name)).toEqual(["Monthly box", "Sales tax"]);
+		expect(ls.map((l) => l.name)).toEqual(["Monthly box", "Tax"]);
 		expect(total(ls)).toBe(348000);
 		expect(ls.every((l) => l.interval === "month")).toBe(true);
 		expect(coupons).toHaveLength(0);
@@ -288,8 +288,8 @@ describe("Stripe subscription renewals", () => {
 
 		expect((await call(ctx, "checkout/create-session", {}, "sess_taxship")).status).toBe(200);
 		const ls = lines(sessions[0] ?? {});
-		expect(ls.find((l) => l.name === "Sales tax")).toEqual({
-			name: "Sales tax",
+		expect(ls.find((l) => l.name === "Tax")).toEqual({
+			name: "Tax",
 			amount: 56000,
 			interval: "month",
 			intervalCount: "1",
