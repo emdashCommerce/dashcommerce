@@ -52,8 +52,10 @@ describe("checkout draft binding", () => {
 				return provider.initCheckout(...args);
 			},
 		});
-		const getProduct = ctx.content!.get.bind(ctx.content);
-		ctx.content!.get = async (...args) => {
+		const content = ctx.content;
+		if (!content) throw new Error("Route context is missing the content store");
+		const getProduct = content.get.bind(content);
+		content.get = async (...args) => {
 			const product = await getProduct(...args);
 			return product && { ...product, data: { ...product.data, type: "variable" } };
 		};
@@ -125,6 +127,43 @@ describe("checkout draft binding", () => {
 		expect(await ctx.kv.get(draftKey(defaultDraft.orderDraftId))).toMatchObject({
 			providerId: "mock",
 		});
+	});
+
+	it("rejects a selected provider without a webhook secret before starting payment", async () => {
+		const sessionId = "hosted-provider-missing-webhook";
+		const provider = createMockPaymentProvider({ id: "missing-webhook" });
+		let checkoutCalls = 0;
+		registerPaymentProvider({
+			...provider,
+			async initCheckout(...args) {
+				checkoutCalls++;
+				return provider.initCheckout(...args);
+			},
+		});
+		const { ctx, kvStore } = makeRouteContext({
+			...settings,
+			"settings:missing-webhookSecretKey": "missing-webhook-secret-key",
+		});
+		await ctx.kv.set(`cart:${sessionId}`, ticketCart(sessionId));
+
+		const response = await checkoutRoutes["checkout/create-session"].handler(
+			{
+				...ctx,
+				request: new Request("https://shop.example/checkout/create-session", {
+					method: "POST",
+					headers: { Cookie: `dashcommerce_sid=${sessionId}` },
+				}),
+				input: { providerId: "missing-webhook" },
+			} as RouteContext,
+			ctx,
+		);
+
+		expect(response.status).toBe(409);
+		expect(await response.json()).toEqual({
+			error: "The selected payment provider is unavailable.",
+		});
+		expect(checkoutCalls).toBe(0);
+		expect([...kvStore.keys()].some((key) => key.startsWith("draft:"))).toBe(false);
 	});
 
 	it("requires POST before contacting the payment provider", async () => {

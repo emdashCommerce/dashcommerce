@@ -480,7 +480,10 @@ export const checkoutRoutes = {
 				? getPaymentProvider(requestedProviderId)
 				: await resolveProvider(ctx.kv);
 			if (!provider) {
-				return Response.json({ error: "The selected payment provider is unavailable." }, { status: 409 });
+				return Response.json(
+					{ error: "The selected payment provider is unavailable." },
+					{ status: 409 },
+				);
 			}
 			const checkoutMode =
 				(await ctx.kv.get<CheckoutMode>("settings:checkoutMode")) ?? DEFAULT_CHECKOUT_MODE;
@@ -497,10 +500,13 @@ export const checkoutRoutes = {
 				);
 			}
 			const creds = await loadPaymentProviderCredentials(ctx.kv, provider.id);
+			if (requestedProviderId && (!creds?.secretKey || !creds.webhookSecret)) {
+				return Response.json(
+					{ error: "The selected payment provider is unavailable." },
+					{ status: 409 },
+				);
+			}
 			if (!creds) {
-				if (requestedProviderId) {
-					return Response.json({ error: "The selected payment provider is unavailable." }, { status: 409 });
-				}
 				const message =
 					provider.id === "stripe"
 						? "Stripe not configured (settings:stripeSecretKey)"
