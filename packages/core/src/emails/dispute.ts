@@ -50,8 +50,9 @@ const HOUR_MS = 60 * 60 * 1000;
 
 /**
  * The deadline in the shop's time zone (UTC without one), plus the time left
- * when the email was written, which is what the admin acts on (Paystack
- * allows 16 hours).
+ * when the email was written, which is what the admin acts on. The deadline
+ * is the one the provider sends: how long a merchant has differs by provider
+ * and country.
  */
 export function formatDeadline(iso: string, now: Date = new Date(), timeZone?: string): string {
 	const date = new Date(iso);
