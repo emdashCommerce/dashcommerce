@@ -52,8 +52,10 @@ describe("checkout draft binding", () => {
 				return provider.initCheckout(...args);
 			},
 		});
-		const getProduct = ctx.content!.get.bind(ctx.content);
-		ctx.content!.get = async (...args) => {
+		const content = ctx.content;
+		if (!content) throw new Error("Route context is missing the content store");
+		const getProduct = content.get.bind(content);
+		content.get = async (...args) => {
 			const product = await getProduct(...args);
 			return product && { ...product, data: { ...product.data, type: "variable" } };
 		};
@@ -82,6 +84,85 @@ describe("checkout draft binding", () => {
 		expect(checkout.status).toBe(409);
 		expect(await checkout.text()).toContain("variant required");
 		expect(paymentCalls).toBe(0);
+		expect([...kvStore.keys()].some((key) => key.startsWith("draft:"))).toBe(false);
+	});
+
+	it("selects a configured gateway and returns 409 for unavailable selections", async () => {
+		const sessionId = "hosted-provider-choice";
+		for (const id of ["mock", "other", "no-credentials"]) {
+			registerPaymentProvider(createMockPaymentProvider({ id }));
+		}
+		const { ctx, getCol } = makeRouteContext(settings);
+		await ctx.kv.set(`cart:${sessionId}`, ticketCart(sessionId));
+		const start = (input: { providerId?: string }) =>
+			checkoutRoutes["checkout/create-session"].handler(
+				{
+					...ctx,
+					request: new Request("https://shop.example/checkout/create-session", {
+						method: "POST",
+						headers: { Cookie: `dashcommerce_sid=${sessionId}` },
+					}),
+					input,
+				} as RouteContext,
+				ctx,
+			);
+		for (const providerId of ["unregistered", "no-credentials"]) {
+			expect((await start({ providerId })).status).toBe(409);
+		}
+		const selected = await start({ providerId: "other" });
+		expect(selected.status).toBe(200);
+		const { orderDraftId } = await selected.json();
+		expect(await ctx.kv.get(draftKey(orderDraftId))).toMatchObject({ providerId: "other" });
+		const payload = JSON.stringify(charge(orderDraftId));
+		expect((await deliverWebhook(ctx, payload, mockHeaders)).status).toBe(500);
+		expect(getCol("orders").size).toBe(0);
+		expect((await deliverWebhook(ctx, payload, { "x-other-signature": "signed" })).status).toBe(
+			200,
+		);
+
+		await ctx.kv.set(`cart:${sessionId}`, ticketCart(sessionId));
+		const defaultProvider = await start({});
+		expect(defaultProvider.status).toBe(200);
+		const defaultDraft = await defaultProvider.json();
+		expect(await ctx.kv.get(draftKey(defaultDraft.orderDraftId))).toMatchObject({
+			providerId: "mock",
+		});
+	});
+
+	it("rejects a selected provider without a webhook secret before starting payment", async () => {
+		const sessionId = "hosted-provider-missing-webhook";
+		const provider = createMockPaymentProvider({ id: "missing-webhook" });
+		let checkoutCalls = 0;
+		registerPaymentProvider({
+			...provider,
+			async initCheckout(...args) {
+				checkoutCalls++;
+				return provider.initCheckout(...args);
+			},
+		});
+		const { ctx, kvStore } = makeRouteContext({
+			...settings,
+			"settings:missing-webhookSecretKey": "missing-webhook-secret-key",
+		});
+		await ctx.kv.set(`cart:${sessionId}`, ticketCart(sessionId));
+
+		const response = await checkoutRoutes["checkout/create-session"].handler(
+			{
+				...ctx,
+				request: new Request("https://shop.example/checkout/create-session", {
+					method: "POST",
+					headers: { Cookie: `dashcommerce_sid=${sessionId}` },
+				}),
+				input: { providerId: "missing-webhook" },
+			} as RouteContext,
+			ctx,
+		);
+
+		expect(response.status).toBe(409);
+		expect(await response.json()).toEqual({
+			error: "The selected payment provider is unavailable.",
+		});
+		expect(checkoutCalls).toBe(0);
 		expect([...kvStore.keys()].some((key) => key.startsWith("draft:"))).toBe(false);
 	});
 

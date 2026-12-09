@@ -25,6 +25,7 @@ import {
 	DEFAULT_PAYMENT_PROVIDER_ID,
 	type InitCheckoutInput,
 	type PaymentProviderSplitAllocation,
+	getPaymentProvider,
 	isCurrencyNotSupportedError,
 	loadPaymentProviderCredentials,
 	providerCheckoutStyles,
@@ -461,6 +462,7 @@ export const checkoutRoutes = {
 			const input = (routeCtx.input ?? {}) as {
 				notes?: string;
 				customerEmail?: string;
+				providerId?: string;
 			};
 
 			const { sessionId } = resolveSessionId(routeCtx.request);
@@ -472,7 +474,17 @@ export const checkoutRoutes = {
 				});
 			}
 
-			const provider = await resolveProvider(ctx.kv);
+			const requestedProviderId =
+				typeof input.providerId === "string" ? input.providerId.trim() : "";
+			const provider = requestedProviderId
+				? getPaymentProvider(requestedProviderId)
+				: await resolveProvider(ctx.kv);
+			if (!provider) {
+				return Response.json(
+					{ error: "The selected payment provider is unavailable." },
+					{ status: 409 },
+				);
+			}
 			const checkoutMode =
 				(await ctx.kv.get<CheckoutMode>("settings:checkoutMode")) ?? DEFAULT_CHECKOUT_MODE;
 			// For providers other than Stripe, "embedded" means on-page checkout
@@ -488,6 +500,12 @@ export const checkoutRoutes = {
 				);
 			}
 			const creds = await loadPaymentProviderCredentials(ctx.kv, provider.id);
+			if (requestedProviderId && (!creds?.secretKey || !creds.webhookSecret)) {
+				return Response.json(
+					{ error: "The selected payment provider is unavailable." },
+					{ status: 409 },
+				);
+			}
 			if (!creds) {
 				const message =
 					provider.id === "stripe"
