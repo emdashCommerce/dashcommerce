@@ -21,7 +21,7 @@
 	},
 	"emdash": {
 		"label": "DashCommerce Starter",
-		"description": "A Stripe-powered storefront with 6 demo products covering every product type, a journal, and a fully CMS-driven homepage.",
+		"description": "A storefront with 6 demo products covering every product type, a journal, and a fully CMS-driven homepage.",
 		"seed": ".emdash/seed.json",
 		"preview": "https://demo.dashcommerce.dev"
 	},
