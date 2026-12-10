@@ -145,7 +145,7 @@ export function OrderDetailPage() {
 	return (
 		<div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
 			<BackToOrdersLink />
-			<OrderHeader order={order} onChanged={reload} />
+			<OrderHeader order={order} canMarkRefunded={canRefund !== false} onChanged={reload} />
 			<ItemsCard items={items} />
 			<SplitSettlementCard order={order} />
 			{canRefund === false ? (
@@ -188,15 +188,20 @@ function BackToOrdersLink() {
 
 function OrderHeader({
 	order,
+	canMarkRefunded,
 	onChanged,
 }: {
 	order: Order;
+	/** False for non-admins: a refunded status should come from a real refund. */
+	canMarkRefunded: boolean;
 	onChanged: () => Promise<void> | void;
 }) {
 	const api = usePluginAPI();
 	const [pending, setPending] = useState<OrderStatus | null>(null);
 
-	const targets = ALLOWED_TRANSITIONS[order.status] ?? [];
+	const targets = (ALLOWED_TRANSITIONS[order.status] ?? []).filter(
+		(s) => canMarkRefunded || (s !== "refunded" && s !== "partially-refunded"),
+	);
 
 	async function transition(next: OrderStatus): Promise<void> {
 		if (DESTRUCTIVE_STATUSES.has(next)) {

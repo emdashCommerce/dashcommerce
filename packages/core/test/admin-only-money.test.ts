@@ -155,6 +155,45 @@ describe("refunds are admin-only", () => {
 	});
 });
 
+describe("refunded statuses are admin-only", () => {
+	for (const status of ["refunded", "partially-refunded"] as const) {
+		it(`refuses an editor marking an order ${status}, and changes nothing`, async () => {
+			const { ctx, getCol, order } = await paidOrder();
+			const res = await call(ctx, "admin/orders/status", EDITOR_USER, {
+				query: `?id=${order.id}`,
+				input: { status },
+			});
+			expect(res).toEqual({
+				status: 403,
+				body: {
+					error: { code: "ADMIN_ONLY", message: "Only an admin can mark an order refunded." },
+				},
+			});
+			expect((getCol("orders").get(order.id) as Order).status).toBe(order.status);
+		});
+	}
+
+	it("lets an editor put an order on hold", async () => {
+		const { ctx, getCol, order } = await paidOrder();
+		const res = await call(ctx, "admin/orders/status", EDITOR_USER, {
+			query: `?id=${order.id}`,
+			input: { status: "on-hold" },
+		});
+		expect(res.status).toBe(200);
+		expect((getCol("orders").get(order.id) as Order).status).toBe("on-hold");
+	});
+
+	it("lets an admin mark an order refunded", async () => {
+		const { ctx, getCol, order } = await paidOrder();
+		const res = await call(ctx, "admin/orders/status", ADMIN_USER, {
+			query: `?id=${order.id}`,
+			input: { status: "refunded" },
+		});
+		expect(res.status).toBe(200);
+		expect((getCol("orders").get(order.id) as Order).status).toBe("refunded");
+	});
+});
+
 describe("payment settings are admin-only", () => {
 	const paymentWrites: Array<[string, Record<string, unknown>]> = [
 		["the provider choice", { paymentProvider: "acme" }],

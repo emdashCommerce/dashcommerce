@@ -457,6 +457,11 @@ async function postOrderRefund(
 	}
 }
 
+const REFUNDED_STATUSES: ReadonlySet<Order["status"]> = new Set<Order["status"]>([
+	"refunded",
+	"partially-refunded",
+]);
+
 async function postOrderStatus(
 	ctx: PluginContext,
 	orderId: string,
@@ -464,6 +469,11 @@ async function postOrderStatus(
 ): Promise<Response> {
 	const body = (routeCtx.input ?? {}) as { status?: Order["status"] };
 	if (!body.status) return json({ error: "status required" }, 400);
+	// A refunded status should come from a real refund. Only an admin can
+	// set one by hand (for a refund made in the provider's dashboard).
+	if (REFUNDED_STATUSES.has(body.status) && !isAdmin(routeCtx)) {
+		return adminOnly("Only an admin can mark an order refunded.");
+	}
 	const order = await storeOf<Order>(ctx, "orders").get(orderId);
 	if (!order) return json({ error: "Order not found" }, 404);
 	try {
