@@ -62,6 +62,11 @@ function shippedCart(sessionId: string, shippingAddress: Record<string, string>)
 
 async function createSession(cart: CartState) {
 	const { ctx } = makeRouteContext(settings);
+	const getProduct = ctx.content!.get.bind(ctx.content);
+	ctx.content!.get = async (...args) => {
+		const product = await getProduct(...args);
+		return product && { ...product, data: { ...product.data, is_virtual: false } };
+	};
 	await ctx.kv.set(`cart:${cart.sessionId}`, cart);
 	const res = (await sandbox.routes["checkout/create-session"].handler(
 		routeContext(ctx, "checkout/create-session", cart.sessionId, {}),
