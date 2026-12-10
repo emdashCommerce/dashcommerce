@@ -140,6 +140,49 @@ export async function invoicePaymentIntentId(
 	return invoice.payment_intent ?? undefined;
 }
 
+/**
+ * The renewal invoice a PaymentIntent paid, so a dispute on it can be found.
+ * From API version 2025-03-31 that is `/v1/invoice_payments` filtered by the
+ * PaymentIntent; older versions put `invoice` on the PaymentIntent. Returns
+ * undefined for a payment that isn't a subscription renewal, including a
+ * subscription's first payment, which belongs to its checkout order.
+ */
+export async function renewalInvoiceIdForPaymentIntent(
+	ctx: PluginContext,
+	paymentIntentId: string,
+	client: StripeClientOptions,
+): Promise<string | undefined> {
+	let invoiceId: string | undefined;
+	try {
+		const list = await call<{ data?: Array<{ invoice?: string | null }> }>(ctx, {
+			method: "GET",
+			path: "/invoice_payments",
+			params: {
+				payment: { type: "payment_intent", payment_intent: paymentIntentId },
+				status: "paid",
+				limit: 10,
+			},
+			client,
+		});
+		invoiceId = (list.data ?? []).find((p) => p.invoice)?.invoice ?? undefined;
+	} catch {
+		// Older API versions have no invoice payments list; read the PaymentIntent.
+		const intent = await call<{ invoice?: string | { id?: string } | null }>(ctx, {
+			method: "GET",
+			path: `/payment_intents/${encodeURIComponent(paymentIntentId)}`,
+			client,
+		});
+		invoiceId = typeof intent.invoice === "string" ? intent.invoice : intent.invoice?.id;
+	}
+	if (!invoiceId) return undefined;
+	const invoice = await call<Pick<StripeInvoice, "billing_reason">>(ctx, {
+		method: "GET",
+		path: `/invoices/${encodeURIComponent(invoiceId)}`,
+		client,
+	});
+	return invoice.billing_reason === "subscription_create" ? undefined : invoiceId;
+}
+
 export interface StripePrice {
 	id: string;
 	currency: string;

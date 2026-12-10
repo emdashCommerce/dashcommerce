@@ -39,13 +39,28 @@ function paystackOk(data: unknown, meta?: Record<string, unknown>): Response {
 	);
 }
 
-describePaymentProviderConformance("PaymentProvider conformance (Paystack)", () => ({
+/** A dispute webhook, so the kit also checks the `dispute.updated` shape. */
+const DISPUTE_BODY = JSON.stringify({
+	event: "charge.dispute.create",
+	data: {
+		id: 4455,
+		status: "awaiting-merchant-feedback",
+		resolution: null,
+		refund_amount: 2500,
+		currency: "KES",
+		dueAt: "2026-12-01T09:00:00.000Z",
+		category: "chargeback",
+		transaction: { id: 99887766, reference: REFERENCE, amount: 2500, currency: "KES" },
+	},
+});
+
+const options = (rawBody: string) => ({
 	createProvider: () => paystackPaymentProvider,
 	credentials: { secretKey: SECRET_KEY, webhookSecret: WEBHOOK_SECRET },
 	paymentReference: REFERENCE,
 	checkoutInput: { currency: "KES", amount: 2500 },
 	webhook: {
-		rawBody: WEBHOOK_BODY,
+		rawBody,
 		secret: WEBHOOK_SECRET,
 		sign: (rawBody, secret) => {
 			const t = Math.floor(Date.now() / 1000);
@@ -105,4 +120,12 @@ describePaymentProviderConformance("PaymentProvider conformance (Paystack)", () 
 		formatAmountZeroDecimal:
 			"Paystack formatAmount hard-codes /100, so JPY 1000 formats as JPY 10.00",
 	},
-}));
+});
+
+describePaymentProviderConformance("PaymentProvider conformance (Paystack)", () =>
+	options(WEBHOOK_BODY),
+);
+
+describePaymentProviderConformance("PaymentProvider conformance (Paystack, dispute webhook)", () =>
+	options(DISPUTE_BODY),
+);

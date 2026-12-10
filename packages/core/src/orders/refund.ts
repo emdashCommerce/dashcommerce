@@ -480,17 +480,51 @@ export async function recordLostDispute(
 	const key = `dispute:${dispute.providerId}:${dispute.providerDisputeId}`;
 	const existing = await refundsStore(ctx).query({ where: { stripeRefundId: key }, limit: 1 });
 	if (existing.items[0]) return null;
-	if (dispute.amount.currency !== order.currency) {
-		ctx.log.error("Lost dispute currency differs from the order; not counted", {
-			orderId: order.id,
-			providerDisputeId: dispute.providerDisputeId,
-			disputeCurrency: dispute.amount.currency,
-			orderCurrency: order.currency,
+
+	// The order's totals are written first, recording the amount counted for
+	// this dispute in the same write. A retry after a failure before the
+	// refund row is written then adds the row without counting it again.
+	const counted = countedDisputeRefunds(order);
+	const already = counted[key];
+	let amount: Money;
+	let statusBefore: Order["status"];
+	if (already) {
+		amount = money(order.currency, already.amount);
+		statusBefore = already.statusBefore;
+	} else {
+		if (dispute.amount.currency !== order.currency) {
+			ctx.log.error("Lost dispute currency differs from the order; not counted", {
+				orderId: order.id,
+				providerDisputeId: dispute.providerDisputeId,
+				disputeCurrency: dispute.amount.currency,
+				orderCurrency: order.currency,
+			});
+			return null;
+		}
+		const remaining = Math.max(0, order.paidTotal.amount - order.refundedTotal.amount);
+		amount = money(order.currency, Math.min(dispute.amount.amount, remaining));
+		statusBefore = order.status;
+		const newRefundedTotal = add(order.refundedTotal, amount);
+		await ordersStore(ctx).put(order.id, {
+			...order,
+			refundedTotal: newRefundedTotal,
+			paymentStatus: derivePaymentStatus(order.paidTotal.amount, newRefundedTotal.amount),
+			status: deriveOrderStatusFromRefunds(
+				order.status,
+				order.paidTotal.amount,
+				newRefundedTotal.amount,
+			),
+			metadata: {
+				...order.metadata,
+				countedDisputeRefunds: {
+					...counted,
+					[key]: { amount: amount.amount, statusBefore },
+				},
+			},
+			updatedAt: new Date().toISOString(),
 		});
-		return null;
 	}
-	const remaining = Math.max(0, order.paidTotal.amount - order.refundedTotal.amount);
-	const amount = money(order.currency, Math.min(dispute.amount.amount, remaining));
+
 	const refund: Refund = {
 		id: randomId(),
 		orderId: order.id,
@@ -499,24 +533,32 @@ export async function recordLostDispute(
 		status: "succeeded",
 		stripeRefundId: key,
 		restocked: false,
-		orderStatusBefore: order.status,
+		orderStatusBefore: statusBefore,
 		createdAt: new Date().toISOString(),
 	};
 	await refundsStore(ctx).put(refund.id, refund);
-
-	const newRefundedTotal = add(order.refundedTotal, amount);
-	await ordersStore(ctx).put(order.id, {
-		...order,
-		refundedTotal: newRefundedTotal,
-		paymentStatus: derivePaymentStatus(order.paidTotal.amount, newRefundedTotal.amount),
-		status: deriveOrderStatusFromRefunds(
-			order.status,
-			order.paidTotal.amount,
-			newRefundedTotal.amount,
-		),
-		updatedAt: new Date().toISOString(),
-	});
 	return refund;
+}
+
+interface CountedDisputeRefund {
+	amount: number;
+	statusBefore: Order["status"];
+}
+
+/** Amounts counted for lost disputes, by refund key, as written with the order's totals. */
+function countedDisputeRefunds(order: Order): Record<string, CountedDisputeRefund> {
+	const raw = order.metadata?.countedDisputeRefunds;
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+	return Object.fromEntries(
+		Object.entries(raw as Record<string, unknown>).filter(
+			(entry): entry is [string, CountedDisputeRefund] => {
+				const value = entry[1] as Partial<CountedDisputeRefund> | null;
+				return (
+					!!value && typeof value.amount === "number" && typeof value.statusBefore === "string"
+				);
+			},
+		),
+	);
 }
 
 /**

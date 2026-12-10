@@ -217,6 +217,11 @@ export interface OrderDispute {
 	reason?: string;
 	/** When the merchant must answer by, if the provider said. */
 	dueAt?: IsoDateTime;
+	/**
+	 * True while the admins' alert email has failed to send. The webhook then
+	 * asks the provider to retry, and the next event for the dispute sends it.
+	 */
+	alertPending?: boolean;
 	openedAt: IsoDateTime;
 	updatedAt: IsoDateTime;
 }
