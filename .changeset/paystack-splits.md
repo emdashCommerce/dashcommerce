@@ -8,3 +8,4 @@ Multi-vendor payments with Paystack splits.
 - At checkout each vendor's share goes to their subaccount as a flat split; the shop keeps the rest and pays Paystack's fee. Shares that take the whole amount are refused, since the fee would have nothing to come from.
 - `charge.success` reports each party's amount and Paystack's fee, recorded on the order.
 - Refunds on a split payment go through Paystack as usual and come from the shop's balance; the order page warns that vendor shares aren't pulled back.
+- Needs `@dashcommerce/core` 0.6.0 or later: the peer range is now `>=0.6.0 <1.0.0`.
