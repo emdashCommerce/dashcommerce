@@ -101,7 +101,7 @@ async function planShop() {
 					title: "Supporter plan",
 					type: "subscription",
 					prices: { KES: { amount: 50000 } },
-					virtual: true,
+					is_virtual: true,
 					manage_stock: false,
 					subscription_config: { interval: "month", intervalCount: 1 },
 				},
