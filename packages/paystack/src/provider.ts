@@ -380,6 +380,20 @@ function refundEvent(
 }
 
 /**
+ * A vendor split Paystack can't take. Core recognises the `code` and tells
+ * the shopper with a 409 (a core without that check answers 500, as before).
+ * Defined here rather than imported so the package still loads on core 0.6.
+ */
+class SplitNotPossibleError extends Error {
+	readonly code = "split_not_possible";
+
+	constructor(message: string) {
+		super(message);
+		this.name = "SplitNotPossibleError";
+	}
+}
+
+/**
  * Core's allocations are exact minor-unit shares, so they become a flat
  * split passed with this one payment: each vendor's subaccount gets its
  * share, and the shop keeps the rest and pays Paystack's fee
@@ -398,25 +412,29 @@ function splitFor(input: InitCheckoutInput):
 	const subaccounts = input.allocations.map((allocation) => {
 		const subaccount = allocation.accountReference?.trim();
 		if (!subaccount) {
-			throw new Error(`Vendor ${allocation.vendorId} has no Paystack subaccount code`);
+			throw new SplitNotPossibleError(
+				`Vendor ${allocation.vendorId} has no Paystack subaccount code`,
+			);
 		}
 		if (!Number.isSafeInteger(allocation.amountMinor) || allocation.amountMinor <= 0) {
-			throw new Error(
+			throw new SplitNotPossibleError(
 				`Vendor ${allocation.vendorId}'s split amount must be a positive integer in minor units`,
 			);
 		}
 		total += allocation.amountMinor;
 		if (!Number.isSafeInteger(total)) {
-			throw new Error("Split allocations exceed the safe integer range");
+			throw new SplitNotPossibleError("Split allocations exceed the safe integer range");
 		}
 		return { subaccount, share: allocation.amountMinor };
 	});
 	if (total > input.amount) {
-		throw new Error(`Split allocations (${total}) exceed the checkout amount (${input.amount})`);
+		throw new SplitNotPossibleError(
+			`Split allocations (${total}) exceed the checkout amount (${input.amount})`,
+		);
 	}
 	// The shop's account bears Paystack's fee, so it must keep part of the payment.
 	if (total === input.amount) {
-		throw new Error(
+		throw new SplitNotPossibleError(
 			`Split allocations take the whole checkout amount (${input.amount}), leaving the shop nothing to pay Paystack's fee from`,
 		);
 	}
@@ -469,6 +487,60 @@ interface PaystackBankRow {
 interface PaystackBankPage {
 	data: PaystackBankRow[];
 	meta?: Record<string, unknown>;
+}
+
+interface PaystackSubaccountRow {
+	subaccount_code: string;
+	business_name?: string;
+	settlement_bank?: string;
+	account_number?: string;
+	is_verified?: boolean;
+	active?: number | boolean;
+}
+
+/** Pages of 100 searched for an existing subaccount: up to 2,000 subaccounts. */
+const SUBACCOUNT_SEARCH_PAGES = 20;
+
+/**
+ * The active subaccount already set up for this account number and business
+ * name, if any. Paystack's list can't filter by account, so this pages
+ * through it. A failed look-up returns undefined: setup goes ahead, as a
+ * duplicate subaccount settles to the same account and does no harm.
+ */
+async function findExistingSubaccount(
+	ctx: PaymentProviderRuntimeContext,
+	credentials: PaymentProviderCredentials,
+	accountNumber: string,
+	businessName: string,
+): Promise<PaystackSubaccountRow | undefined> {
+	const client = toPaystackClient(credentials);
+	const name = businessName.toLowerCase();
+	try {
+		for (let page = 1; page <= SUBACCOUNT_SEARCH_PAGES; page++) {
+			const res = await callEnvelope<PaystackSubaccountRow[]>(ctx, {
+				client,
+				method: "GET",
+				path: `/subaccount?perPage=100&page=${page}`,
+			});
+			const rows = Array.isArray(res.data) ? res.data : [];
+			const match = rows.find(
+				(row) =>
+					row.account_number === accountNumber &&
+					row.business_name?.trim().toLowerCase() === name &&
+					row.active !== 0 &&
+					row.active !== false &&
+					Boolean(row.subaccount_code?.trim()),
+			);
+			if (match) return match;
+			const pageCount = Number(res.meta?.pageCount);
+			if (rows.length < 100 || !Number.isFinite(pageCount) || page >= pageCount) return undefined;
+		}
+	} catch (err) {
+		ctx.log.warn("Could not check Paystack for an existing subaccount; creating one", {
+			error: err instanceof Error ? err.message : String(err),
+		});
+	}
+	return undefined;
 }
 
 /** Paystack's `country` filter for the bank list, by ISO-2 code. */
@@ -1001,6 +1073,22 @@ export const paystackPaymentProvider: PaymentProvider = {
 		}
 		const country = input.country?.trim().toUpperCase();
 		if (country) await assertPayoutCountry(ctx, country, credentials);
+
+		// Paystack accepts a second subaccount for the same bank account, so a
+		// retry after a timeout or a failed save would create a duplicate.
+		// Reuse the one already there instead.
+		const existing = await findExistingSubaccount(ctx, credentials, accountNumber, businessName);
+		if (existing) {
+			return {
+				accountReference: existing.subaccount_code,
+				accountName: existing.business_name?.trim() || businessName,
+				...(existing.settlement_bank ? { bankName: existing.settlement_bank } : {}),
+				bankCode,
+				...(country ? { country } : {}),
+				maskedAccountNumber: lastFour(accountNumber),
+				...(typeof existing.is_verified === "boolean" ? { verified: existing.is_verified } : {}),
+			};
+		}
 
 		const data = await call<{
 			subaccount_code?: string;

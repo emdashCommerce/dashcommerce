@@ -26,6 +26,7 @@ import {
 	type InitCheckoutInput,
 	type PaymentProviderSplitAllocation,
 	isCurrencyNotSupportedError,
+	isSplitNotPossibleError,
 	loadPaymentProviderCredentials,
 	providerCheckoutStyles,
 	resolveProvider,
@@ -967,6 +968,20 @@ export const checkoutRoutes = {
 					creds,
 				);
 			} catch (err) {
+				if (isSplitNotPossibleError(err)) {
+					ctx.log.warn("Payment provider could not send the vendor split", {
+						providerId: provider.id,
+						reason: err instanceof Error ? err.message : String(err),
+					});
+					return new Response(
+						JSON.stringify({
+							error:
+								"This order can't be paid in one checkout right now. Try buying the items separately, or contact the shop.",
+							code: "split_not_possible",
+						}),
+						{ status: 409, headers: { "Content-Type": "application/json" } },
+					);
+				}
 				if (!isCurrencyNotSupportedError(err)) throw err;
 				ctx.log.warn("Payment provider refused the cart's currency", {
 					providerId: provider.id,
