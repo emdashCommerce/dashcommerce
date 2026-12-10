@@ -1,21 +1,52 @@
 import type { PluginContext } from "emdash";
 import { loadTableTaxResolver } from "../tax/rates";
+import type { Money } from "../types";
 import type { PricingPolicy } from "./calculate";
 
 const precalculatedTax = Symbol("precalculatedCheckoutTax");
-type TaxContext = PluginContext & { [precalculatedTax]?: true };
+
+/** Tax already included in the integration's server-priced cart total. */
+export interface PrecalculatedTax {
+	amount: Money;
+	rate: number;
+	label?: string;
+}
+
+type TaxContext = PluginContext & { [precalculatedTax]?: true | PrecalculatedTax };
 
 /**
- * Use a server-priced amount that already accounts for tax. Call this only
- * after a trusted integration has verified the cart belongs to its workflow.
- * Pass the returned context to each cart mutation and the checkout handler.
+ * Use a server-priced amount that already accounts for tax. Pass the
+ * integration's tax amount and rate to record that tax on the cart and order
+ * without adding it to the already-inclusive total. Call this only after a
+ * trusted integration has verified the cart belongs to its workflow. Pass the
+ * returned context to each cart mutation and the checkout handler.
+ *
+ * Omitting `tax` preserves the earlier behavior of suppressing store tax
+ * without recording a tax breakdown.
  */
-export function withPrecalculatedTax<T extends PluginContext>(ctx: T): T {
-	return { ...ctx, [precalculatedTax]: true };
+export function withPrecalculatedTax<T extends PluginContext>(ctx: T, tax?: PrecalculatedTax): T {
+	if (
+		tax &&
+		(!Number.isFinite(tax.amount.amount) ||
+			tax.amount.amount < 0 ||
+			!Number.isFinite(tax.rate) ||
+			tax.rate < 0 ||
+			(tax.amount.amount > 0 && tax.rate === 0))
+	) {
+		throw new Error("Precalculated tax must have a non-negative amount and a positive rate.");
+	}
+	return { ...ctx, [precalculatedTax]: tax ?? true };
 }
 
 export async function readPricingPolicy(ctx: TaxContext): Promise<PricingPolicy> {
-	if (ctx[precalculatedTax]) return { taxMode: "flat", flatTaxPercent: 0 };
+	const suppliedTax = ctx[precalculatedTax];
+	if (suppliedTax) {
+		return {
+			taxMode: "flat",
+			flatTaxPercent: 0,
+			...(suppliedTax === true ? {} : { inclusiveTax: suppliedTax }),
+		};
+	}
 
 	const mode = (await ctx.kv.get<string>("settings:taxMode")) ?? "flat";
 	const taxMode = mode === "table" || mode === "stripe_tax" ? mode : "flat";
