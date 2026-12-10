@@ -6,6 +6,7 @@
 
 import { afterEach, describe, expect, it } from "bun:test";
 import type { PluginContext } from "emdash";
+import { applyPendingDisputes } from "../src/orders/dispute";
 import {
 	type NormalizedPaymentEvent,
 	type PaymentProvider,
@@ -734,7 +735,7 @@ describe("Stripe disputes through the webhook route", () => {
 						disputes?: Array<{ status: string }>;
 					}
 				).disputes;
-			return { ctx, calls, sent, invoiceDisputes };
+			return { ctx, calls, sent, invoiceDisputes, getCol };
 		}
 		const json = (body: unknown, status = 200) =>
 			new Response(JSON.stringify(body), {
@@ -772,7 +773,7 @@ describe("Stripe disputes through the webhook route", () => {
 			expect(invoiceDisputes()?.[0]?.status).toBe("open");
 		});
 
-		it("leaves a subscription's first payment to its checkout order", async () => {
+		it("keeps a first payment's dispute when Stripe names no subscription", async () => {
 			const { ctx, sent, invoiceDisputes } = renewalShop(invoice("subscription_create"));
 			const created = event("evt_c", "charge.dispute.created", "needs_response");
 			const res = await deliverWebhook(ctx, created, {
@@ -795,6 +796,76 @@ describe("Stripe disputes through the webhook route", () => {
 			const updated = event("evt_u", "charge.dispute.updated", "under_review");
 			await deliverWebhook(ctx, updated, { "stripe-signature": await stripeSignature(updated) });
 			expect(invoiceDisputes()?.[0]?.status).toBe("open");
+		});
+
+		describe("on a subscription's first payment", () => {
+			/** Stripe's answer for the first invoice of `sub_first`, on either API shape. */
+			const firstInvoice =
+				(shape: "subscription" | "parent" = "parent") =>
+				(url: URL) =>
+					url.pathname === "/v1/invoice_payments"
+						? json({ data: [{ invoice: "in_first" }] })
+						: json({
+								id: "in_first",
+								billing_reason: "subscription_create",
+								...(shape === "parent"
+									? { parent: { subscription_details: { subscription: "sub_first" } } }
+									: { subscription: "sub_first" }),
+							});
+			/** The checkout order of `sub_first`, stored under the subscription id. */
+			function firstOrder(): Order {
+				return {
+					...stripeOrder(),
+					id: "ord_first",
+					stripePaymentIntentId: "sub_first",
+					paymentReference: "pi_dispute",
+					subscriptionIds: ["sub_local"],
+				} as unknown as Order;
+			}
+
+			for (const shape of ["parent", "subscription"] as const) {
+				it(`records the dispute on the checkout order (invoice ${shape})`, async () => {
+					const { ctx, sent, invoiceDisputes, getCol } = renewalShop(firstInvoice(shape));
+					getCol("orders").set("ord_first", firstOrder() as unknown as Record<string, unknown>);
+					const created = event("evt_c", "charge.dispute.created", "needs_response");
+					const res = await deliverWebhook(ctx, created, {
+						"stripe-signature": await stripeSignature(created),
+					});
+					expect(((await res.json()) as { dispute?: string }).dispute).toBe("opened");
+					expect(orderRow(getCol, "ord_first").disputes?.[0]?.status).toBe("open");
+					expect(invoiceDisputes()).toBeUndefined();
+					expect(sent).toHaveLength(1);
+				});
+			}
+
+			it("counts a lost first payment against its checkout order", async () => {
+				const { ctx, getCol } = renewalShop(firstInvoice());
+				getCol("orders").set("ord_first", firstOrder() as unknown as Record<string, unknown>);
+				const lost = event("evt_l", "charge.dispute.closed", "lost");
+				await deliverWebhook(ctx, lost, { "stripe-signature": await stripeSignature(lost) });
+				const after = orderRow(getCol, "ord_first");
+				expect(after.disputes?.[0]?.status).toBe("lost");
+				expect(after.refundedTotal.amount).toBe(2000);
+			});
+
+			it("applies a dispute that arrived before the order once the order exists", async () => {
+				const { ctx, sent, getCol } = renewalShop(firstInvoice());
+				const created = event("evt_c", "charge.dispute.created", "needs_response");
+				const res = await deliverWebhook(ctx, created, {
+					"stripe-signature": await stripeSignature(created),
+				});
+				expect(((await res.json()) as { orphan?: boolean }).orphan).toBe(true);
+				expect(sent).toHaveLength(0);
+
+				// The subscription checkout creates the order, then records the
+				// PaymentIntent that paid its first invoice.
+				const order = firstOrder();
+				getCol("orders").set("ord_first", order as unknown as Record<string, unknown>);
+				await applyPendingDisputes(ctx as unknown as PluginContext, order);
+				expect(orderRow(getCol, "ord_first").disputes?.[0]?.status).toBe("open");
+				expect(sent).toHaveLength(1);
+				expect(await ctx.kv.get("dispute:pending:stripe:pi_dispute")).toBeNull();
+			});
 		});
 	});
 });

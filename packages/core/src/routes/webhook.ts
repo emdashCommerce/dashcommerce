@@ -40,7 +40,7 @@ import {
 } from "../orders/create";
 import {
 	type DisputeEvent,
-	type RenewalInvoiceResolver,
+	type SubscriptionPaymentResolver,
 	applyDisputeUpdate,
 	applyPendingDisputes,
 } from "../orders/dispute";
@@ -65,7 +65,7 @@ import {
 	type StripeInvoice,
 	type StripeSubscription,
 	invoicePaymentIntentId,
-	renewalInvoiceIdForPaymentIntent,
+	subscriptionPaymentForIntent,
 } from "../stripe/subscriptions";
 import {
 	TrialStartPending,
@@ -650,6 +650,8 @@ async function handlePaidSubscriptionSession(
 
 	if (!trial && session.amount_total !== 0) {
 		order = await recordFirstInvoicePayment(ctx, order, session, stripeSubscriptionId);
+		// A dispute on the first payment may have arrived before the order.
+		await applyPendingDisputes(ctx, order);
 	}
 
 	// `customer.subscription.created` may have landed first. A failure here
@@ -1533,11 +1535,14 @@ async function handleNormalizedChargeFailed(
  * Stripe stores renewals under the invoice id, not the PaymentIntent a
  * dispute names, so ask Stripe which renewal the payment paid.
  */
-function stripeRenewalInvoiceResolver(ctx: PluginContext): RenewalInvoiceResolver {
+function stripeSubscriptionPaymentResolver(ctx: PluginContext): SubscriptionPaymentResolver {
 	return async (paymentIntentId) => {
 		const client = await loadStripeClient(ctx);
 		if (!client) return undefined;
-		return renewalInvoiceIdForPaymentIntent(ctx, paymentIntentId, client);
+		const paid = await subscriptionPaymentForIntent(ctx, paymentIntentId, client);
+		if (paid?.kind !== "first-payment") return paid;
+		// A subscription's checkout order is stored under the subscription id.
+		return { kind: "first-payment", orderReference: paid.subscriptionId };
 	};
 }
 
@@ -1555,7 +1560,7 @@ async function handleDisputeEvent(
 	const { outcome, alertFailed } = await applyDisputeUpdate(
 		ctx,
 		event,
-		provider.id === "stripe" ? stripeRenewalInvoiceResolver(ctx) : undefined,
+		provider.id === "stripe" ? stripeSubscriptionPaymentResolver(ctx) : undefined,
 	);
 	// The dispute is recorded; only the admins' email failed. Ask the
 	// provider to deliver the event again, which sends the alert.
