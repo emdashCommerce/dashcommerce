@@ -80,6 +80,8 @@ type CommerceRouteRequestDecl = {
  */
 type CommerceRouteEntry = {
 	public?: boolean;
+	/** EmDash permission a private route needs. Unset means EmDash's `plugins:manage` (Admins). */
+	permission?: string;
 	methods?: Array<"GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE">;
 	request?: CommerceRouteRequestDecl;
 	response?: "json" | "raw";
@@ -110,7 +112,8 @@ export const ROUTES = {
 /**
  * Adapt the authored two-arg route handlers into emdash's native single-arg
  * `PluginRoute` form. `RouteContext` extends `PluginContext`, so the one
- * `ctx` is passed as both arguments. `public` and `input` pass through.
+ * `ctx` is passed as both arguments. `public`, `input` and `permission` pass
+ * through.
  *
  * Do not default `response: "raw"`. That field does not exist on EmDash 0.37
  * `PluginRoute` (typecheck fails), and on unpatched 1.x it requires
@@ -126,6 +129,7 @@ export function toNativeRoutes(
 			public: route.public,
 			input: route.input,
 			handler: (ctx) => route.handler(ctx, ctx),
+			...(route.permission ? { permission: route.permission } : {}),
 			...(route.methods ? { methods: route.methods } : {}),
 			...(route.request ? { request: route.request } : {}),
 			...(route.response ? { response: route.response } : {}),

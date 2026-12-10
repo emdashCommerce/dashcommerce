@@ -397,6 +397,11 @@ export function SettingsPage() {
 							Only an admin can change payment settings.
 						</Alert>
 					)}
+					{group.id === "connect" && saved._canManagePayments === false && (
+						<Alert type="info" title="Admins only">
+							Only an admin can change vendor payout settings.
+						</Alert>
+					)}
 					<GroupBody
 						group={group.id}
 						saved={saved}
@@ -407,7 +412,9 @@ export function SettingsPage() {
 						stripeActive={stripeActive}
 						setField={setField}
 						disabled={
-							saving || (isPaymentGroup(group.id) && saved._canManagePayments === false)
+							saving ||
+							((isPaymentGroup(group.id) || group.id === "connect") &&
+								saved._canManagePayments === false)
 						}
 					/>
 				</Card>
