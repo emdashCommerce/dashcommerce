@@ -37,11 +37,18 @@ function invoiceStore(ctx: PluginContext): InvoiceStore {
 export type DisputeEvent = Extract<NormalizedPaymentEvent, { type: "dispute.updated" }>;
 
 /**
- * Finds the stored invoice id of a renewal from the provider, for a provider
- * whose renewals aren't stored under the payment reference (Stripe stores
- * them under the `in_…` invoice id). Called only when no order matches.
+ * What a disputed payment paid, asked of a provider whose subscription
+ * payments aren't stored under the payment reference. Stripe stores a
+ * renewal under its `in_…` invoice id, and a subscription's checkout order
+ * under the subscription id. Called only when no order matches.
  */
-export type RenewalInvoiceResolver = (paymentReference: string) => Promise<string | undefined>;
+export type SubscriptionPaymentResolver = (
+	paymentReference: string,
+) => Promise<SubscriptionPaymentMatch | undefined>;
+
+export type SubscriptionPaymentMatch =
+	| { kind: "renewal"; invoiceId: string }
+	| { kind: "first-payment"; orderReference: string };
 
 export type DisputeUpdateOutcome =
 	| "opened"
@@ -58,14 +65,16 @@ interface AlertReport {
 export async function applyDisputeUpdate(
 	ctx: PluginContext,
 	event: DisputeEvent,
-	resolveRenewalInvoice?: RenewalInvoiceResolver,
+	resolveSubscriptionPayment?: SubscriptionPaymentResolver,
 ): Promise<{ outcome: DisputeUpdateOutcome; alertFailed: boolean }> {
 	const report: AlertReport = { alertFailed: false };
-	const outcome = await applyDispute(ctx, event, report, resolveRenewalInvoice);
+	const outcome = await applyDispute(ctx, event, report, resolveSubscriptionPayment);
 	if (outcome !== "unknown") {
 		// Earlier disputes for this payment may still be kept from before
 		// its order existed (if applying them then failed): finish the job.
-		await applyPendingFor(ctx, event.providerId, event.paymentReference, resolveRenewalInvoice);
+		await applyPendingFor(ctx, event.providerId, event.paymentReference, {
+			resolveSubscriptionPayment,
+		});
 	}
 	return { outcome, alertFailed: report.alertFailed };
 }
@@ -74,14 +83,15 @@ async function applyDispute(
 	ctx: PluginContext,
 	event: DisputeEvent,
 	report: AlertReport,
-	resolveRenewalInvoice?: RenewalInvoiceResolver,
+	resolveSubscriptionPayment?: SubscriptionPaymentResolver,
+	orderId?: string,
 ): Promise<DisputeUpdateOutcome> {
-	const order = await findOrderByPaymentIntent(ctx, event.paymentReference);
-	if (!order) {
-		const invoice = await findRenewalInvoice(ctx, event, resolveRenewalInvoice);
-		if (invoice) return applyRenewalDispute(ctx, event, invoice, report);
-		return holdUntilOrderExists(ctx, event);
-	}
+	const found = orderId
+		? { order: (await loadOrder(ctx, orderId)) ?? undefined }
+		: await findDisputedPayment(ctx, event, resolveSubscriptionPayment);
+	if (found.invoice) return applyRenewalDispute(ctx, event, found.invoice, report);
+	const order = found.order;
+	if (!order) return holdUntilOrderExists(ctx, event, found.orderReference);
 	if ((order.providerId ?? "stripe") !== event.providerId) {
 		ctx.log.warn("Dispute from a provider that did not take the payment", {
 			providerId: event.providerId,
@@ -215,27 +225,49 @@ async function applyLostThenWon(
 	return "updated";
 }
 
-async function findRenewalInvoice(
+interface DisputedPaymentTarget {
+	order?: Order;
+	invoice?: SubscriptionInvoice;
+	/** The reference an order not created yet will be stored under. */
+	orderReference?: string;
+}
+
+/**
+ * The order or renewal invoice a disputed payment belongs to. A payment that
+ * is no order's own reference may be a subscription's: its renewal invoice,
+ * or the first payment of a checkout order stored under the subscription.
+ */
+async function findDisputedPayment(
 	ctx: PluginContext,
 	event: DisputeEvent,
-	resolveRenewalInvoice?: RenewalInvoiceResolver,
-): Promise<SubscriptionInvoice | null> {
+	resolveSubscriptionPayment?: SubscriptionPaymentResolver,
+): Promise<DisputedPaymentTarget> {
+	const order = await findOrderByPaymentIntent(ctx, event.paymentReference);
+	if (order) return { order };
 	// Provider-managed renewals are stored under `${providerId}:${reference}`.
 	const managed = await invoiceByKey(ctx, `${event.providerId}:${event.paymentReference}`);
-	if (managed || !resolveRenewalInvoice) return managed;
-	let invoiceId: string | undefined;
+	if (managed) return { invoice: managed };
+	if (!resolveSubscriptionPayment) return {};
+	let match: SubscriptionPaymentMatch | undefined;
 	try {
-		invoiceId = await resolveRenewalInvoice(event.paymentReference);
+		match = await resolveSubscriptionPayment(event.paymentReference);
 	} catch (err) {
 		// Keep the dispute; a later event for it tries again.
-		ctx.log.warn("Could not ask the provider which renewal a disputed payment paid", {
+		ctx.log.warn("Could not ask the provider which subscription a disputed payment paid", {
 			providerId: event.providerId,
 			paymentReference: event.paymentReference,
 			error: err instanceof Error ? err.message : String(err),
 		});
-		return null;
+		return {};
 	}
-	return invoiceId ? invoiceByKey(ctx, invoiceId) : null;
+	if (match?.kind === "renewal") {
+		return { invoice: (await invoiceByKey(ctx, match.invoiceId)) ?? undefined };
+	}
+	if (match?.kind === "first-payment") {
+		const first = await findOrderByPaymentIntent(ctx, match.orderReference);
+		return first ? { order: first } : { orderReference: match.orderReference };
+	}
+	return {};
 }
 
 async function invoiceByKey(ctx: PluginContext, key: string): Promise<SubscriptionInvoice | null> {
@@ -394,6 +426,7 @@ function pendingKey(providerId: string, paymentReference: string): string {
 async function holdUntilOrderExists(
 	ctx: PluginContext,
 	event: DisputeEvent,
+	orderReference?: string,
 ): Promise<DisputeUpdateOutcome> {
 	const key = pendingKey(event.providerId, event.paymentReference);
 	const now = Date.now();
@@ -417,8 +450,12 @@ async function holdUntilOrderExists(
 
 	// The order may have been created while this was being kept, after its
 	// creation looked for pending disputes. Look once more so none is missed.
-	const late = await findOrderByPaymentIntent(ctx, event.paymentReference);
-	if (late) await applyPendingDisputes(ctx, late);
+	const late =
+		(await findOrderByPaymentIntent(ctx, event.paymentReference)) ??
+		(orderReference ? await findOrderByPaymentIntent(ctx, orderReference) : null);
+	if (late) {
+		await applyPendingFor(ctx, event.providerId, event.paymentReference, { orderId: late.id });
+	}
 	return "unknown";
 }
 
@@ -432,27 +469,36 @@ async function holdUntilOrderExists(
 export async function applyPendingDisputes(ctx: PluginContext, order: Order): Promise<void> {
 	const reference = order.paymentReference ?? order.stripePaymentIntentId;
 	if (!reference) return;
-	await applyPendingFor(ctx, order.providerId ?? "stripe", reference);
+	await applyPendingFor(ctx, order.providerId ?? "stripe", reference, { orderId: order.id });
 }
 
 async function applyPendingFor(
 	ctx: PluginContext,
 	providerId: string,
 	paymentReference: string,
-	resolveRenewalInvoice?: RenewalInvoiceResolver,
+	target: { orderId?: string; resolveSubscriptionPayment?: SubscriptionPaymentResolver },
 ): Promise<void> {
 	const key = pendingKey(providerId, paymentReference);
 	try {
 		const held = await ctx.kv.get<PendingDisputes>(key);
 		if (!held) return;
+		let kept = false;
 		if (Date.parse(held.expiresAt) > Date.now()) {
 			// A failed alert stays pending on the dispute; the next event sends it.
 			const report: AlertReport = { alertFailed: false };
 			for (const event of held.events) {
-				await applyDispute(ctx, event, report, resolveRenewalInvoice);
+				const outcome = await applyDispute(
+					ctx,
+					event,
+					report,
+					target.resolveSubscriptionPayment,
+					target.orderId,
+				);
+				// Still no home for it (the provider couldn't be asked): keep them all.
+				if (outcome === "unknown") kept = true;
 			}
 		}
-		await ctx.kv.delete(key);
+		if (!kept) await ctx.kv.delete(key);
 	} catch (err) {
 		ctx.log.error("Could not apply a dispute that arrived before its order", {
 			providerId,

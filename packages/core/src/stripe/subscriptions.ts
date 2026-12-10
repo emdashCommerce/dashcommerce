@@ -140,18 +140,23 @@ export async function invoicePaymentIntentId(
 	return invoice.payment_intent ?? undefined;
 }
 
+/** The subscription invoice a PaymentIntent paid: a renewal, or a first payment. */
+export type SubscriptionPayment =
+	| { kind: "renewal"; invoiceId: string }
+	| { kind: "first-payment"; subscriptionId: string };
+
 /**
- * The renewal invoice a PaymentIntent paid, so a dispute on it can be found.
- * From API version 2025-03-31 that is `/v1/invoice_payments` filtered by the
- * PaymentIntent; older versions put `invoice` on the PaymentIntent. Returns
- * undefined for a payment that isn't a subscription renewal, including a
- * subscription's first payment, which belongs to its checkout order.
+ * The subscription invoice a PaymentIntent paid, so a dispute on it can be
+ * found. From API version 2025-03-31 that is `/v1/invoice_payments` filtered
+ * by the PaymentIntent; older versions put `invoice` on the PaymentIntent.
+ * A subscription's first invoice is reported with its subscription, which
+ * its checkout order is stored under. Undefined for a payment with no invoice.
  */
-export async function renewalInvoiceIdForPaymentIntent(
+export async function subscriptionPaymentForIntent(
 	ctx: PluginContext,
 	paymentIntentId: string,
 	client: StripeClientOptions,
-): Promise<string | undefined> {
+): Promise<SubscriptionPayment | undefined> {
 	let invoiceId: string | undefined;
 	try {
 		const list = await call<{ data?: Array<{ invoice?: string | null }> }>(ctx, {
@@ -175,12 +180,17 @@ export async function renewalInvoiceIdForPaymentIntent(
 		invoiceId = typeof intent.invoice === "string" ? intent.invoice : intent.invoice?.id;
 	}
 	if (!invoiceId) return undefined;
-	const invoice = await call<Pick<StripeInvoice, "billing_reason">>(ctx, {
-		method: "GET",
-		path: `/invoices/${encodeURIComponent(invoiceId)}`,
-		client,
-	});
-	return invoice.billing_reason === "subscription_create" ? undefined : invoiceId;
+	const invoice = await call<Pick<StripeInvoice, "billing_reason" | "subscription" | "parent">>(
+		ctx,
+		{
+			method: "GET",
+			path: `/invoices/${encodeURIComponent(invoiceId)}`,
+			client,
+		},
+	);
+	if (invoice.billing_reason !== "subscription_create") return { kind: "renewal", invoiceId };
+	const subscriptionId = invoiceSubscriptionId(invoice);
+	return subscriptionId ? { kind: "first-payment", subscriptionId } : undefined;
 }
 
 export interface StripePrice {
@@ -355,7 +365,9 @@ export async function createProduct(
 }
 
 /** The subscription an invoice belongs to, on any Stripe API version. */
-export function invoiceSubscriptionId(inv: StripeInvoice): string | undefined {
+export function invoiceSubscriptionId(
+	inv: Pick<StripeInvoice, "subscription" | "parent">,
+): string | undefined {
 	return inv.subscription ?? inv.parent?.subscription_details?.subscription ?? undefined;
 }
 
