@@ -148,12 +148,30 @@ GET    /config-check                      Read-only health check (Stripe keys pr
 ### Native checkout with precalculated tax
 
 A trusted integration that has already calculated tax can import
-`withPrecalculatedTax` from `@dashcommerce/core/sandbox`. After verifying the
-cart belongs to the integration, wrap the route context before calling each
-cart mutation and checkout handler. DashCommerce uses the supplied line
-prices without adding its store-wide tax. Apply the wrapper to every
-relevant cart read and write to keep the displayed and charged totals
-consistent.
+`withPrecalculatedTax` and the `PrecalculatedTax` type from
+`@dashcommerce/core/sandbox`. After verifying the cart belongs to the
+integration, wrap the route context before calling each cart mutation and
+checkout handler, passing the quote's inclusive tax amount, rate, and optional
+label:
+
+```ts
+withPrecalculatedTax(ctx, {
+  amount: { currency: "KES", amount: 15000 },
+  rate: 10,
+  label: "VAT",
+});
+```
+
+The amount is in the currency's minor units and must match the cart currency;
+`rate` is a percentage (for example, `10` for 10%).
+DashCommerce records it in the cart's `taxTotal` and `taxLines`, and carries
+those fields to the order. Because the tax is already included in the supplied
+prices, it is reported but not added again to the cart or payment total. Pass
+the current quote's tax breakdown on every relevant cart read, write, and
+checkout request so it stays in sync with changes to the cart.
+
+For compatibility, calling the wrapper without a tax breakdown still
+suppresses store tax without recording an inclusive tax amount.
 
 The wrapper is request-scoped. It does not change stored tax settings or
 accept a flag from storefront requests. DashCommerce still validates and

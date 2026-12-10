@@ -756,7 +756,7 @@ export const checkoutRoutes = {
 				...(stripeTaxEnabled ? { taxBehavior: "exclusive" as const } : {}),
 			}));
 
-			if (!stripeTaxEnabled && linesSource.taxTotal.amount > 0) {
+			if (!stripeTaxEnabled && !policy.inclusiveTax && linesSource.taxTotal.amount > 0) {
 				const taxLabel =
 					linesSource.taxLines
 						.map((l) => l.label)

@@ -26,7 +26,6 @@
  */
 
 import {
-	definePlugin,
 	type FieldWidgetConfig,
 	type PluginAdminConfig,
 	type PluginAdminPage,
@@ -36,6 +35,7 @@ import {
 	type PluginRoute,
 	type PortableTextBlockConfig,
 	type RouteContext,
+	definePlugin,
 } from "emdash";
 
 import { productBeforeSave } from "./hooks/content";
@@ -48,11 +48,11 @@ import { configCheckRoutes } from "./routes/config-check";
 import { customerPortalRoutes } from "./routes/customer-portal";
 import { downloadsRoutes } from "./routes/downloads";
 import { ordersPublicRoutes } from "./routes/orders-public";
-import { validateEmDashCompatibility } from "./version-check";
 import { reviewsPublicRoutes } from "./routes/reviews-public";
 import { subscriptionsPublicRoutes } from "./routes/subscriptions-public";
 import { webhookRoutes } from "./routes/webhook";
 import { DASHCOMMERCE_STORAGE } from "./storage-collections";
+import { validateEmDashCompatibility } from "./version-check";
 
 const DEFAULT_CAPABILITIES: PluginCapability[] = [
 	"content:read",
@@ -97,6 +97,7 @@ const HOOKS = {
 };
 
 export { withPrecalculatedTax } from "./cart/pricing-policy";
+export type { PrecalculatedTax } from "./cart/pricing-policy";
 
 export const ROUTES = {
 	...cartRoutes,
@@ -240,7 +241,7 @@ export function createPlugin(options: CreatePluginOptions = {}) {
 	// Validate EmDash version compatibility before initializing the plugin
 	// The version is detected at build time in the descriptor and passed here
 	validateEmDashCompatibility(options.emdashVersion);
-	
+
 	return definePlugin({
 		id: options.id ?? "dashcommerce",
 		version: options.version ?? "0.0.0",

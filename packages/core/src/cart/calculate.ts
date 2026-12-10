@@ -21,6 +21,8 @@ export interface PricingPolicy {
 	taxMode: "flat" | "table" | "stripe_tax";
 	flatTaxPercent?: number;
 	taxAppliesToShipping?: boolean;
+	/** Tax supplied by a trusted integration and already included in cart prices. */
+	inclusiveTax?: { amount: Money; rate: number; label?: string };
 	/** Called for "table" mode; returns tax lines given taxable base + context. */
 	taxResolver?: (args: {
 		base: Money;
@@ -105,14 +107,35 @@ function taxAddress(cart: CartState): TaxAddress | undefined {
  * has already stamped `unitPrice` and `lineSubtotal` on each item by the
  * time we reach here. This keeps the function pure and fast.
  */
-export function recalculate(cart: CartState, policy: PricingPolicy = { taxMode: "flat" }): CartState {
+export function recalculate(
+	cart: CartState,
+	policy: PricingPolicy = { taxMode: "flat" },
+): CartState {
 	const cc = cart.currency;
 	const subtotal = computeSubtotal(cart.items, cc);
 	const discountTotal = computeDiscountTotal(cart.coupons, cc);
 	const taxable = sub(subtotal, discountTotal);
 	const shippingTotal = computeShippingTotal(cart);
-	const { lines, total: taxTotal } = computeTax(taxable, shippingTotal, policy, taxAddress(cart));
-	const total = add(add(sub(subtotal, discountTotal), shippingTotal), taxTotal);
+	const beforeTaxTotal = add(sub(subtotal, discountTotal), shippingTotal);
+	if (policy.inclusiveTax && policy.inclusiveTax.amount.currency !== cc) {
+		throw new Error("Precalculated tax currency must match the cart currency.");
+	}
+	const { lines, total: taxTotal } = policy.inclusiveTax
+		? {
+				lines:
+					policy.inclusiveTax.amount.amount > 0
+						? [
+								{
+									label: policy.inclusiveTax.label ?? "Inclusive sales tax",
+									amount: policy.inclusiveTax.amount,
+									rate: policy.inclusiveTax.rate,
+								},
+							]
+						: [],
+				total: policy.inclusiveTax.amount,
+			}
+		: computeTax(taxable, shippingTotal, policy, taxAddress(cart));
+	const total = policy.inclusiveTax ? beforeTaxTotal : add(beforeTaxTotal, taxTotal);
 	return {
 		...cart,
 		subtotal,
