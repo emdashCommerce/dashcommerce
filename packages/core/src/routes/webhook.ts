@@ -38,7 +38,12 @@ import {
 	isOrderCreationInProgress,
 	loadOrderItems,
 } from "../orders/create";
-import { type DisputeEvent, applyDisputeUpdate, applyPendingDisputes } from "../orders/dispute";
+import {
+	type DisputeEvent,
+	type RenewalInvoiceResolver,
+	applyDisputeUpdate,
+	applyPendingDisputes,
+} from "../orders/dispute";
 import { applyProviderRefundUpdate, recordRefundFromWebhook } from "../orders/refund";
 import {
 	type HostedCheckoutPaymentEvidence,
@@ -60,6 +65,7 @@ import {
 	type StripeInvoice,
 	type StripeSubscription,
 	invoicePaymentIntentId,
+	renewalInvoiceIdForPaymentIntent,
 } from "../stripe/subscriptions";
 import {
 	TrialStartPending,
@@ -1523,6 +1529,18 @@ async function handleNormalizedChargeFailed(
 	});
 }
 
+/**
+ * Stripe stores renewals under the invoice id, not the PaymentIntent a
+ * dispute names, so ask Stripe which renewal the payment paid.
+ */
+function stripeRenewalInvoiceResolver(ctx: PluginContext): RenewalInvoiceResolver {
+	return async (paymentIntentId) => {
+		const client = await loadStripeClient(ctx);
+		if (!client) return undefined;
+		return renewalInvoiceIdForPaymentIntent(ctx, paymentIntentId, client);
+	};
+}
+
 async function handleDisputeEvent(
 	ctx: PluginContext,
 	provider: PaymentProvider,
@@ -1534,7 +1552,16 @@ async function handleDisputeEvent(
 			headers: { "Content-Type": "application/json" },
 		});
 	}
-	const outcome = await applyDisputeUpdate(ctx, event);
+	const { outcome, alertFailed } = await applyDisputeUpdate(
+		ctx,
+		event,
+		provider.id === "stripe" ? stripeRenewalInvoiceResolver(ctx) : undefined,
+	);
+	// The dispute is recorded; only the admins' email failed. Ask the
+	// provider to deliver the event again, which sends the alert.
+	if (alertFailed) {
+		throw new RetryableWebhookError("Dispute recorded, but the admins' alert email failed");
+	}
 	return new Response(
 		JSON.stringify({
 			received: true,

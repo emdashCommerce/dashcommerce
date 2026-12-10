@@ -210,6 +210,96 @@ describe("dispute.updated", () => {
 		expect(getCol("refunds").size).toBe(1);
 	});
 
+	it("adds the refund row on retry when the first delivery counted the loss, without counting it twice", async () => {
+		const { ctx, getCol, order, reference } = await paidOrder();
+		// As if the first delivery wrote the order's new totals, then failed before the refund row.
+		getCol("orders").set(order.id, {
+			...orderRow(getCol, order.id),
+			status: "refunded",
+			paymentStatus: "refunded",
+			refundedTotal: { currency: "KES", amount: 150000 },
+			metadata: {
+				countedDisputeRefunds: {
+					"dispute:acme:dp_1": { amount: 150000, statusBefore: "processing" },
+				},
+			},
+			disputes: [
+				{
+					providerId: "acme",
+					providerDisputeId: "dp_1",
+					status: "lost",
+					amount: { currency: "KES", amount: 150000 },
+					openedAt: "2026-11-01T00:00:00.000Z",
+					updatedAt: "2026-11-01T00:00:00.000Z",
+				},
+			],
+		});
+		await deliverWebhook(ctx, dispute(reference, "evt_retry", "lost"), headers);
+		expect(orderRow(getCol, order.id).refundedTotal.amount).toBe(150000);
+		const refunds = Array.from(getCol("refunds").values()) as unknown as Refund[];
+		expect(refunds).toHaveLength(1);
+		expect(refunds[0]).toMatchObject({
+			amount: { currency: "KES", amount: 150000 },
+			orderStatusBefore: "processing",
+		});
+	});
+
+	it("asks the provider to retry when the alert email fails, and sends it on the retry", async () => {
+		const { ctx, getCol, order, reference } = await paidOrder();
+		let emailUp = false;
+		const sent: unknown[] = [];
+		Object.assign(ctx, {
+			email: {
+				send: async (m: unknown) => {
+					if (!emailUp) throw new Error("mail is down");
+					sent.push(m);
+				},
+			},
+		});
+		const first = await deliverWebhook(ctx, dispute(reference, "evt_d1", "open"), headers);
+		expect(first.status).toBe(500);
+		expect(orderRow(getCol, order.id).disputes?.[0]).toMatchObject({
+			status: "open",
+			alertPending: true,
+		});
+
+		emailUp = true;
+		const retry = await deliverWebhook(ctx, dispute(reference, "evt_d1", "open"), headers);
+		expect(retry.status).toBe(200);
+		expect(sent).toHaveLength(1);
+		expect(orderRow(getCol, order.id).disputes?.[0]?.alertPending).toBeUndefined();
+
+		// Sent once only: later events don't email again.
+		await deliverWebhook(ctx, dispute(reference, "evt_d2", "lost"), headers);
+		expect(sent).toHaveLength(1);
+	});
+
+	it("sends a pending alert on a later event even after the dispute settled", async () => {
+		const { ctx, getCol, order, reference } = await paidOrder();
+		let emailUp = false;
+		const sent: unknown[] = [];
+		Object.assign(ctx, {
+			email: {
+				send: async (m: unknown) => {
+					if (!emailUp) throw new Error("mail is down");
+					sent.push(m);
+				},
+			},
+		});
+		expect((await deliverWebhook(ctx, dispute(reference, "evt_d1", "lost"), headers)).status).toBe(
+			500,
+		);
+		emailUp = true;
+		expect((await deliverWebhook(ctx, dispute(reference, "evt_d2", "lost"), headers)).status).toBe(
+			200,
+		);
+		expect(sent).toHaveLength(1);
+		const after = orderRow(getCol, order.id);
+		expect(after.disputes?.[0]?.alertPending).toBeUndefined();
+		expect(after.refundedTotal.amount).toBe(150000);
+		expect(getCol("refunds").size).toBe(1);
+	});
+
 	it("caps a lost dispute at what is still refundable", async () => {
 		const { ctx, getCol, order, reference } = await paidOrder();
 		await deliverWebhook(ctx, dispute(reference, "evt_d1", "lost", { amount: 999999 }), headers);
@@ -603,5 +693,108 @@ describe("Stripe disputes through the webhook route", () => {
 		expect(after.refundedTotal.amount).toBe(2000);
 		expect(after.paymentStatus).toBe("refunded");
 		expect(sent).toHaveLength(1);
+	});
+
+	describe("on a Stripe subscription renewal", () => {
+		/** A shop with one Stripe renewal invoice stored under its `in_…` id. */
+		function renewalShop(stripe: (url: URL) => Response) {
+			const calls: URL[] = [];
+			const { ctx, getCol } = makeRouteContext(
+				{
+					"settings:stripeSecretKey": "sk_test_1234567890abcdef",
+					"settings:stripeWebhookSecret": whsec,
+				},
+				async (url) => {
+					const parsed = new URL(url);
+					calls.push(parsed);
+					return stripe(parsed);
+				},
+			);
+			const sent: Array<{ subject: string }> = [];
+			Object.assign(ctx, {
+				email: { send: async (m: { subject: string }) => sent.push(m) },
+				users: {
+					list: async () => ({
+						items: [{ id: "u1", email: "owner@example.com", name: null, role: 50, createdAt: "" }],
+					}),
+				},
+			});
+			getCol("subscription_invoices").set("inv_local", {
+				id: "inv_local",
+				stripeInvoiceId: "in_renewal",
+				subscriptionId: "sub_local",
+				amount: { currency: "USD", amount: 2000 },
+				status: "paid",
+				attemptCount: 1,
+				createdAt: "2026-11-01T00:00:00.000Z",
+			});
+			const invoiceDisputes = () =>
+				(
+					getCol("subscription_invoices").get("inv_local") as {
+						disputes?: Array<{ status: string }>;
+					}
+				).disputes;
+			return { ctx, calls, sent, invoiceDisputes };
+		}
+		const json = (body: unknown, status = 200) =>
+			new Response(JSON.stringify(body), {
+				status,
+				headers: { "Content-Type": "application/json" },
+			});
+		const invoice = (billingReason: string) => (url: URL) =>
+			url.pathname === "/v1/invoice_payments"
+				? json({ data: [{ invoice: "in_renewal" }] })
+				: json({ id: "in_renewal", billing_reason: billingReason });
+
+		it("finds the renewal through Stripe's invoice payments, records the dispute and alerts the admins", async () => {
+			const { ctx, calls, sent, invoiceDisputes } = renewalShop(invoice("subscription_cycle"));
+			const created = event("evt_c", "charge.dispute.created", "needs_response");
+			const res = await deliverWebhook(ctx, created, {
+				"stripe-signature": await stripeSignature(created),
+			});
+			expect(((await res.json()) as { dispute?: string }).dispute).toBe("opened");
+			expect(calls[0]?.searchParams.get("payment[payment_intent]")).toBe("pi_dispute");
+			expect(calls[0]?.searchParams.get("payment[type]")).toBe("payment_intent");
+			expect(invoiceDisputes()?.[0]?.status).toBe("open");
+			expect(sent.map((m) => m.subject)).toEqual(["Payment disputed on a subscription renewal"]);
+		});
+
+		it("reads the invoice off the PaymentIntent on API versions without invoice payments", async () => {
+			const { ctx, invoiceDisputes } = renewalShop((url) =>
+				url.pathname === "/v1/invoice_payments"
+					? json({ error: { message: "Unrecognized request URL" } }, 404)
+					: url.pathname === "/v1/payment_intents/pi_dispute"
+						? json({ id: "pi_dispute", invoice: "in_renewal" })
+						: json({ id: "in_renewal", billing_reason: "subscription_cycle" }),
+			);
+			const created = event("evt_c", "charge.dispute.created", "needs_response");
+			await deliverWebhook(ctx, created, { "stripe-signature": await stripeSignature(created) });
+			expect(invoiceDisputes()?.[0]?.status).toBe("open");
+		});
+
+		it("leaves a subscription's first payment to its checkout order", async () => {
+			const { ctx, sent, invoiceDisputes } = renewalShop(invoice("subscription_create"));
+			const created = event("evt_c", "charge.dispute.created", "needs_response");
+			const res = await deliverWebhook(ctx, created, {
+				"stripe-signature": await stripeSignature(created),
+			});
+			expect(((await res.json()) as { orphan?: boolean }).orphan).toBe(true);
+			expect(invoiceDisputes()).toBeUndefined();
+			expect(sent).toHaveLength(0);
+		});
+
+		it("keeps the dispute when Stripe can't be asked, and records it on a later event", async () => {
+			let up = false;
+			const { ctx, invoiceDisputes } = renewalShop((url) =>
+				up ? invoice("subscription_cycle")(url) : json({ error: { message: "down" } }, 500),
+			);
+			const created = event("evt_c", "charge.dispute.created", "needs_response");
+			await deliverWebhook(ctx, created, { "stripe-signature": await stripeSignature(created) });
+			expect(invoiceDisputes()).toBeUndefined();
+			up = true;
+			const updated = event("evt_u", "charge.dispute.updated", "under_review");
+			await deliverWebhook(ctx, updated, { "stripe-signature": await stripeSignature(updated) });
+			expect(invoiceDisputes()?.[0]?.status).toBe("open");
+		});
 	});
 });

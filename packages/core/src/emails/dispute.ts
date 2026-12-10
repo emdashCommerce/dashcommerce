@@ -172,15 +172,17 @@ export function composeDisputeAlert(input: ComposeDisputeAlertInput): ComposedEm
 }
 
 /**
- * Email every admin user. Quiet on failure: the dispute is already recorded
- * on the order, and the admin order page shows it.
+ * Email every admin user. Never throws: the dispute is recorded either way,
+ * and the admin order page shows it. Returns "failed" when sending failed,
+ * so the caller can try again later; "skipped" when there is no email
+ * provider or admin to send to, which a retry wouldn't change.
  */
 export async function sendDisputeAlert(
 	ctx: PluginContext,
 	order: DisputedPayment,
 	dispute: OrderDispute,
 	providerLabel: string,
-): Promise<void> {
+): Promise<"sent" | "skipped" | "failed"> {
 	const where = isRenewal(order)
 		? { subscriptionId: order.subscriptionId, paymentReference: order.paymentReference }
 		: { orderId: order.id };
@@ -189,7 +191,7 @@ export async function sendDisputeAlert(
 			...where,
 			providerDisputeId: dispute.providerDisputeId,
 		});
-		return;
+		return "skipped";
 	}
 	try {
 		const admins = ctx.users ? (await ctx.users.list({ role: ROLE_ADMIN, limit: 50 })).items : [];
@@ -199,7 +201,7 @@ export async function sendDisputeAlert(
 				...where,
 				providerDisputeId: dispute.providerDisputeId,
 			});
-			return;
+			return "skipped";
 		}
 		const { subject, text, html } = composeDisputeAlert({
 			order,
@@ -211,11 +213,13 @@ export async function sendDisputeAlert(
 		for (const to of recipients) {
 			await ctx.email.send({ to, subject, text, html });
 		}
+		return "sent";
 	} catch (err) {
-		ctx.log.warn("Failed to send dispute alert", {
+		ctx.log.warn("Failed to send dispute alert; will try again on the provider's retry", {
 			...where,
 			providerDisputeId: dispute.providerDisputeId,
 			error: err instanceof Error ? err.message : String(err),
 		});
+		return "failed";
 	}
 }

@@ -36,6 +36,13 @@ function invoiceStore(ctx: PluginContext): InvoiceStore {
 
 export type DisputeEvent = Extract<NormalizedPaymentEvent, { type: "dispute.updated" }>;
 
+/**
+ * Finds the stored invoice id of a renewal from the provider, for a provider
+ * whose renewals aren't stored under the payment reference (Stripe stores
+ * them under the `in_…` invoice id). Called only when no order matches.
+ */
+export type RenewalInvoiceResolver = (paymentReference: string) => Promise<string | undefined>;
+
 export type DisputeUpdateOutcome =
 	| "opened"
 	| "updated"
@@ -43,27 +50,36 @@ export type DisputeUpdateOutcome =
 	| "unknown"
 	| "other-provider";
 
+/** Set when an alert email failed, so the webhook asks the provider to retry. */
+interface AlertReport {
+	alertFailed: boolean;
+}
+
 export async function applyDisputeUpdate(
 	ctx: PluginContext,
 	event: DisputeEvent,
-): Promise<DisputeUpdateOutcome> {
-	const outcome = await applyDispute(ctx, event);
+	resolveRenewalInvoice?: RenewalInvoiceResolver,
+): Promise<{ outcome: DisputeUpdateOutcome; alertFailed: boolean }> {
+	const report: AlertReport = { alertFailed: false };
+	const outcome = await applyDispute(ctx, event, report, resolveRenewalInvoice);
 	if (outcome !== "unknown") {
 		// Earlier disputes for this payment may still be kept from before
 		// its order existed (if applying them then failed): finish the job.
-		await applyPendingFor(ctx, event.providerId, event.paymentReference);
+		await applyPendingFor(ctx, event.providerId, event.paymentReference, resolveRenewalInvoice);
 	}
-	return outcome;
+	return { outcome, alertFailed: report.alertFailed };
 }
 
 async function applyDispute(
 	ctx: PluginContext,
 	event: DisputeEvent,
+	report: AlertReport,
+	resolveRenewalInvoice?: RenewalInvoiceResolver,
 ): Promise<DisputeUpdateOutcome> {
 	const order = await findOrderByPaymentIntent(ctx, event.paymentReference);
 	if (!order) {
-		const invoice = await findRenewalInvoice(ctx, event.providerId, event.paymentReference);
-		if (invoice) return applyRenewalDispute(ctx, event, invoice);
+		const invoice = await findRenewalInvoice(ctx, event, resolveRenewalInvoice);
+		if (invoice) return applyRenewalDispute(ctx, event, invoice, report);
 		return holdUntilOrderExists(ctx, event);
 	}
 	if ((order.providerId ?? "stripe") !== event.providerId) {
@@ -89,13 +105,26 @@ async function applyDispute(
 		if (previous.status === "lost" && event.status === "won") {
 			return applyLostThenWon(ctx, order, previous);
 		}
+		if (previous.alertPending) {
+			await sendOrderAlert(
+				ctx,
+				order,
+				previous,
+				previous.providerLabel ?? event.providerId,
+				report,
+			);
+		}
 		return "unchanged";
 	}
 
 	const dispute = nextDispute(event, previous);
+	// Stored as pending until the alert is sent, so a crash or a failed send
+	// is retried on the provider's next delivery.
+	const alertDue = !previous || previous.alertPending === true;
+	const stored: OrderDispute = alertDue ? { ...dispute, alertPending: true } : dispute;
 	const updated: Order = {
 		...order,
-		disputes: replaceDispute(disputes, previous, dispute),
+		disputes: replaceDispute(disputes, previous, stored),
 		updatedAt: dispute.updatedAt,
 	};
 	await ordersStore(ctx).put(order.id, updated);
@@ -116,11 +145,38 @@ async function applyDispute(
 		}
 	}
 
-	if (!previous) {
-		await sendDisputeAlert(ctx, updated, dispute, dispute.providerLabel ?? event.providerId);
-		return "opened";
+	if (alertDue) {
+		await sendOrderAlert(ctx, updated, stored, dispute.providerLabel ?? event.providerId, report);
 	}
-	return "updated";
+	return previous ? "updated" : "opened";
+}
+
+/**
+ * Send the admins' alert for a dispute stored as pending, then clear the flag
+ * on the order as it now stands. A failed send leaves it pending and reports
+ * it, so the webhook asks the provider to deliver the event again.
+ */
+async function sendOrderAlert(
+	ctx: PluginContext,
+	order: Order,
+	dispute: OrderDispute,
+	providerLabel: string,
+	report: AlertReport,
+): Promise<void> {
+	const result = await sendDisputeAlert(ctx, order, dispute, providerLabel);
+	if (result === "failed") {
+		report.alertFailed = true;
+		return;
+	}
+	const fresh = (await loadOrder(ctx, order.id)) ?? order;
+	const disputes = fresh.disputes ?? [];
+	const current = findDispute(disputes, dispute);
+	if (!current?.alertPending) return;
+	const { alertPending: _sent, ...cleared } = current;
+	await ordersStore(ctx).put(fresh.id, {
+		...fresh,
+		disputes: replaceDispute(disputes, current, cleared),
+	});
 }
 
 /** True when part of the order's payment went to vendors (Stripe Connect or provider splits). */
@@ -161,14 +217,29 @@ async function applyLostThenWon(
 
 async function findRenewalInvoice(
 	ctx: PluginContext,
-	providerId: string,
-	paymentReference: string,
+	event: DisputeEvent,
+	resolveRenewalInvoice?: RenewalInvoiceResolver,
 ): Promise<SubscriptionInvoice | null> {
-	// Provider renewals are stored under `${providerId}:${reference}`.
-	const result = await invoiceStore(ctx).query({
-		where: { stripeInvoiceId: `${providerId}:${paymentReference}` },
-		limit: 1,
-	});
+	// Provider-managed renewals are stored under `${providerId}:${reference}`.
+	const managed = await invoiceByKey(ctx, `${event.providerId}:${event.paymentReference}`);
+	if (managed || !resolveRenewalInvoice) return managed;
+	let invoiceId: string | undefined;
+	try {
+		invoiceId = await resolveRenewalInvoice(event.paymentReference);
+	} catch (err) {
+		// Keep the dispute; a later event for it tries again.
+		ctx.log.warn("Could not ask the provider which renewal a disputed payment paid", {
+			providerId: event.providerId,
+			paymentReference: event.paymentReference,
+			error: err instanceof Error ? err.message : String(err),
+		});
+		return null;
+	}
+	return invoiceId ? invoiceByKey(ctx, invoiceId) : null;
+}
+
+async function invoiceByKey(ctx: PluginContext, key: string): Promise<SubscriptionInvoice | null> {
+	const result = await invoiceStore(ctx).query({ where: { stripeInvoiceId: key }, limit: 1 });
 	const row = result.items[0];
 	return row ? { ...(row.data as SubscriptionInvoice), id: row.id } : null;
 }
@@ -181,18 +252,25 @@ async function applyRenewalDispute(
 	ctx: PluginContext,
 	event: DisputeEvent,
 	invoice: SubscriptionInvoice,
+	report: AlertReport,
 ): Promise<DisputeUpdateOutcome> {
 	const disputes = invoice.disputes ?? [];
 	const previous = findDispute(disputes, event);
 	// Nothing was counted for a renewal, so a lost one may still turn won.
 	const lostThenWon = previous?.status === "lost" && event.status === "won";
-	if (previous && previous.status !== "open" && !lostThenWon) return "unchanged";
+	if (previous && previous.status !== "open" && !lostThenWon) {
+		if (previous.alertPending) await sendRenewalAlert(ctx, event, invoice, previous, report);
+		return "unchanged";
+	}
 
 	const dispute = nextDispute(event, previous);
-	await invoiceStore(ctx).put(invoice.id, {
+	const alertDue = !previous || previous.alertPending === true;
+	const stored: OrderDispute = alertDue ? { ...dispute, alertPending: true } : dispute;
+	const updatedInvoice: SubscriptionInvoice = {
 		...invoice,
-		disputes: replaceDispute(disputes, previous, dispute),
-	});
+		disputes: replaceDispute(disputes, previous, stored),
+	};
+	await invoiceStore(ctx).put(invoice.id, updatedInvoice);
 	const logFields = {
 		subscriptionId: invoice.subscriptionId,
 		invoiceId: invoice.id,
@@ -204,9 +282,19 @@ async function applyRenewalDispute(
 			logFields,
 		);
 	}
-	if (previous) return "updated";
+	if (!previous) ctx.log.warn("Dispute on a subscription renewal", logFields);
+	if (alertDue) await sendRenewalAlert(ctx, event, updatedInvoice, stored, report);
+	return previous ? "updated" : "opened";
+}
 
-	ctx.log.warn("Dispute on a subscription renewal", logFields);
+/** As {@link sendOrderAlert}, for a dispute recorded on a renewal invoice. */
+async function sendRenewalAlert(
+	ctx: PluginContext,
+	event: DisputeEvent,
+	invoice: SubscriptionInvoice,
+	dispute: OrderDispute,
+	report: AlertReport,
+): Promise<void> {
 	const customerEmail = await renewalCustomerEmail(ctx, invoice.subscriptionId);
 	const payment: DisputedPayment = {
 		kind: "renewal",
@@ -214,8 +302,24 @@ async function applyRenewalDispute(
 		subscriptionId: invoice.subscriptionId,
 		...(customerEmail ? { customerEmail } : {}),
 	};
-	await sendDisputeAlert(ctx, payment, dispute, dispute.providerLabel ?? event.providerId);
-	return "opened";
+	const result = await sendDisputeAlert(
+		ctx,
+		payment,
+		dispute,
+		dispute.providerLabel ?? event.providerId,
+	);
+	if (result === "failed") {
+		report.alertFailed = true;
+		return;
+	}
+	const disputes = invoice.disputes ?? [];
+	const current = findDispute(disputes, dispute);
+	if (!current?.alertPending) return;
+	const { alertPending: _sent, ...cleared } = current;
+	await invoiceStore(ctx).put(invoice.id, {
+		...invoice,
+		disputes: replaceDispute(disputes, current, cleared),
+	});
 }
 
 async function renewalCustomerEmail(
@@ -335,13 +439,18 @@ async function applyPendingFor(
 	ctx: PluginContext,
 	providerId: string,
 	paymentReference: string,
+	resolveRenewalInvoice?: RenewalInvoiceResolver,
 ): Promise<void> {
 	const key = pendingKey(providerId, paymentReference);
 	try {
 		const held = await ctx.kv.get<PendingDisputes>(key);
 		if (!held) return;
 		if (Date.parse(held.expiresAt) > Date.now()) {
-			for (const event of held.events) await applyDispute(ctx, event);
+			// A failed alert stays pending on the dispute; the next event sends it.
+			const report: AlertReport = { alertFailed: false };
+			for (const event of held.events) {
+				await applyDispute(ctx, event, report, resolveRenewalInvoice);
+			}
 		}
 		await ctx.kv.delete(key);
 	} catch (err) {
