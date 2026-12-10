@@ -590,10 +590,18 @@ export const checkoutRoutes = {
 			}
 			const recalculated = await finalizeCheckoutCart(ctx, withContact, items, policy);
 			const hasPhysical = recalculated.items.some((line) => !line.isDigital);
-			if (
-				hasPhysical &&
-				(!recalculated.shippingAddress?.country || !recalculated.shippingMethod)
-			) {
+			if (hasPhysical && !recalculated.shippingAddress?.country) {
+				await save(ctx, recalculated);
+				return Response.json(
+					{
+						error: "Pick a ship-to country before paying.",
+						code: "shipping_location_required",
+						cart: recalculated,
+					},
+					{ status: 409 },
+				);
+			}
+			if (hasPhysical && !recalculated.shippingMethod) {
 				await save(ctx, recalculated);
 				return Response.json(
 					{
