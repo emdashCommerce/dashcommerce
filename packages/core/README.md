@@ -83,6 +83,8 @@ For provider authors, `PaymentProvider` can declare:
 
 Event-level dedup skips a repeated delivery even if the first one failed, so a duplicate side effect never runs. The exception is a failure to confirm the payment with the provider (`getPaymentStatus` throwing or not reporting paid). That failure happens before any side effect, so the provider's retry is processed.
 
+A hosted order doesn't wait on the webhook alone. While the thank-you page polls `orders/by-draft`, core asks the provider (`getPaymentStatus`, at most once every 10 seconds per checkout) whether the payment went through, checks the reference, amount and currency against the saved checkout, and records a paid one exactly as the webhook would: same order, stock, emails and subscription. Order creation claims the payment first (an `order-create:<paymentReference>` row in the webhook dedup log), so when the webhook and the return check arrive together only one creates the order and the other is answered as a duplicate. A claim left by a caller that died mid-way is taken over after two minutes. A mismatch or failed payment creates no order and is logged. Stripe still waits for its webhook.
+
 If the provider refuses the cart's currency (an account not enabled for it, say), throw `CurrencyNotSupportedError` from `initCheckout`. Core answers `create-session` with a 400 that tells the customer to choose another currency, instead of a 500.
 
 ## Seed merge CLI
