@@ -92,6 +92,10 @@ const payHint = hasProviderChoice
             <input id="hc-postal" autocomplete="shipping postal-code" />
           </label>
         </div>
+        <label class="hc-label">
+          <span>State or region <small>(optional)</small></span>
+          <input id="hc-region" autocomplete="shipping address-level1" />
+        </label>
         <p id="hc-location-error" class="hc-error" role="alert"></p>
         <button id="hc-location-submit" type="submit" class="btn-secondary hc-submit">
           Get shipping options →
@@ -358,7 +362,7 @@ const payHint = hasProviderChoice
       lastName: fieldValue("hc-last"),
       line1: digitalOnly ? "" : fieldValue("hc-line1"),
       city: digitalOnly ? "" : fieldValue("hc-city"),
-      region: "",
+      region: digitalOnly ? "" : fieldValue("hc-region"),
       postalCode: digitalOnly ? "" : fieldValue("hc-postal"),
       country,
       ...(fieldValue("hc-phone") ? { phone: fieldValue("hc-phone") } : {}),
@@ -442,8 +446,8 @@ const payHint = hasProviderChoice
 
   // --- 1. Ship-to location form -------------------------------------------
   //
-  // Sends a minimal `{country, postalCode}` to `cart/shipping-location`;
-  // the postcode may be empty.
+  // Sends a minimal `{country, region, postalCode}` to `cart/shipping-location`;
+  // the region and postcode may be empty.
   // That writes a placeholder shipping address on the server cart so
   // that `cart/shipping-methods` can compute rates. Stripe will collect
   // the full address (line1, city, region) after we redirect.
@@ -455,13 +459,14 @@ const payHint = hasProviderChoice
 
       const country = (document.getElementById("hc-country") as HTMLInputElement).value.trim().toUpperCase();
       const postalCode = (document.getElementById("hc-postal") as HTMLInputElement).value.trim();
+      const region = (document.getElementById("hc-region") as HTMLInputElement).value.trim();
 
       try {
         const locRes = await fetch(`${API}/cart/shipping-location`, {
           method: "POST",
           credentials: "include",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ country, postalCode }),
+          body: JSON.stringify({ country, region, postalCode }),
         });
         if (!locRes.ok) {
           throw new Error(await errorMessage(locRes, "Couldn't save your location. Please try again."));

@@ -29,8 +29,8 @@ export function selectApplicableRates(
 	lookup: TableLookup,
 ): TaxRate[] {
 	const matches = rates.filter((r) => {
-		if (r.country !== lookup.country) return false;
-		if (r.region && r.region !== lookup.region) return false;
+		if (normaliseCode(r.country) !== normaliseCode(lookup.country)) return false;
+		if (r.region && normaliseCode(r.region) !== normaliseCode(lookup.region)) return false;
 		// A rate limited to a postcode needs one: with none given, skip it
 		// rather than apply every postcode's rate.
 		if (r.postalCode) {
@@ -41,6 +41,11 @@ export function selectApplicableRates(
 		return true;
 	});
 	return matches.sort((a, b) => a.priority - b.priority);
+}
+
+/** Country and region codes compare without case: "gb" matches a "GB" rate. */
+function normaliseCode(value: string | undefined): string {
+	return (value ?? "").trim().toUpperCase();
 }
 
 /** Postcodes compare without case or spaces: "sw1a 1aa" matches a "SW1A" rate. */

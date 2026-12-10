@@ -617,10 +617,13 @@ export const cartRoutes = {
 		handler: async (routeCtx: RouteContext, ctx: PluginContext) => {
 			const body = (routeCtx.input ?? {}) as {
 				country?: string;
+				region?: string;
 				postalCode?: string;
 			};
 			const country = body.country?.trim().toUpperCase();
 			const postalCode = body.postalCode?.trim() ?? "";
+			// A state or region, when given, so region tax rates (US states, say) apply.
+			const region = body.region?.trim();
 			if (!country || country.length !== 2) {
 				return errorResponse("country (ISO-2) required", 400);
 			}
@@ -635,7 +638,7 @@ export const cartRoutes = {
 					line1: prior?.line1 ?? "",
 					...(prior?.line2 ? { line2: prior.line2 } : {}),
 					city: prior?.city ?? "",
-					region: prior?.region ?? "",
+					region: region ?? prior?.region ?? "",
 					postalCode,
 					country,
 				},

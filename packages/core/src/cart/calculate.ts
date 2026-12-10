@@ -89,6 +89,18 @@ export function computeTax(
 }
 
 /**
+ * Where the order goes, for table tax: the shipping address, or for a cart
+ * of digital items only, the billing address (an old shipping address on
+ * such a cart says nothing about where the customer is).
+ */
+function taxAddress(cart: CartState): TaxAddress | undefined {
+	const digitalOnly = cart.items.length > 0 && cart.items.every((item) => item.isDigital === true);
+	return digitalOnly
+		? (cart.billingAddress ?? cart.shippingAddress)
+		: (cart.shippingAddress ?? cart.billingAddress);
+}
+
+/**
  * Recompute totals for a cart. Does NOT re-fetch product prices — the caller
  * has already stamped `unitPrice` and `lineSubtotal` on each item by the
  * time we reach here. This keeps the function pure and fast.
@@ -99,12 +111,7 @@ export function recalculate(cart: CartState, policy: PricingPolicy = { taxMode: 
 	const discountTotal = computeDiscountTotal(cart.coupons, cc);
 	const taxable = sub(subtotal, discountTotal);
 	const shippingTotal = computeShippingTotal(cart);
-	const { lines, total: taxTotal } = computeTax(
-		taxable,
-		shippingTotal,
-		policy,
-		cart.shippingAddress ?? cart.billingAddress,
-	);
+	const { lines, total: taxTotal } = computeTax(taxable, shippingTotal, policy, taxAddress(cart));
 	const total = add(add(sub(subtotal, discountTotal), shippingTotal), taxTotal);
 	return {
 		...cart,
