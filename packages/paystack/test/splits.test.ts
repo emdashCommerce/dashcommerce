@@ -131,6 +131,43 @@ describe("split at checkout", () => {
 		expect(err).toBeInstanceOf(Error);
 		expect((err as { code?: string }).code).toBe("split_not_possible");
 	});
+
+	/** Paystack's answer, seen in test mode, to a shop share below its fee. */
+	const merchantShareRefused = () =>
+		new Response(
+			JSON.stringify({
+				status: false,
+				message: "Merchant share cannot be lower than zero",
+				meta: { nextStep: "Ensure that the value(s) you're passing are valid." },
+				type: "validation_error",
+				code: "invalid_params",
+			}),
+			{ status: 400, headers: { "Content-Type": "application/json" } },
+		);
+
+	it("marks Paystack's refusal of a shop share below its fee as a refused split", async () => {
+		const { ctx } = recorder(() => merchantShareRefused());
+		const err = await paystackPaymentProvider
+			.initCheckout(
+				ctx,
+				checkoutInput({
+					allocations: [{ vendorId: "v1", accountReference: "ACCT_a", amountMinor: 449000 }],
+				}),
+				credentials,
+			)
+			.catch((e: unknown) => e);
+		expect((err as { code?: string }).code).toBe("split_not_possible");
+		expect((err as Error).message).toMatch(/smaller than Paystack's fee/);
+	});
+
+	it("leaves other Paystack errors as they are, and the same error without a split", async () => {
+		const { ctx } = recorder(() => merchantShareRefused());
+		const err = await paystackPaymentProvider
+			.initCheckout(ctx, checkoutInput(), credentials)
+			.catch((e: unknown) => e);
+		expect((err as { code?: string }).code).toBeUndefined();
+		expect((err as Error).name).toBe("PaystackApiError");
+	});
 });
 
 describe("split settlement from charge.success", () => {

@@ -394,6 +394,18 @@ class SplitNotPossibleError extends Error {
 }
 
 /**
+ * Paystack's answer when the shop's share of a split can't cover the fee it
+ * bears: a 400 `invalid_params` saying the merchant share would go below zero.
+ */
+function isMerchantShareRefusal(err: unknown): err is PaystackApiError {
+	return (
+		err instanceof PaystackApiError &&
+		err.status === 400 &&
+		/merchant share/i.test(String(err.body.message ?? err.message))
+	);
+}
+
+/**
  * Core's allocations are exact minor-unit shares, so they become a flat
  * split passed with this one payment: each vendor's subaccount gets its
  * share, and the shop keeps the rest and pays Paystack's fee
@@ -722,6 +734,13 @@ export const paystackPaymentProvider: PaymentProvider = {
 			// `unsupported_currency`). Core turns this into a clear message.
 			if (err instanceof PaystackApiError && err.body.code === "unsupported_currency") {
 				throw new CurrencyNotSupportedError(currency);
+			}
+			// The shop's share is smaller than Paystack's fee, which it bears.
+			// Paystack refuses the split before any money moves.
+			if (split && isMerchantShareRefusal(err)) {
+				throw new SplitNotPossibleError(
+					`Paystack refused the split: the shop's share is smaller than Paystack's fee (${err.message})`,
+				);
 			}
 			throw err;
 		}
