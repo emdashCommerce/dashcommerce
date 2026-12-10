@@ -1,4 +1,3 @@
-import { readPricingPolicy } from "../cart/pricing-policy";
 /**
  * Public checkout routes.
  *
@@ -19,6 +18,7 @@ import { readPricingPolicy } from "../cart/pricing-policy";
 import type { PluginContext, RouteContext } from "emdash";
 import { type PricingPolicy, recalculate } from "../cart/calculate";
 import { createLock, newLock, sumActiveLocksForProduct } from "../cart/lock";
+import { readPricingPolicy } from "../cart/pricing-policy";
 import { getCart, save } from "../cart/store";
 import { refreshAppliedCoupons } from "../coupons/refresh";
 import { money, zero } from "../money";

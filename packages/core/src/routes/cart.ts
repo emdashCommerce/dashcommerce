@@ -1,4 +1,3 @@
-import { readPricingPolicy } from "../cart/pricing-policy";
 /**
  * Cart routes — all public.
  *
@@ -30,12 +29,16 @@ import { readPricingPolicy } from "../cart/pricing-policy";
  */
 
 import type { PluginContext, RouteContext } from "emdash";
-import { randomId } from "../util/ids";
-import { getCart, getOrCreate, save, switchCurrency } from "../cart/store";
-import { recalculate } from "../cart/calculate";
 import { verifyRestoreToken } from "../abandoned-cart/recover";
-import { resolveDiscount, validateCoupon } from "../coupons/validate";
+import { recalculate } from "../cart/calculate";
+import { readPricingPolicy } from "../cart/pricing-policy";
+import { getCart, getOrCreate, save, switchCurrency } from "../cart/store";
 import { refreshAppliedCoupons } from "../coupons/refresh";
+import { resolveDiscount, validateCoupon } from "../coupons/validate";
+import { normalizeProductFields } from "../products/normalize";
+import { resolvePrice } from "../products/pricing";
+import { isVariantOfProduct } from "../products/variant-guard";
+import { getVariant } from "../products/variants";
 import { calculateRates } from "../shipping/calculate";
 import { pickZone } from "../shipping/calculate";
 import type {
@@ -46,10 +49,7 @@ import type {
 	ShippingMethod,
 	ShippingZone,
 } from "../types";
-import { resolvePrice } from "../products/pricing";
-import { normalizeProductFields } from "../products/normalize";
-import { getVariant } from "../products/variants";
-import { isVariantOfProduct } from "../products/variant-guard";
+import { randomId } from "../util/ids";
 
 // Cart routes must return HTTP 4xx on failure — returning a plain
 // `{ error }` object gets serialized as `{ status: 200, body: { error } }`
