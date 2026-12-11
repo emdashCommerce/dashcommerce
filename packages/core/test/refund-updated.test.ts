@@ -238,7 +238,11 @@ describe("a failed refund stops counting against the order", () => {
 
 describe("stock put back by a refund that later fails", () => {
 	/** Swap the harness's read-only catalogue for one that tracks stock. */
-	function trackStock(ctx: PluginContext, start: number) {
+	function trackStock(
+		ctx: PluginContext,
+		getCol: (name: string) => Map<string, Record<string, unknown>>,
+		start: number,
+	) {
 		const data: Record<string, unknown> = {
 			title: "Matchday ticket",
 			type: "simple",
@@ -257,7 +261,12 @@ describe("stock put back by a refund that later fails", () => {
 				Object.assign(data, patch);
 			},
 		};
-		return () => data.stock_quantity as number;
+		return () => {
+			const row = getCol("stock_levels").get("p:prod_ticket") as
+				| { onHand?: number }
+				| undefined;
+			return row?.onHand ?? (data.stock_quantity as number);
+		};
 	}
 
 	it("takes the stock back off, with a refund_failed ledger entry", async () => {
@@ -268,7 +277,7 @@ describe("stock put back by a refund that later fails", () => {
 			Array.from(kvStore.entries())
 				.filter(([key]) => key.startsWith(prefix))
 				.map(([key, value]) => ({ key, value }));
-		const stock = trackStock(ctx, 10);
+		const stock = trackStock(ctx, getCol, 10);
 		const draftId = await startCheckout(ctx, `sess_${Math.random()}`);
 		await deliverWebhook(
 			ctx,
@@ -302,5 +311,76 @@ describe("stock put back by a refund that later fails", () => {
 		expect(stock()).toBe(9);
 		const ledger = Array.from(getCol("inventory_ledger").values()) as Array<{ reason: string }>;
 		expect(ledger.map((e) => e.reason)).toContain("refund_failed");
+	});
+
+	it("a full refund with Restock and no line list puts the units back", async () => {
+		registerPaymentProvider(acme());
+		const { ctx, getCol, kvStore } = makeRouteContext(settings);
+		(ctx.kv as unknown as { list: unknown }).list = async (prefix: string) =>
+			Array.from(kvStore.entries())
+				.filter(([key]) => key.startsWith(prefix))
+				.map(([key, value]) => ({ key, value }));
+		const stock = trackStock(ctx, getCol, 10);
+		const draftId = await startCheckout(ctx, `sess_${Math.random()}`);
+		await deliverWebhook(
+			ctx,
+			JSON.stringify({
+				id: `evt_${draftId}`,
+				type: "charge.succeeded",
+				orderDraftId: draftId,
+				paymentReference: `pay_${draftId}`,
+				amount: 150000,
+				currency: "KES",
+			}),
+			headers,
+		);
+		expect(stock()).toBe(9);
+		const order = Array.from(getCol("orders").values())[0] as unknown as Order;
+
+		const refund = await refundOrder(ctx, {
+			orderId: order.id,
+			amount: { amount: 150000, currency: "KES" },
+			idempotencyKey: "refund:test:full-restock",
+			restock: true,
+		});
+		expect(stock()).toBe(10);
+
+		await deliverWebhook(ctx, update(refund.stripeRefundId, "failed"), headers);
+		expect(stock()).toBe(9);
+	});
+
+	it("a partial refund with Restock and no line list leaves stock alone", async () => {
+		registerPaymentProvider(acme());
+		const { ctx, getCol, kvStore } = makeRouteContext(settings);
+		(ctx.kv as unknown as { list: unknown }).list = async (prefix: string) =>
+			Array.from(kvStore.entries())
+				.filter(([key]) => key.startsWith(prefix))
+				.map(([key, value]) => ({ key, value }));
+		const stock = trackStock(ctx, getCol, 10);
+		const draftId = await startCheckout(ctx, `sess_${Math.random()}`);
+		await deliverWebhook(
+			ctx,
+			JSON.stringify({
+				id: `evt_${draftId}`,
+				type: "charge.succeeded",
+				orderDraftId: draftId,
+				paymentReference: `pay_${draftId}`,
+				amount: 150000,
+				currency: "KES",
+			}),
+			headers,
+		);
+		expect(stock()).toBe(9);
+		const order = Array.from(getCol("orders").values())[0] as unknown as Order;
+
+		await refundOrder(ctx, {
+			orderId: order.id,
+			amount: { amount: 100, currency: "KES" },
+			idempotencyKey: "refund:test:partial-restock",
+			restock: true,
+		});
+		expect(stock()).toBe(9);
+		const after = getCol("orders").get(order.id) as unknown as Order;
+		expect(after.paymentStatus).toBe("partially-refunded");
 	});
 });

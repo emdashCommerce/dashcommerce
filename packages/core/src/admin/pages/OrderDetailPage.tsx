@@ -209,7 +209,7 @@ function OrderHeader({
 				title: `Mark order ${order.orderNumber} as ${STATUS_LABEL[next].toLowerCase()}?`,
 				description:
 					next === "cancelled"
-						? "Cancelling a paid order does not refund the customer. Issue a refund separately if required."
+						? "Cancelling a paid order puts the units back in stock. It does not refund the customer. Issue a refund separately if required."
 						: next === "refunded"
 							? "This only updates the order status. Use the refund panel below to actually return funds."
 							: "Marking failed is final for the customer facing status.",

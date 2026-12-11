@@ -1,26 +1,26 @@
 /**
  * Stock decrement on order-paid.
  *
- * For each order item:
- *   - If `variantId` is present → decrement via
- *     `products/variants.adjustVariantStock`.
- *   - Else if the product has `manageStock: true` → patch the host content
- *     item's `data.stockQuantity`.
+ * Live on-hand lives in `stock_levels` (see `inventory/stock.ts`). Product
+ * content is the merchant-set baseline; we do not call `content.update`,
+ * which EmDash 1.6 stages as a draft on revisioned collections.
  *
- * Either path writes an `inventory_ledger` entry. If the resulting stock
- * crosses below `lowStockThreshold` and `belowThresholdAt` was null, the
- * product is updated to stamp the timestamp — that's the low-stock alert
- * trigger (consumed by `orders/receipt.ts` + email in phase 15).
+ * Variant stock used to be a read-then-write on `product_variants`. It
+ * now uses the same compare-and-set row, keyed by variant id, so two
+ * concurrent sales cannot overwrite each other.
  */
 
-import type { ContentAccess, PluginContext } from "emdash";
-import { adjustVariantStock } from "../products/variants";
-import { normalizeProductFields } from "../products/normalize";
+import type { PluginContext } from "emdash";
+import { getVariant } from "../products/variants";
+import type { InventoryLedgerReason, OrderItem } from "../types";
+import { putLedgerEntry, listLedgerForOrder } from "./ledger";
+import {
+	adjustLiveStock,
+	loadTrackedBaseline,
+	OversoldError,
+} from "./stock";
 
-/** Local alias: emdash's ContentAccessWithWrite is not re-exported. */
-type ContentWriteOp = NonNullable<ContentAccess["update"]>;
-import type { InventoryLedgerReason, OrderItem, ProductFields } from "../types";
-import { putLedgerEntry } from "./ledger";
+export { OversoldError };
 
 export interface DecrementResult {
 	/** `null` when stock is not tracked for this product/variant. */
@@ -38,39 +38,14 @@ export interface DecrementResult {
 	overSold?: true;
 }
 
-export class OversoldError extends Error {
-	constructor(
-		public readonly productId: string,
-		public readonly variantId: string | undefined,
-		public readonly requested: number,
-		public readonly available: number,
-	) {
-		super(
-			`Oversold: product ${productId}${variantId ? ` variant ${variantId}` : ""} requested ${requested} but only ${available} available`,
-		);
-		this.name = "OversoldError";
-	}
-}
-
-async function loadProductData(
-	ctx: PluginContext,
-	productId: string,
-): Promise<ProductFields | null> {
-	if (!ctx.content) return null;
-	const record = await ctx.content.get("products", productId);
-	if (!record) return null;
-	return normalizeProductFields(record.data as Record<string, unknown>);
-}
-
-async function writeProductData(
-	ctx: PluginContext,
-	productId: string,
-	patch: Record<string, unknown>,
-): Promise<void> {
-	if (!ctx.content) return;
-	const update = ctx.content.update as ContentWriteOp | undefined;
-	if (typeof update !== "function") return;
-	await update.call(ctx.content, "products", productId, patch);
+function sameSku(
+	entry: { productId: string; variantId?: string },
+	item: { productId: string; variantId?: string },
+): boolean {
+	return (
+		entry.productId === item.productId &&
+		(entry.variantId ?? undefined) === (item.variantId ?? undefined)
+	);
 }
 
 /**
@@ -78,95 +53,67 @@ async function writeProductData(
  *
  * Guards against oversell: if the current quantity is tracked and the
  * requested decrement would drive it negative, we refuse the write and
- * throw `OversoldError`. Order-creation callers treat this as a
- * critical error — the merchant should not ship a unit we didn't have.
- *
- * The soft-lock + checkout stock check normally prevent us from ever
- * reaching this branch, but defending here closes the door on two
- * edge cases:
- *   - Concurrent webhook delivery for the same product across two
- *     different orders (rare; Stripe retries for the same PI dedupe
- *     upstream, but different PIs against the last unit can race).
- *   - A merchant manually lowering stock in the admin between
- *     PaymentIntent creation and webhook arrival.
+ * throw `OversoldError`. A ledger row for this order + sku + reason is
+ * treated as already applied, so a retry does not take stock twice.
  */
 export async function decrementForOrderItem(
 	ctx: PluginContext,
 	orderItem: OrderItem,
 	reason: InventoryLedgerReason = "order_paid",
+	refundId?: string,
 ): Promise<DecrementResult> {
 	const qty = orderItem.quantity;
+	if (qty <= 0) return { newStock: null, belowThreshold: false };
+
+	if (orderItem.orderId) {
+		const existing = (await listLedgerForOrder(ctx, orderItem.orderId)).find((entry) => {
+			if (!sameSku(entry, orderItem) || entry.reason !== reason || entry.delta !== -qty) {
+				return false;
+			}
+			if (refundId) return entry.refundId === refundId;
+			return !entry.refundId;
+		});
+		if (existing) {
+			return { newStock: existing.newStockLevel, belowThreshold: false };
+		}
+	}
 
 	if (orderItem.variantId) {
-		// Variant branch: adjustVariantStock returns null only when the
-		// variant is not tracking stock. Otherwise it writes unconditionally
-		// — we pre-check via a read so we can refuse on oversell rather
-		// than silently landing negative stock.
-		const { getVariant } = await import("../products/variants");
 		const variant = await getVariant(ctx, orderItem.variantId);
 		if (!variant) {
 			throw new Error(`Variant ${orderItem.variantId} not found`);
 		}
-		if (variant.stockQuantity === null) {
-			return { newStock: null, belowThreshold: false };
-		}
-		if (variant.stockQuantity < qty) {
-			throw new OversoldError(
-				orderItem.productId,
-				orderItem.variantId,
-				qty,
-				variant.stockQuantity,
-			);
-		}
-		const newStock = await adjustVariantStock(ctx, orderItem.variantId, -qty);
-		if (newStock === null) return { newStock: null, belowThreshold: false };
-		await putLedgerEntry(ctx, {
-			productId: orderItem.productId,
-			variantId: orderItem.variantId,
-			delta: -qty,
-			newStockLevel: newStock,
-			reason,
-			orderId: orderItem.orderId,
-		});
-		return { newStock, belowThreshold: false };
 	}
 
-	const product = await loadProductData(ctx, orderItem.productId);
-	if (!product || !product.manageStock) {
+	const tracked = await loadTrackedBaseline(ctx, orderItem.productId, orderItem.variantId);
+	if (!tracked) {
 		return { newStock: null, belowThreshold: false };
 	}
-	const current = product.stockQuantity ?? 0;
-	if (current < qty) {
-		throw new OversoldError(
-			orderItem.productId,
-			undefined,
-			qty,
-			current,
-		);
-	}
-	const next = current - qty;
-	// Emdash content updates are keyed by field slug (snake_case), not by
-	// our camelCase runtime type. Hand emdash the slugs directly.
-	const patch: Record<string, unknown> = { stock_quantity: next };
 
-	let belowThreshold = false;
-	if (
-		product.lowStockThreshold !== null &&
-		product.lowStockThreshold !== undefined &&
-		next < product.lowStockThreshold &&
-		product.belowThresholdAt === null
-	) {
-		patch.below_threshold_at = new Date().toISOString();
-		belowThreshold = true;
-	}
-
-	await writeProductData(ctx, orderItem.productId, patch);
+	const result = await adjustLiveStock(ctx, {
+		productId: orderItem.productId,
+		...(orderItem.variantId ? { variantId: orderItem.variantId } : {}),
+		baseline: tracked.baseline,
+		...(tracked.baselineAt ? { baselineAt: tracked.baselineAt } : {}),
+		delta: -qty,
+		...(tracked.lowStockThreshold !== undefined
+			? { lowStockThreshold: tracked.lowStockThreshold }
+			: {}),
+		...(tracked.previousBelowThresholdAt !== undefined
+			? { previousBelowThresholdAt: tracked.previousBelowThresholdAt }
+			: {}),
+	});
 	await putLedgerEntry(ctx, {
 		productId: orderItem.productId,
+		...(orderItem.variantId ? { variantId: orderItem.variantId } : {}),
 		delta: -qty,
-		newStockLevel: next,
+		newStockLevel: result.onHand,
 		reason,
 		orderId: orderItem.orderId,
+		...(refundId ? { refundId } : {}),
 	});
-	return { newStock: next, belowThreshold };
+	return {
+		newStock: result.onHand,
+		belowThreshold: result.belowThreshold,
+	};
 }

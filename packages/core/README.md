@@ -143,6 +143,8 @@ GET    /reviews/list?productId={id}       Paginated reviews
 POST   /reviews/item                      Submit a review (moderation queue)
 
 GET    /config-check                      Read-only health check (Stripe keys present, etc.)
+
+GET    /stock?ids={id,id}                 Live on-hand for product cards (plugin `stock_levels`, not published `stock_quantity`)
 ```
 
 ### Admin-gated routes
@@ -157,6 +159,7 @@ POST   /admin/payments/check-connection   Same check for another provider ({ pro
 GET    /admin/orders, /admin/orders/:id   Order list + detail
 POST   /admin/orders/:id/refund           Full or partial refund
 PATCH  /admin/orders/:id/status           Transition order status (triggers review-request etc.)
+POST   /admin/stock/set                   Set live on-hand for a product or variant `{ productId, variantId?, quantity }`
 GET    /admin/customers …                 Customer CRUD
 GET    /admin/reports/revenue             Range-sliced revenue with comparison
 GET    /admin/reports/top-products        Best sellers by qty or revenue
@@ -174,13 +177,15 @@ GET    /admin/reports/mrr                 Active subscription MRR by currency
 
 ### Plugin storage collections
 
-19 collections declared in [`storage-collections.ts`](./src/storage-collections.ts):
+24 collections declared in [`storage-collections.ts`](./src/storage-collections.ts):
 
 ```
-orders · order_items · order_refunds · customers · customer_addresses
-product_variants · inventory_ledger · stock_locks
-coupons · coupon_usages · shipping_zones · shipping_methods · shipping_classes
-tax_rates · reviews · subscriptions · vendors · vendor_payouts · download_grants
+orders · order_items · refunds · refund_dispatches · abandoned_cart_reminders
+customers · customer_addresses · product_variants
+coupons · coupon_usage · shipping_zones · shipping_methods · shipping_classes
+tax_rates · subscriptions · subscription_invoices · reviews · review_summaries
+vendors · vendor_payouts · inventory_ledger · stock_levels · download_grants
+stripe_events
 ```
 
 Plus one *content* collection declared by the host via `defineProductsCollection()`:
@@ -230,7 +235,7 @@ EmDash refuses a private plugin route to anyone without the route's `permission`
 - `POST /admin/subscriptions/action` (cancel, resume) — 403 "Only an admin can change a subscription."
 - Vendor payout changes: `POST`/`PATCH /admin/vendors/item`, `/admin/vendors/onboard-link`, `/admin/vendors/payout-account` and its `/resolve` — 403 "Only an admin can manage vendor payouts." Listing vendors stays open.
 
-Editors can still change things that affect what customers pay: they create and edit coupons, shipping rates and tax rates, change the tax mode, flat tax rate and currencies in Settings, and set an order to processing, on hold, completed or cancelled. None of these moves money at the provider; cancelling changes the order's status only.
+Editors can still change things that affect what customers pay: they create and edit coupons, shipping rates and tax rates, change the tax mode, flat tax rate and currencies in Settings, and set an order to processing, on hold, completed or cancelled. None of these moves money at the provider; cancelling changes the order's status only. `POST /admin/stock/set` writes live on-hand in `stock_levels` plus a ledger entry. Publishing the same `stock_quantity` again is a no-op in EmDash, so this is how a merchant restocks back to the published baseline.
 
 Routes that are Admin-only throughout declare no permission, so EmDash refuses Editors before DashCommerce runs: `/admin/orders/refund`, `/admin/subscriptions/action`, `/admin/vendors/onboard-link`, `/admin/vendors/payout-account` and its `/resolve`, `/admin/vendors/refresh`, `/admin/vendors/payouts`, `/admin/stripe/ping` and `/admin/payments/check-connection`. EmDash 0.37 has no route permissions, so there only Admins reach any admin route.
 

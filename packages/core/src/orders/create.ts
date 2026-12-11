@@ -22,7 +22,7 @@
 import type { PluginContext, StorageCollection } from "emdash";
 import { releaseLock } from "../cart/lock";
 import { type IssuedGrant, issueGrantsForOrder } from "../downloads/grant";
-import { decrementForOrderItem } from "../inventory/decrement";
+import { decrementForOrderItem, OversoldError } from "../inventory/decrement";
 import { money, zero } from "../money";
 import type { StripePaymentIntent } from "../stripe/payment-intents";
 import type {
@@ -422,19 +422,17 @@ export async function createOrderFromPaymentIntent(
 	// are broken. Merchants need this in their alert pipeline, not a
 	// buried warn. We continue the loop so the rest of the post-steps
 	// (coupon usage, lock release, email) still run; the order row
-	// stays intact.
+	// stays intact. A late payment after a sell-out stays on hold.
+	let stockHold = false;
 	for (const item of items) {
 		try {
 			await decrementForOrderItem(ctx, item);
 		} catch (err) {
-			const isOversold =
-				err !== null &&
-				typeof err === "object" &&
-				"name" in err &&
-				(err as { name: string }).name === "OversoldError";
+			stockHold = true;
+			const isOversold = err instanceof OversoldError;
 			ctx.log.error(
 				isOversold
-					? "OVERSOLD: stock went negative after paid order. Manual intervention required."
+					? "OVERSOLD: paid order arrived after stock sold out. Order held for review."
 					: "Stock decrement failed after paid order. Inventory drift likely.",
 				{
 					orderId: order.id,
@@ -447,6 +445,14 @@ export async function createOrderFromPaymentIntent(
 				},
 			);
 		}
+	}
+	if (stockHold) {
+		if (order.status !== "on-hold") {
+			order.status = "on-hold";
+		}
+		order.updatedAt = new Date().toISOString();
+		order.metadata = { ...order.metadata, stockOversold: true };
+		await ordersStore(ctx).put(order.id, order);
 	}
 
 	// (6) Coupon usage.
@@ -473,7 +479,7 @@ export async function createOrderFromPaymentIntent(
 	// Withhold grants when amount_received or currency does not match the
 	// cart — operator must review the on-hold order before releasing downloads.
 	let issued: IssuedGrant[] = [];
-	if (!integrityHold) {
+	if (!integrityHold && !stockHold) {
 		try {
 			issued = await issueGrantsForOrder(ctx, order, items);
 			if (issued.length > 0) {
@@ -489,8 +495,9 @@ export async function createOrderFromPaymentIntent(
 			});
 		}
 	} else {
-		ctx.log.warn("Withholding download grants due to payment amount/currency mismatch", {
+		ctx.log.warn("Withholding download grants until the operator reviews this on-hold order", {
 			orderId: order.id,
+			stockHold,
 			expected: reconcile.expected,
 			received: reconcile.received,
 			amountOk: reconcile.amountOk,

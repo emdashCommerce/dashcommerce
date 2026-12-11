@@ -43,6 +43,8 @@ import type {
 	CartState,
 	Coupon,
 	CurrencyCode,
+	ProductFields,
+	ProductVariant,
 	ShippingMethod,
 	ShippingZone,
 } from "../types";
@@ -50,6 +52,8 @@ import { resolvePrice } from "../products/pricing";
 import { normalizeProductFields } from "../products/normalize";
 import { getVariant } from "../products/variants";
 import { isVariantOfProduct } from "../products/variant-guard";
+import { readLiveOnHand, recordStamp } from "../inventory/stock";
+import { sumActiveLocksForProduct } from "../cart/lock";
 
 // Cart routes must return HTTP 4xx on failure — returning a plain
 // `{ error }` object gets serialized as `{ status: 200, body: { error } }`
@@ -145,6 +149,42 @@ async function readPricingPolicy(ctx: PluginContext): Promise<PricingPolicy> {
 
 async function defaultCurrency(ctx: PluginContext): Promise<CurrencyCode> {
 	return (await ctx.kv.get<CurrencyCode>("settings:defaultCurrency")) ?? "USD";
+}
+
+/**
+ * Live units available to put in the cart, or null when stock is not
+ * tracked. Subtracts other sessions' checkout locks. Backorders of
+ * `"yes"` or `"notify"` skip the cap.
+ */
+async function availableToSell(
+	ctx: PluginContext,
+	productId: string,
+	fields: ProductFields,
+	variant: ProductVariant | null,
+	record?: unknown,
+): Promise<number | null> {
+	if (fields.backorders !== "no") return null;
+	const contentQuantity =
+		variant && variant.stockQuantity !== null
+			? variant.stockQuantity
+			: fields.manageStock
+				? fields.stockQuantity
+				: null;
+	if (contentQuantity === null) return null;
+	const baselineAt = variant?.updatedAt ?? recordStamp(record);
+	const onHand =
+		(await readLiveOnHand(ctx, productId, {
+			variantId: variant?.id,
+			contentQuantity,
+			...(baselineAt ? { baselineAt } : {}),
+		})) ?? 0;
+	let locked = 0;
+	try {
+		locked = await sumActiveLocksForProduct(ctx, productId, variant?.id);
+	} catch {
+		locked = 0;
+	}
+	return onHand - locked;
 }
 
 /**
@@ -275,20 +315,32 @@ export const cartRoutes = {
 				);
 			}
 
-			// Merge with existing line if same product+variant combination
+			const available = await availableToSell(ctx, productId, fields, variant, product);
 			const existing = cart.items.find(
 				(i) => i.productId === productId && i.variantId === body.variantId,
 			);
+			const nextQty = (existing?.quantity ?? 0) + qty;
+			if (available !== null && nextQty > available) {
+				return jsonResponse(
+					{
+						error: `only ${Math.max(0, available)} available`,
+						code: "insufficient_stock",
+						available: Math.max(0, available),
+					},
+					withSessionCookie(setCookie, { status: 409 }),
+				);
+			}
+
 			let items: CartLineItem[];
 			if (existing) {
 				items = cart.items.map((i) =>
 					i === existing
 						? {
 								...i,
-								quantity: i.quantity + qty,
+								quantity: nextQty,
 								lineSubtotal: {
 									currency: i.unitPrice.currency,
-									amount: i.unitPrice.amount * (i.quantity + qty),
+									amount: i.unitPrice.amount * nextQty,
 								},
 							}
 						: i,
@@ -480,6 +532,35 @@ export const cartRoutes = {
 				if (qty === 0) {
 					items = cart.items.filter((i) => i.lineId !== lineId);
 				} else {
+					const line = cart.items.find((i) => i.lineId === lineId);
+					if (line) {
+						const product = await loadProduct(ctx, line.productId);
+						if (product) {
+							const fields = normalizeProductFields(
+								product.data as Record<string, unknown>,
+							);
+							const variant = line.variantId
+								? await getVariant(ctx, line.variantId)
+								: null;
+							const available = await availableToSell(
+								ctx,
+								product.id,
+								fields,
+								variant,
+								product,
+							);
+							if (available !== null && qty > available) {
+								return jsonResponse(
+									{
+										error: `only ${Math.max(0, available)} available`,
+										code: "insufficient_stock",
+										available: Math.max(0, available),
+									},
+									withSessionCookie(setCookie, { status: 409 }),
+								);
+							}
+						}
+					}
 					items = cart.items.map((i) =>
 						i.lineId === lineId
 							? {

@@ -95,4 +95,9 @@ describe("deriveOrderStatusFromRefunds", () => {
 			"refunded",
 		);
 	});
+
+	it("keeps an on-hold order on hold through a partial refund", () => {
+		expect(deriveOrderStatusFromRefunds("on-hold", 10_000, 4_000)).toBe("on-hold");
+		expect(deriveOrderStatusFromRefunds("on-hold", 10_000, 10_000)).toBe("refunded");
+	});
 });

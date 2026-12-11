@@ -29,6 +29,20 @@ import type {
 	VendorPaymentAccount,
 	VendorPayout,
 } from "../types";
+import { decrementForOrderItem, OversoldError } from "../inventory/decrement";
+import { putLedgerEntry } from "../inventory/ledger";
+import { restoreOrderItems } from "../inventory/restore";
+import {
+	availableOnHand,
+	getStockLevels,
+	isTrackedProduct,
+	loadTrackedBaseline,
+	observePublishedQuantity,
+	recordStamp,
+	setLiveOnHand,
+	stockLevelId,
+} from "../inventory/stock";
+import { issueGrantsForOrder } from "../downloads/grant";
 import { refundOrder } from "../orders/refund";
 import { sendReviewRequest } from "../emails";
 import { normalizeProductFields } from "../products/normalize";
@@ -481,8 +495,45 @@ async function postOrderStatus(
 	} catch (err) {
 		return json({ error: err instanceof Error ? err.message : "Invalid transition" }, 400);
 	}
+
+	let working = order;
+	if (order.status === "on-hold" && body.status === "processing" && order.metadata?.stockOversold) {
+		const items = await loadOrderItems(ctx, orderId);
+		let blocked: "oversold" | "uncertain" | null = null;
+		for (const item of items) {
+			try {
+				await decrementForOrderItem(ctx, item);
+			} catch (err) {
+				blocked = err instanceof OversoldError ? "oversold" : "uncertain";
+				ctx.log.warn("Staff retry could not debit remaining stock", {
+					orderId,
+					orderItemId: item.id,
+					productId: item.productId,
+					error: err instanceof Error ? err.message : String(err),
+				});
+			}
+		}
+		if (blocked === "oversold") {
+			return json({ error: "Stock is still insufficient. Replenish and try again." }, 409);
+		}
+		if (blocked === "uncertain") {
+			return json({ error: "Could not debit remaining stock. Leave the order on hold." }, 409);
+		}
+		const metadata = { ...order.metadata };
+		delete metadata.stockOversold;
+		working = { ...order, metadata };
+		try {
+			await issueGrantsForOrder(ctx, { ...working, status: "processing" }, items);
+		} catch (err) {
+			ctx.log.warn("Download grant issuance failed on stock-hold retry", {
+				orderId,
+				error: err instanceof Error ? err.message : String(err),
+			});
+		}
+	}
+
 	const updated: Order = {
-		...order,
+		...working,
 		status: body.status,
 		updatedAt: new Date().toISOString(),
 		...(body.status === "completed" ? { completedAt: new Date().toISOString() } : {}),
@@ -490,10 +541,26 @@ async function postOrderStatus(
 	};
 	await storeOf<Order>(ctx, "orders").put(orderId, updated);
 
+	const wasPaid =
+		Boolean(order.paidAt) ||
+		order.paymentStatus === "paid" ||
+		order.paymentStatus === "partially-refunded";
+	if (working.status !== "cancelled" && body.status === "cancelled" && wasPaid) {
+		try {
+			const items = await loadOrderItems(ctx, orderId);
+			await restoreOrderItems(ctx, items, "order_cancelled");
+		} catch (err) {
+			ctx.log.warn("Stock restore on cancel skipped", {
+				orderId,
+				error: err instanceof Error ? err.message : String(err),
+			});
+		}
+	}
+
 	// On fulfilment flip, queue a post-purchase review request. Best-effort
 	// and rate-limited inside `sendReviewRequest` via a KV marker, so a
 	// merchant flipping statuses back and forth won't cause duplicate sends.
-	if (order.status !== "completed" && body.status === "completed") {
+	if (working.status !== "completed" && body.status === "completed") {
 		try {
 			const items = await loadOrderItems(ctx, orderId);
 			// Best guess at product permalinks — the host site decides the
@@ -2028,18 +2095,38 @@ async function widgetLowStock(ctx: PluginContext): Promise<Response> {
 	// Scan at most 200 products; for larger catalogues we'd need an index.
 	if (!ctx.content) return json({ items: [] });
 	const result = await ctx.content.list("products", { limit: 200 });
+	for (const it of result.items) {
+		const data = normalizeProductFields(it.data as Record<string, unknown>);
+		if (!isTrackedProduct(data) || data.stockQuantity === null) continue;
+		const stamp = recordStamp(it);
+		await observePublishedQuantity(ctx, it.id, {
+			contentQuantity: data.stockQuantity,
+			...(stamp ? { baselineAt: stamp } : {}),
+		});
+	}
+	const ids = result.items.map((it) => stockLevelId(it.id));
+	const rows = await getStockLevels(ctx, ids);
 	const items = result.items
 		.map((it) => {
 			const data = normalizeProductFields(it.data as Record<string, unknown>);
+			if (!isTrackedProduct(data)) return null;
+			const row = rows.get(stockLevelId(it.id));
+			const live = availableOnHand(data.stockQuantity, row);
+			const belowThresholdAt = row?.belowThresholdAt ?? data.belowThresholdAt ?? null;
+			const threshold = data.lowStockThreshold;
+			const low =
+				(threshold != null && live != null && live < threshold) ||
+				belowThresholdAt != null;
+			if (!low) return null;
 			return {
 				productId: it.id,
 				title: data.title,
-				stockQuantity: data.stockQuantity,
-				lowStockThreshold: data.lowStockThreshold,
-				belowThresholdAt: data.belowThresholdAt,
+				stockQuantity: live,
+				lowStockThreshold: threshold,
+				belowThresholdAt,
 			};
 		})
-		.filter((p) => p.belowThresholdAt !== null && p.belowThresholdAt !== undefined)
+		.filter((p): p is NonNullable<typeof p> => p != null)
 		.slice(0, 10);
 	return json({ items });
 }
@@ -2078,6 +2165,77 @@ async function widgetFailedSubscriptions(ctx: PluginContext): Promise<Response> 
 	]);
 	return json({ count, items: result.items.map(({ data, id }) => ({ ...data, id })) });
 }
+
+/**
+ * Set live on-hand for a tracked product or variant.
+ *
+ * Writes the `stock_levels` row and an `admin_adjustment` ledger entry.
+ * Publishing the same `stock_quantity` again is a no-op in EmDash, so
+ * this is how a merchant restocks back to the published baseline
+ * (sold 3 of 10, restock to 10).
+ */
+async function postSetStock(
+	ctx: PluginContext,
+	routeCtx: RouteContext,
+): Promise<Response> {
+	const body = (routeCtx.input ?? {}) as {
+		productId?: string;
+		variantId?: string;
+		quantity?: number;
+	};
+	if (!body.productId) return json({ error: "productId required" }, 400);
+	if (
+		typeof body.quantity !== "number" ||
+		!Number.isInteger(body.quantity) ||
+		body.quantity < 0
+	) {
+		return json({ error: "quantity must be a non-negative integer" }, 400);
+	}
+
+	const tracked = await loadTrackedBaseline(ctx, body.productId, body.variantId);
+	if (!tracked) {
+		return json({ error: "Product or variant is not tracking stock" }, 400);
+	}
+
+	try {
+		const result = await setLiveOnHand(ctx, {
+			productId: body.productId,
+			...(body.variantId ? { variantId: body.variantId } : {}),
+			baseline: tracked.baseline,
+			...(tracked.baselineAt ? { baselineAt: tracked.baselineAt } : {}),
+			onHand: body.quantity,
+			...(tracked.lowStockThreshold !== undefined
+				? { lowStockThreshold: tracked.lowStockThreshold }
+				: {}),
+			...(tracked.previousBelowThresholdAt !== undefined
+				? { previousBelowThresholdAt: tracked.previousBelowThresholdAt }
+				: {}),
+		});
+		if (result.delta !== 0) {
+			await putLedgerEntry(ctx, {
+				productId: body.productId,
+				...(body.variantId ? { variantId: body.variantId } : {}),
+				delta: result.delta,
+				newStockLevel: result.onHand,
+				reason: "admin_adjustment",
+				...(routeCtx.user?.id ? { userId: routeCtx.user.id } : {}),
+			});
+		}
+		return json({
+			productId: body.productId,
+			...(body.variantId ? { variantId: body.variantId } : {}),
+			onHand: result.onHand,
+			previousOnHand: result.previousOnHand,
+			delta: result.delta,
+		});
+	} catch (err) {
+		return json(
+			{ error: err instanceof Error ? err.message : "Could not set stock" },
+			400,
+		);
+	}
+}
+
 // ────────────────────────────────────────────────────────────────────────────
 // Route map
 // ────────────────────────────────────────────────────────────────────────────
@@ -2115,6 +2273,11 @@ export const adminApiRoutes = {
 			if (!id) return json({ error: "Missing order id" }, 400);
 			return postOrderStatus(ctx, id, routeCtx);
 		},
+	},
+	"admin/stock/set": {
+		permission: EDITOR_ROUTE_PERMISSION,
+		handler: async (routeCtx: RouteContext, _c?: PluginContext) =>
+			postSetStock(getCtx(routeCtx, _c), routeCtx),
 	},
 
 	// Customers
