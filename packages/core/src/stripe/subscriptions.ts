@@ -47,7 +47,12 @@ export interface StripeSubscription {
 			/** Unix seconds, on API versions from 2025-03-31. */
 			current_period_start?: number;
 			current_period_end?: number;
-			price: { id: string; currency: string; unit_amount: number; recurring?: { interval: string; interval_count: number } };
+			price: {
+				id: string;
+				currency: string;
+				unit_amount: number;
+				recurring?: { interval: string; interval_count: number };
+			};
 		}>;
 	};
 	latest_invoice?: string;
@@ -131,17 +136,24 @@ export async function invoicePaymentIntentId(
 		const paid = payments.find((p) => p.status === "paid") ?? payments[0];
 		if (paid?.payment?.payment_intent) return paid.payment.payment_intent;
 	} catch (error) {
-		if (!(error instanceof StripeApiError) || (error.status !== 400 && error.status !== 404)) {
-			throw error;
-		}
+		if (!(error instanceof StripeApiError)) throw error;
+		if (error.status === 429 || error.status >= 500) throw error;
+		if (error.status !== 400 && error.status !== 404) return undefined;
 		// Older API versions have no invoice payments list; read the invoice.
 	}
-	const invoice = await call<{ payment_intent?: string | null }>(ctx, {
-		method: "GET",
-		path: `/invoices/${encodeURIComponent(invoiceId)}`,
-		client,
-	});
-	return invoice.payment_intent ?? undefined;
+	try {
+		const invoice = await call<{ payment_intent?: string | null }>(ctx, {
+			method: "GET",
+			path: `/invoices/${encodeURIComponent(invoiceId)}`,
+			client,
+		});
+		return invoice.payment_intent ?? undefined;
+	} catch (error) {
+		if (error instanceof StripeApiError && error.status !== 429 && error.status < 500) {
+			return undefined;
+		}
+		throw error;
+	}
 }
 
 export interface StripePrice {

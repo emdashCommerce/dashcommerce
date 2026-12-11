@@ -50,6 +50,7 @@ const EDITOR_ROUTES = [
 const ADMIN_ONLY_ROUTES = [
 	"admin/orders/refund",
 	"admin/subscriptions/action",
+	"admin/subscription-invoice/refunds",
 	"admin/vendors/onboard-link",
 	"admin/vendors/payout-account",
 	"admin/vendors/payout-account/resolve",
