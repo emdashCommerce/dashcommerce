@@ -10,7 +10,7 @@ export interface PrecalculatedTax extends InclusiveTaxDetails {
 	amount: Money;
 }
 
-type TaxContext = PluginContext & { [precalculatedTax]?: true | PrecalculatedTax };
+type TaxContext = PluginContext & { [precalculatedTax]?: PrecalculatedTax };
 
 /**
  * Use a server-priced amount that already accounts for tax. Pass the
@@ -18,23 +18,24 @@ type TaxContext = PluginContext & { [precalculatedTax]?: true | PrecalculatedTax
  * without adding it to the already-inclusive total. Call this only after a
  * trusted integration has verified the cart belongs to its workflow. The
  * cart stores the inclusive-tax mode for subsequent storefront requests; pass
- * a new breakdown when the trusted integration recalculates the quote.
- *
- * Omitting `tax` preserves the earlier behavior of suppressing store tax
- * without recording a tax breakdown.
+ * a new breakdown when the trusted integration recalculates the quote. The
+ * breakdown is required so a trusted integration cannot silently suppress
+ * store tax without recording what was included.
  */
-export function withPrecalculatedTax<T extends PluginContext>(ctx: T, tax?: PrecalculatedTax): T {
+export function withPrecalculatedTax<T extends PluginContext>(ctx: T, tax: PrecalculatedTax): T {
 	if (
-		tax &&
-		(!Number.isInteger(tax.amount.amount) ||
-			tax.amount.amount < 0 ||
-			!Number.isFinite(tax.rate) ||
-			tax.rate < 0 ||
-			(tax.amount.amount > 0 && tax.rate === 0))
+		!tax ||
+		!Number.isInteger(tax.amount.amount) ||
+		tax.amount.amount < 0 ||
+		!Number.isFinite(tax.rate) ||
+		tax.rate < 0 ||
+		(tax.amount.amount > 0 && tax.rate === 0)
 	) {
-		throw new Error("Precalculated tax must have a non-negative amount and a positive rate.");
+		throw new Error(
+			"Precalculated tax must include an integer non-negative amount and a non-negative rate.",
+		);
 	}
-	return { ...ctx, [precalculatedTax]: tax ?? true };
+	return { ...ctx, [precalculatedTax]: tax };
 }
 
 export async function readPricingPolicy(ctx: TaxContext): Promise<PricingPolicy> {
@@ -43,7 +44,7 @@ export async function readPricingPolicy(ctx: TaxContext): Promise<PricingPolicy>
 		return {
 			taxMode: "flat",
 			flatTaxPercent: 0,
-			...(suppliedTax === true ? {} : { inclusiveTax: suppliedTax }),
+			inclusiveTax: suppliedTax,
 		};
 	}
 
