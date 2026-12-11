@@ -1,12 +1,8 @@
-# EmDash patches used by this repo
+# EmDash Patch Required for DashCommerce
 
-These are the EmDash patches this monorepo applies to its own installs, through
-`patchedDependencies` in the root `package.json`:
+This directory contains patches that must be applied to EmDash for DashCommerce to function correctly.
 
-| EmDash | Patch | Used by |
-|---|---|---|
-| 1.3.1 | `patches/emdash@1.3.1.patch` | `packages/lite`, `packages/registry-setup` (dev) |
-| 1.5.0 | `patches/emdash@1.5.0.patch` | `packages/core` (dev), `packages/starter` |
+Patches are version-exact (Bun `patchedDependencies` keys include the resolved version). We currently ship:
 
 | EmDash | Patch |
 |---|---|
@@ -21,10 +17,9 @@ These are the EmDash patches this monorepo applies to its own installs, through
 | 1.7.0 | `patches/emdash@1.7.0.patch` |
 | 1.7.1 | `patches/emdash@1.7.1.patch` |
 
-Patches only apply to the exact EmDash version in their filename. When the repo
-moves to a new EmDash version, add the new patch here and remove the old one.
+Patches target hashed dist filenames, so they only apply to that exact version. Every EmDash release renames these chunks, patch releases included (1.3.0 to 1.3.1 renamed `routes-*` and `http-route-dispatch-*`), so `emdash@1.3.2` will not pick up the 1.3.1 patch. When the installed EmDash is in the supported range but has no shipped patch, DashCommerce prints a loud warning in the dev/build terminal (from `dashcommerce()` in `astro.config`) and again at plugin init.
 
-## Patches for sites running DashCommerce
+The package manager applies the matching file for the version you installed.
 
 ## Why Patches Are Required
 
