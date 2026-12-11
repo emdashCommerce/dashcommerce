@@ -1,0 +1,288 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dashcommerce.dev/schemas/dashcommerce-template.schema.json",
+  "title": "DashCommerce template manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "name",
+    "version",
+    "core",
+    "tokenContract",
+    "astro",
+    "emdash",
+    "screenshots"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{1,39}$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]+)?$"
+    },
+    "core": {
+      "type": "string",
+      "minLength": 1,
+      "description": "npm semver range, e.g. \">=0.5.0 <0.7.0\""
+    },
+    "tokenContract": {
+      "const": 1
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 280
+    },
+    "author": {
+      "type": "string"
+    },
+    "license": {
+      "type": "string"
+    },
+    "homepage": {
+      "type": "string",
+      "format": "uri"
+    },
+    "astro": {
+      "type": "string",
+      "minLength": 1,
+      "description": "npm semver range, e.g. \">=0.5.0 <0.7.0\""
+    },
+    "emdash": {
+      "type": "string",
+      "minLength": 1,
+      "description": "npm semver range, e.g. \">=0.5.0 <0.7.0\""
+    },
+    "pages": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "blog": {
+          "type": "boolean",
+          "default": true
+        },
+        "account": {
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "sections": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{1,39}$"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "settings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "type",
+          "label"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[a-z][a-zA-Z0-9]{1,39}$"
+          },
+          "type": {
+            "enum": [
+              "text",
+              "textarea",
+              "url",
+              "image",
+              "color",
+              "select",
+              "boolean",
+              "number",
+              "sections"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "help": {
+            "type": "string"
+          },
+          "default": {},
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "value",
+                "label"
+              ],
+              "properties": {
+                "value": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "token": {
+            "type": "string",
+            "pattern": "^--[a-z0-9-]+$",
+            "description": "For type color: the design token this setting sets"
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "select"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "options"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "color"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "token"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "skins": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{1,39}$"
+      },
+      "description": "Ids of bundled skins; the first is the default"
+    },
+    "demoContent": {
+      "type": "string"
+    },
+    "screenshots": {
+      "type": "object",
+      "required": [
+        "home",
+        "product"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "home": {
+          "type": "object",
+          "properties": {
+            "1440": {
+              "type": "string"
+            },
+            "390": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "1440",
+            "390"
+          ]
+        },
+        "collection": {
+          "type": "object",
+          "properties": {
+            "1440": {
+              "type": "string"
+            },
+            "390": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "1440",
+            "390"
+          ]
+        },
+        "product": {
+          "type": "object",
+          "properties": {
+            "1440": {
+              "type": "string"
+            },
+            "390": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "1440",
+            "390"
+          ]
+        },
+        "cart": {
+          "type": "object",
+          "properties": {
+            "1440": {
+              "type": "string"
+            },
+            "390": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "1440",
+            "390"
+          ]
+        },
+        "menu": {
+          "type": "object",
+          "properties": {
+            "1440": {
+              "type": "string"
+            },
+            "390": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "1440",
+            "390"
+          ]
+        }
+      }
+    }
+  }
+}

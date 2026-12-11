@@ -1,0 +1,20 @@
+{
+  "$schema": "../schemas/dashcommerce-skin.schema.json",
+  "id": "precision",
+  "name": "Dark precision",
+  "version": "0.1.0",
+  "core": ">=0.5.0 <0.7.0",
+  "tokenContract": 1,
+  "colorScheme": "dark",
+  "fonts": "family=Inter:wght@400;500;600&family=Inter+Tight:wght@500;600;700&family=JetBrains+Mono:wght@400;500",
+  "swatch": [
+    "#0a0a0b",
+    "#ededf0",
+    "#c6f36d"
+  ],
+  "css": "skin.css",
+  "preview": "preview.png",
+  "description": "Hairlines, spot-lit products, mono prices.",
+  "author": "DashCommerce",
+  "license": "MIT"
+}
