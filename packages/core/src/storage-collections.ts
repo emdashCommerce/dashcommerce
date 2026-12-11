@@ -83,7 +83,7 @@ export const DASHCOMMERCE_STORAGE: StorageConfig = {
 		uniqueIndexes: ["stripeInvoiceId"],
 	},
 	subscription_invoice_refunds: {
-		indexes: ["invoiceId"],
+		indexes: ["invoiceId", "stripePaymentIntentId"],
 		uniqueIndexes: ["eventKey"],
 	},
 	reviews: {

@@ -12,7 +12,7 @@
  */
 
 import type { PluginContext } from "emdash";
-import { call, type StripeClientOptions } from "./client";
+import { call, StripeApiError, type StripeClientOptions } from "./client";
 
 export interface StripeSubscription {
 	id: string;
@@ -130,7 +130,10 @@ export async function invoicePaymentIntentId(
 		const payments = (list.data ?? []).filter((p) => p.payment?.payment_intent);
 		const paid = payments.find((p) => p.status === "paid") ?? payments[0];
 		if (paid?.payment?.payment_intent) return paid.payment.payment_intent;
-	} catch {
+	} catch (error) {
+		if (!(error instanceof StripeApiError) || (error.status !== 400 && error.status !== 404)) {
+			throw error;
+		}
 		// Older API versions have no invoice payments list; read the invoice.
 	}
 	const invoice = await call<{ payment_intent?: string | null }>(ctx, {
