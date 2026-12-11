@@ -117,6 +117,18 @@ describe("computeSplit", () => {
 		expect(plan.vendorGroups.length).toBe(0);
 	});
 
+	it("does not add inclusive tax to the non-split total twice", async () => {
+		const ctx = stubCtx({ globalFee: 10 });
+		const plan = await computeSplit(ctx, {
+			...cart([line("a", 10_000)]),
+			shippingTotal: money("USD", 500),
+			taxTotal: money("USD", 1_000),
+			total: money("USD", 10_500),
+			inclusiveTax: { rate: 10, label: "VAT" },
+		});
+		expect(plan.nonSplitTotal.amount).toBe(500);
+	});
+
 	it("mode=single-vendor with destination + fee from global default", async () => {
 		const ctx = stubCtx({
 			vendors: { v1: vendor("v1") },

@@ -156,6 +156,12 @@ export interface TaxLine {
 	rate: number; // percentage
 }
 
+/** Server-established tax treatment persisted with a cart and copied to its order. */
+export interface InclusiveTaxDetails {
+	rate: number;
+	label?: string;
+}
+
 export interface CartState {
 	sessionId: string;
 	userId?: string;
@@ -171,6 +177,7 @@ export interface CartState {
 	shippingTotal: Money;
 	taxTotal: Money;
 	total: Money;
+	inclusiveTax?: InclusiveTaxDetails;
 	customerEmail?: string; // set when user hits checkout email step
 	notes?: string;
 	createdAt: IsoDateTime;
@@ -241,6 +248,7 @@ export interface Order {
 	shippingTotal: Money;
 	taxTotal: Money;
 	total: Money;
+	inclusiveTax?: InclusiveTaxDetails;
 	paidTotal: Money;
 	refundedTotal: Money;
 	taxLines: TaxLine[];

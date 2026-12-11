@@ -12,7 +12,15 @@
  */
 
 import { add, money, mul, percent as pct, sub, sum, zero } from "../money";
-import type { Address, AppliedCoupon, CartLineItem, CartState, Money, TaxLine } from "../types";
+import type {
+	Address,
+	AppliedCoupon,
+	CartLineItem,
+	CartState,
+	InclusiveTaxDetails,
+	Money,
+	TaxLine,
+} from "../types";
 
 /** The parts of an address table tax matches on. */
 export type TaxAddress = Pick<Address, "country" | "region" | "postalCode">;
@@ -21,6 +29,8 @@ export interface PricingPolicy {
 	taxMode: "flat" | "table" | "stripe_tax";
 	flatTaxPercent?: number;
 	taxAppliesToShipping?: boolean;
+	/** Tax supplied by a trusted integration and already included in cart prices. */
+	inclusiveTax?: { amount: Money } & InclusiveTaxDetails;
 	/** Called for "table" mode; returns tax lines given taxable base + context. */
 	taxResolver?: (args: {
 		base: Money;
@@ -50,6 +60,11 @@ export function computeDiscountTotal(coupons: AppliedCoupon[], currency: string)
 
 export function computeShippingTotal(cart: Pick<CartState, "shippingMethod" | "currency">): Money {
 	return cart.shippingMethod?.amount ?? zero(cart.currency);
+}
+
+function taxIncludedInGross(gross: Money, rate: number): Money {
+	if (rate === 0) return zero(gross.currency);
+	return money(gross.currency, Math.round((gross.amount * rate) / (100 + rate)));
 }
 
 export function computeTax(
@@ -105,15 +120,49 @@ function taxAddress(cart: CartState): TaxAddress | undefined {
  * has already stamped `unitPrice` and `lineSubtotal` on each item by the
  * time we reach here. This keeps the function pure and fast.
  */
-export function recalculate(cart: CartState, policy: PricingPolicy = { taxMode: "flat" }): CartState {
+export function recalculate(
+	cart: CartState,
+	policy: PricingPolicy = { taxMode: "flat" },
+): CartState {
 	const cc = cart.currency;
 	const subtotal = computeSubtotal(cart.items, cc);
 	const discountTotal = computeDiscountTotal(cart.coupons, cc);
 	const taxable = sub(subtotal, discountTotal);
 	const shippingTotal = computeShippingTotal(cart);
-	const { lines, total: taxTotal } = computeTax(taxable, shippingTotal, policy, taxAddress(cart));
-	const total = add(add(sub(subtotal, discountTotal), shippingTotal), taxTotal);
-	return {
+	const beforeTaxTotal = add(sub(subtotal, discountTotal), shippingTotal);
+	if (policy.inclusiveTax && policy.inclusiveTax.amount.currency !== cc) {
+		throw new Error("Precalculated tax currency must match the cart currency.");
+	}
+	const inclusiveTax = cart.items.length > 0 ? (policy.inclusiveTax ?? cart.inclusiveTax) : undefined;
+	if (inclusiveTax && (!Number.isFinite(inclusiveTax.rate) || inclusiveTax.rate < 0)) {
+		throw new Error("Inclusive tax rate must be a non-negative percentage.");
+	}
+	const grossAmount = money(cc, Math.max(0, beforeTaxTotal.amount));
+	const inclusiveTaxTotal = policy.inclusiveTax
+		? policy.inclusiveTax.amount
+		: inclusiveTax
+			? taxIncludedInGross(grossAmount, inclusiveTax.rate)
+			: undefined;
+	if (inclusiveTaxTotal && inclusiveTaxTotal.amount > grossAmount.amount) {
+		throw new Error("Precalculated tax cannot exceed the discounted gross total.");
+	}
+	const { lines, total: taxTotal } = inclusiveTax && inclusiveTaxTotal
+		? {
+				lines:
+					inclusiveTaxTotal.amount > 0
+						? [
+								{
+									label: inclusiveTax.label ?? "Inclusive sales tax",
+									amount: inclusiveTaxTotal,
+									rate: inclusiveTax.rate,
+								},
+							]
+						: [],
+				total: inclusiveTaxTotal,
+			}
+		: computeTax(taxable, shippingTotal, policy, taxAddress(cart));
+	const total = inclusiveTax ? beforeTaxTotal : add(beforeTaxTotal, taxTotal);
+	const result: CartState = {
 		...cart,
 		subtotal,
 		discountTotal,
@@ -122,4 +171,7 @@ export function recalculate(cart: CartState, policy: PricingPolicy = { taxMode: 
 		shippingTotal,
 		total: money(cc, Math.max(0, total.amount)),
 	};
+	if (inclusiveTax) result.inclusiveTax = { rate: inclusiveTax.rate, label: inclusiveTax.label };
+	else delete result.inclusiveTax;
+	return result;
 }

@@ -18,6 +18,7 @@
 import type { PluginContext, RouteContext } from "emdash";
 import { type PricingPolicy, recalculate } from "../cart/calculate";
 import { createLock, newLock, sumActiveLocksForProduct } from "../cart/lock";
+import { readPricingPolicy } from "../cart/pricing-policy";
 import { getCart, save } from "../cart/store";
 import { refreshAppliedCoupons } from "../coupons/refresh";
 import { money, zero } from "../money";
@@ -46,7 +47,6 @@ import {
 } from "../stripe/checkout-sessions";
 import type { StripeClientOptions } from "../stripe/client";
 import { createPaymentIntent } from "../stripe/payment-intents";
-import { loadTableTaxResolver } from "../tax/rates";
 import type { CartLineItem, CartState, StockLockEntry } from "../types";
 import { randomId } from "../util/ids";
 import { getPublicSiteUrl } from "../util/site-url";
@@ -57,19 +57,6 @@ import { resolveSessionId } from "./cart";
 const DRAFT_PREFIX = "draft:";
 const DRAFT_TTL_MS = 15 * 60 * 1000;
 const LOCK_TTL_MS = 15 * 60 * 1000;
-
-async function readPricingPolicy(ctx: PluginContext): Promise<PricingPolicy> {
-	const mode = (await ctx.kv.get<string>("settings:taxMode")) ?? "flat";
-	const pct = (await ctx.kv.get<number>("settings:flatTaxRatePercent")) ?? 0;
-	const onShipping = (await ctx.kv.get<boolean>("settings:taxAppliesToShipping")) ?? false;
-	const policy: PricingPolicy = {
-		taxMode: mode === "table" ? "table" : mode === "stripe_tax" ? "stripe_tax" : "flat",
-		taxAppliesToShipping: onShipping,
-	};
-	if (policy.taxMode === "flat") policy.flatTaxPercent = pct;
-	if (policy.taxMode === "table") policy.taxResolver = await loadTableTaxResolver(ctx);
-	return policy;
-}
 
 async function loadStripeClient(ctx: PluginContext): Promise<StripeClientOptions | null> {
 	const secret = await ctx.kv.get<string>("settings:stripeSecretKey");
@@ -218,7 +205,10 @@ async function finalizeCheckoutCart(
 	let next: CartState = { ...cart, items: repricedItems };
 	next = await refreshAppliedCoupons(ctx, next);
 	next = await requoteShipping(ctx, next);
-	return recalculate(next, policy);
+	const renewalPolicy = cart.inclusiveTax && policy.inclusiveTax
+		? { ...policy, inclusiveTax: undefined }
+		: policy;
+	return recalculate(next, renewalPolicy);
 }
 
 /**
@@ -563,7 +553,7 @@ export const checkoutRoutes = {
 			// returns zero tax for this mode. A provider that does not implement
 			// Stripe's automatic_tax would charge the pre-tax total, so fail
 			// loudly instead of silently undercharging.
-			if (policy.taxMode === "stripe_tax" && provider.id !== "stripe") {
+			if (policy.taxMode === "stripe_tax" && !cart.inclusiveTax && provider.id !== "stripe") {
 				return new Response(
 					JSON.stringify({
 						error:
@@ -724,7 +714,7 @@ export const checkoutRoutes = {
 			// knows whether the price is pre- or post-tax. We default to
 			// "exclusive" (add tax on top), which is the common online
 			// store shape.
-			const stripeTaxEnabled = policy.taxMode === "stripe_tax";
+			const stripeTaxEnabled = policy.taxMode === "stripe_tax" && !recalculated.inclusiveTax;
 
 			// Build Checkout Session line items from the re-priced cart.
 			// Product lines use unit prices (pre-discount). Shipping is passed
@@ -769,7 +759,7 @@ export const checkoutRoutes = {
 				...(stripeTaxEnabled ? { taxBehavior: "exclusive" as const } : {}),
 			}));
 
-			if (!stripeTaxEnabled && linesSource.taxTotal.amount > 0) {
+			if (!stripeTaxEnabled && !linesSource.inclusiveTax && linesSource.taxTotal.amount > 0) {
 				const taxLabel =
 					linesSource.taxLines
 						.map((l) => l.label)

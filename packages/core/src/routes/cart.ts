@@ -29,13 +29,16 @@
  */
 
 import type { PluginContext, RouteContext } from "emdash";
-import { randomId } from "../util/ids";
-import { getCart, getOrCreate, save, switchCurrency } from "../cart/store";
-import { recalculate, type PricingPolicy } from "../cart/calculate";
-import { loadTableTaxResolver } from "../tax/rates";
 import { verifyRestoreToken } from "../abandoned-cart/recover";
-import { resolveDiscount, validateCoupon } from "../coupons/validate";
+import { recalculate } from "../cart/calculate";
+import { readPricingPolicy } from "../cart/pricing-policy";
+import { getCart, getOrCreate, save, switchCurrency } from "../cart/store";
 import { refreshAppliedCoupons } from "../coupons/refresh";
+import { resolveDiscount, validateCoupon } from "../coupons/validate";
+import { normalizeProductFields } from "../products/normalize";
+import { resolvePrice } from "../products/pricing";
+import { isVariantOfProduct } from "../products/variant-guard";
+import { getVariant } from "../products/variants";
 import { calculateRates } from "../shipping/calculate";
 import { pickZone } from "../shipping/calculate";
 import type {
@@ -46,10 +49,7 @@ import type {
 	ShippingMethod,
 	ShippingZone,
 } from "../types";
-import { resolvePrice } from "../products/pricing";
-import { normalizeProductFields } from "../products/normalize";
-import { getVariant } from "../products/variants";
-import { isVariantOfProduct } from "../products/variant-guard";
+import { randomId } from "../util/ids";
 
 // Cart routes must return HTTP 4xx on failure — returning a plain
 // `{ error }` object gets serialized as `{ status: 200, body: { error } }`
@@ -126,23 +126,6 @@ export function resolveSessionId(req: Request): { sessionId: string; setCookie?:
 	};
 }
 
-async function readPricingPolicy(ctx: PluginContext): Promise<PricingPolicy> {
-	const mode = (await ctx.kv.get<string>("settings:taxMode")) ?? "flat";
-	const pct = (await ctx.kv.get<number>("settings:flatTaxRatePercent")) ?? 0;
-	const onShipping = (await ctx.kv.get<boolean>("settings:taxAppliesToShipping")) ?? false;
-	const policy: PricingPolicy = {
-		taxMode: mode === "table" ? "table" : mode === "stripe_tax" ? "stripe_tax" : "flat",
-		taxAppliesToShipping: onShipping,
-	};
-	if (mode === "flat" || mode !== "table") {
-		policy.flatTaxPercent = pct;
-	}
-	if (policy.taxMode === "table") {
-		policy.taxResolver = await loadTableTaxResolver(ctx);
-	}
-	return policy;
-}
-
 async function defaultCurrency(ctx: PluginContext): Promise<CurrencyCode> {
 	return (await ctx.kv.get<CurrencyCode>("settings:defaultCurrency")) ?? "USD";
 }
@@ -195,7 +178,10 @@ export const cartRoutes = {
 				repriced.taxTotal.amount !== cart.taxTotal.amount ||
 				repriced.total.amount !== cart.total.amount ||
 				repriced.subtotal.amount !== cart.subtotal.amount ||
-				repriced.shippingTotal.amount !== cart.shippingTotal.amount;
+				repriced.shippingTotal.amount !== cart.shippingTotal.amount ||
+				repriced.inclusiveTax?.rate !== cart.inclusiveTax?.rate ||
+				repriced.inclusiveTax?.label !== cart.inclusiveTax?.label ||
+				JSON.stringify(repriced.taxLines) !== JSON.stringify(cart.taxLines);
 			const out = changed ? await save(ctx, repriced) : cart;
 			return cartResponse(out, setCookie);
 		},

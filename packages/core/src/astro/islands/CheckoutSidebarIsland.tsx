@@ -40,6 +40,7 @@ interface CartState {
 	shippingTotal: Money;
 	taxTotal: Money;
 	taxLines?: TaxLineLike[];
+	inclusiveTax?: { rate: number; label?: string };
 	total: Money;
 	currency: string;
 	shippingAddress?: unknown;
@@ -266,7 +267,7 @@ export default function CheckoutSidebarIsland({
 						</div>
 					) : null;
 				})()}
-				{taxRows(cart.taxLines, cart.taxTotal).map((row, i) => (
+				{taxRows(cart.taxLines, cart.taxTotal, Boolean(cart.inclusiveTax)).map((row, i) => (
 					<div className="dc-row" key={`${i}-${row.label}`}>
 						<span>{row.label}</span>
 						<span>{formatMoney(row.amount, locale)}</span>
