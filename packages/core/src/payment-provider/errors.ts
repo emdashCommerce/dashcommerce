@@ -16,6 +16,31 @@ export class CurrencyNotSupportedError extends Error {
 	}
 }
 
+/**
+ * Thrown by a provider's `initCheckout` when it can't send the vendor split
+ * core planned, for example when the vendors' shares leave the shop nothing
+ * to pay the provider's fee from. Core answers `create-session` with a 409
+ * the customer can read, instead of a 500. Recognised by `code`, like
+ * {@link CurrencyNotSupportedError}.
+ */
+export class SplitNotPossibleError extends Error {
+	readonly code = "split_not_possible";
+
+	constructor(message: string) {
+		super(message);
+		this.name = "SplitNotPossibleError";
+	}
+}
+
+/** True for a {@link SplitNotPossibleError}, from any copy of core. */
+export function isSplitNotPossibleError(err: unknown): err is SplitNotPossibleError {
+	return (
+		typeof err === "object" &&
+		err !== null &&
+		(err as { code?: unknown }).code === "split_not_possible"
+	);
+}
+
 /** True for a {@link CurrencyNotSupportedError}, from any copy of core. */
 export function isCurrencyNotSupportedError(err: unknown): err is CurrencyNotSupportedError {
 	return (

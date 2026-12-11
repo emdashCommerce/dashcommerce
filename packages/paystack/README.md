@@ -2,7 +2,7 @@
 
 A Paystack `PaymentProvider` for DashCommerce. Customers pay on Paystack's hosted page by card or M-Pesa (Paystack's `mobile_money` channel). DashCommerce creates the order when Paystack's signed `charge.success` webhook arrives and the transaction is confirmed with Paystack.
 
-> **Needs `@dashcommerce/core` 0.4.0 or later.** 0.4.0 is the first core release that can call `api.paystack.co`, save Paystack keys, pass `Paystack-Signature` to the provider and take refund updates. This package's first release, 0.1.0, goes out with it.
+> **Needs `@dashcommerce/core` 0.6.0 or later.** Vendor splits use the payout and split types and the currency refusal that arrive in core 0.6.0.
 
 ## What it does
 
@@ -19,7 +19,8 @@ A Paystack `PaymentProvider` for DashCommerce. Customers pay on Paystack's hoste
 | On-page checkout | With checkout set to "On your page", Paystack's Popup opens over the store's checkout using the `access_code` from initialise. `inline.js` loads only when the customer presses Pay. The Popup's success callback only sends the customer to the thank-you page; the order still comes from the signed webhook and a live verify |
 | Customer details | Paystack's page collects neither email nor address, so the provider leaves `collectsCustomerDetails` unset and DashCommerce's checkout asks for them before payment |
 | Coupons | The shop's own coupons work: core applies the discount and Paystack is charged the total after it. Paystack's own coupon field on its page isn't used |
-| Not supported | Connect splits and subscriptions. `capabilities` declares both as `false` |
+| Multi-vendor | Each vendor gets a Paystack subaccount, paid out to a bank or mobile money (M-PESA, Airtel and Telkom in Kenya; MTN, AirtelTigo and Vodafone in Ghana). Subaccounts are in the shop's own Paystack country, so the Vendors page only offers that country; the package works it out from the account's balance currency. Set it up on the Vendors page: choose the bank, look up the account holder's name, create the account. A retry reuses an active subaccount with the same account number and business name, since Paystack would otherwise create a second one. At checkout each vendor's exact share goes to their subaccount as a flat split, and the shop keeps the rest and pays Paystack's fee, as with Stripe Connect. Shares that take the whole amount are refused with a 409 the shopper can read, since the fee would have nothing to come from; so is a split Paystack refuses because the shop's share is smaller than its fee. `charge.success` reports what each party was paid, and core records it on the order |
+| Not supported | Subscriptions. `capabilities` declares it as `false` |
 
 ## Webhook signatures
 
@@ -46,7 +47,7 @@ Paystack sends no `charge.failed` webhook. A payment that fails or is abandoned 
 1. **Install** both packages:
 
    ```sh
-   npm install @dashcommerce/core@^0.4.0 @dashcommerce/paystack
+   npm install @dashcommerce/core@^0.6.0 @dashcommerce/paystack
    ```
 
 2. **Register the provider at runtime.** Import the package in a module the server loads before any request, such as `src/middleware.ts`:
