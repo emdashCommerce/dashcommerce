@@ -32,6 +32,7 @@ import type { PluginContext, RouteContext } from "emdash";
 import { randomId } from "../util/ids";
 import { getCart, getOrCreate, save, switchCurrency } from "../cart/store";
 import { recalculate, type PricingPolicy } from "../cart/calculate";
+import { loadTableTaxResolver } from "../tax/rates";
 import { verifyRestoreToken } from "../abandoned-cart/recover";
 import { resolveDiscount, validateCoupon } from "../coupons/validate";
 import { refreshAppliedCoupons } from "../coupons/refresh";
@@ -135,6 +136,9 @@ async function readPricingPolicy(ctx: PluginContext): Promise<PricingPolicy> {
 	};
 	if (mode === "flat" || mode !== "table") {
 		policy.flatTaxPercent = pct;
+	}
+	if (policy.taxMode === "table") {
+		policy.taxResolver = await loadTableTaxResolver(ctx);
 	}
 	return policy;
 }
@@ -613,10 +617,13 @@ export const cartRoutes = {
 		handler: async (routeCtx: RouteContext, ctx: PluginContext) => {
 			const body = (routeCtx.input ?? {}) as {
 				country?: string;
+				region?: string;
 				postalCode?: string;
 			};
 			const country = body.country?.trim().toUpperCase();
 			const postalCode = body.postalCode?.trim() ?? "";
+			// A state or region, when given, so region tax rates (US states, say) apply.
+			const region = body.region?.trim();
 			if (!country || country.length !== 2) {
 				return errorResponse("country (ISO-2) required", 400);
 			}
@@ -631,7 +638,7 @@ export const cartRoutes = {
 					line1: prior?.line1 ?? "",
 					...(prior?.line2 ? { line2: prior.line2 } : {}),
 					city: prior?.city ?? "",
-					region: prior?.region ?? "",
+					region: region ?? prior?.region ?? "",
 					postalCode,
 					country,
 				},

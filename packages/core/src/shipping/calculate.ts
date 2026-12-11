@@ -15,11 +15,18 @@ import type {
 	ShippingZone,
 } from "../types";
 
+/** Country and region codes match whatever their case or surrounding spaces. */
+function normaliseCode(value: string | undefined): string {
+	return (value ?? "").trim().toUpperCase();
+}
+
 export function matchesZone(address: Address, zone: ShippingZone): boolean {
+	const country = normaliseCode(address.country);
+	const region = normaliseCode(address.region);
 	for (const loc of zone.locations) {
-		if (loc.country !== address.country) continue;
+		if (normaliseCode(loc.country) !== country) continue;
 		if (!loc.regions || loc.regions.length === 0) return true;
-		if (loc.regions.includes(address.region)) return true;
+		if (loc.regions.some((r) => normaliseCode(r) === region)) return true;
 	}
 	return false;
 }

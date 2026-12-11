@@ -3,14 +3,19 @@
  *
  * `flat` is a single percentage read from plugin settings.
  * `table` looks up rates by country/region/postal code match, descending
- * priority, respecting tax class.
+ * priority, respecting tax class. A rate limited to a region or postcode
+ * only applies when the address has that region or postcode.
  *
  * Stripe Tax path is invoked during Payment Intent creation in Phase 5 —
  * not here — because it consumes a PaymentIntent id.
  */
 
+import type { PricingPolicy } from "../cart/calculate";
 import { percent as pct, type Money } from "../money";
 import type { CountryCode, TaxLine, TaxRate } from "../types";
+
+/** The tax class every cart line is taxed under until lines carry their own. */
+export const STANDARD_TAX_CLASS = "standard";
 
 export interface TableLookup {
 	country: CountryCode;
@@ -24,17 +29,46 @@ export function selectApplicableRates(
 	lookup: TableLookup,
 ): TaxRate[] {
 	const matches = rates.filter((r) => {
-		if (r.country !== lookup.country) return false;
-		if (r.region && r.region !== lookup.region) return false;
+		if (normaliseCode(r.country) !== normaliseCode(lookup.country)) return false;
+		if (r.region && normaliseCode(r.region) !== normaliseCode(lookup.region)) return false;
 		// A rate limited to a postcode needs one: with none given, skip it
 		// rather than apply every postcode's rate.
 		if (r.postalCode) {
-			if (!lookup.postalCode?.startsWith(r.postalCode)) return false;
+			const postalCode = normalisePostalCode(lookup.postalCode);
+			if (!postalCode || !postalCode.startsWith(normalisePostalCode(r.postalCode))) return false;
 		}
 		if (r.taxClass !== lookup.taxClass) return false;
 		return true;
 	});
 	return matches.sort((a, b) => a.priority - b.priority);
+}
+
+/** Country and region codes compare without case: "gb" matches a "GB" rate. */
+function normaliseCode(value: string | undefined): string {
+	return (value ?? "").trim().toUpperCase();
+}
+
+/** Postcodes compare without case or spaces: "sw1a 1aa" matches a "SW1A" rate. */
+function normalisePostalCode(value: string | undefined): string {
+	return (value ?? "").replace(/\s+/g, "").toUpperCase();
+}
+
+/**
+ * Table-mode resolver for `recalculate`: the shop's rates matched against
+ * the cart's address. No address (or no country) yet means no tax lines;
+ * they appear once the customer says where the order goes.
+ */
+export function tableTaxResolver(rates: TaxRate[]): NonNullable<PricingPolicy["taxResolver"]> {
+	return ({ base, address }) => {
+		if (!address?.country) return [];
+		const applicable = selectApplicableRates(rates, {
+			country: address.country,
+			region: address.region || undefined,
+			postalCode: address.postalCode || undefined,
+			taxClass: STANDARD_TAX_CLASS,
+		});
+		return tableTaxLines(base, applicable);
+	};
 }
 
 export function tableTaxLines(base: Money, rates: TaxRate[]): TaxLine[] {
