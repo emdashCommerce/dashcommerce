@@ -315,6 +315,13 @@ describe("checkout draft binding", () => {
 });
 
 describe("precalculated tax for native checkout integrations", () => {
+	it("requires a tax breakdown instead of silently reporting zero tax", () => {
+		const { ctx } = makeRouteContext(settings);
+		expect(() => withPrecalculatedTax(ctx, undefined as never)).toThrow(
+			/include an integer non-negative amount/,
+		);
+	});
+
 	it("records trusted inclusive tax and preserves it across ordinary cart and checkout requests", async () => {
 		const { ctx, getCol, kvStore } = makeRouteContext({
 			...settings,

@@ -169,18 +169,19 @@ mutations, and checkout calls retain that mode even when they do not use this
 wrapper; DashCommerce recalculates the included amount from the stored rate as
 the gross cart total changes. Pass a fresh amount when the integration has
 recalculated the quote.
+
 DashCommerce records it in the cart's `taxTotal` and `taxLines`, and carries
 those fields to the order. Because the tax is already included in the supplied
 prices, it is reported but not added again to the cart or payment total. Cart,
 checkout, and receipt summaries label it as included.
 The supplied tax amount must not exceed the discounted gross cart total.
 
-For compatibility, calling the wrapper without a tax breakdown still
-suppresses store tax without recording an inclusive tax amount.
+A tax breakdown is required. Calling the wrapper without one would suppress
+store tax without recording the tax included in the quote.
 
-The wrapper is request-scoped. It does not change stored tax settings or
-accept a flag from storefront requests. DashCommerce still validates and
-reprices the cart, binds the exact total to the draft, and settles the order.
+The wrapper does not change stored tax settings or accept a flag from
+storefront requests. DashCommerce still validates and reprices the cart, binds
+the exact total to the draft, and settles the order.
 
 ### Admin-gated routes
 
