@@ -19,6 +19,8 @@ import {
 	getTerm,
 } from "emdash";
 import Shop from "../../layouts/Shop.astro";
+import { formatPrice, type PriceMap } from "../../lib/price";
+import { shopperCurrency } from "@dashcommerce/core/astro";
 
 export const prerender = false;
 
@@ -30,15 +32,8 @@ if (!term) return Astro.redirect("/shop", 302);
 
 const products = await getEntriesByTerm("products", "product_tag", slug);
 
-type PriceMap = Record<string, { amount: number }>;
-const fmt = (priceMap?: PriceMap) => {
-	const p = priceMap?.USD;
-	if (!p) return null;
-	return new Intl.NumberFormat("en-US", {
-		style: "currency",
-		currency: "USD",
-	}).format(p.amount / 100);
-};
+const currency = await shopperCurrency(Astro.cookies);
+const fmt = (priceMap?: PriceMap) => formatPrice(priceMap, currency);
 
 const typeGrad: Record<string, string> = {
 	simple:       "linear-gradient(135deg,#2d1800,#4a2c0a)",

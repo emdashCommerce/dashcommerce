@@ -1,5 +1,6 @@
 ---
 import { getPluginSetting } from "emdash";
+import { getPaymentProvider } from "@dashcommerce/core/payment-provider";
 import Shop from "../layouts/Shop.astro";
 import CheckoutForm from "@dashcommerce/core/astro/components/CheckoutForm.astro";
 import CheckoutSidebar from "@dashcommerce/core/astro/components/CheckoutSidebar.astro";
@@ -23,11 +24,30 @@ const checkoutModeSetting = (await getPluginSetting("dashcommerce", "checkoutMod
   | null
   | undefined;
 const checkoutMode: "hosted" | "embedded" = checkoutModeSetting ?? "hosted";
+// Where the shop is based (Settings → Store). Checkout starts on it.
+const storeCountry = ((await getPluginSetting("dashcommerce", "storeCountry")) as string | null | undefined) ?? undefined;
+
+// The active payment provider: Stripe unless another one is chosen in
+// DashCommerce settings. Gateway packages register themselves at runtime
+// (see src/middleware.ts), so the registry knows their labels here.
+const providerId = ((await getPluginSetting("dashcommerce", "paymentProvider")) as string | null | undefined) ?? "stripe";
+const isStripe = providerId === "stripe";
+const provider = getPaymentProvider(providerId);
+const providerLabel = provider?.label ?? providerId;
+// Stripe Elements on this page only for Stripe; other providers use the
+// hosted form, whose Pay button redirects or opens their on-page checkout.
+const useStripeElements = isStripe && checkoutMode === "embedded";
 
 const missingKeys: string[] = [];
-if (!secretKey)                                   missingKeys.push("stripeSecretKey");
-if (checkoutMode === "embedded" && !publishableKey) missingKeys.push("stripePublishableKey");
-if (!webhookSecret)                                missingKeys.push("stripeWebhookSecret");
+if (isStripe) {
+  if (!secretKey)                                   missingKeys.push("stripeSecretKey");
+  if (checkoutMode === "embedded" && !publishableKey) missingKeys.push("stripePublishableKey");
+  if (!webhookSecret)                                missingKeys.push("stripeWebhookSecret");
+} else {
+  if (!provider) missingKeys.push(`${providerId} (provider not registered)`);
+  if (!(await getPluginSetting("dashcommerce", `${providerId}SecretKey`)))     missingKeys.push(`${providerId}SecretKey`);
+  if (!(await getPluginSetting("dashcommerce", `${providerId}WebhookSecret`))) missingKeys.push(`${providerId}WebhookSecret`);
+}
 
 const canCheckout = missingKeys.length === 0;
 
@@ -52,7 +72,7 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
       <h1 class="co-title">Checkout</h1>
       <p class="co-subtitle">
         <span class="co-secure-icon" aria-hidden="true">🔒</span>
-        Secure · Encrypted · Stripe-powered
+        Secure · Encrypted · {providerLabel}-powered
       </p>
     </div>
   </div>
@@ -64,14 +84,14 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
 
       {!canCheckout && (
         <div class="co-misconfig" role="alert">
-          <strong>⚠ Stripe is not configured</strong>
+          <strong>⚠ {providerLabel} is not configured</strong>
           <p>
             The following settings are missing:
             <code>{missingKeys.join(", ")}</code>.
           </p>
           <p>
             Open <a href="/_emdash/admin/plugins/dashcommerce/settings">DashCommerce settings</a> to add them.
-            If using <code>stripe listen</code>, paste the <code>whsec_…</code> secret into <code>stripeWebhookSecret</code>.
+            {isStripe && <>If using <code>stripe listen</code>, paste the <code>whsec_…</code> secret into <code>stripeWebhookSecret</code>.</>}
           </p>
         </div>
       )}
@@ -83,11 +103,17 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
         </div>
       )}
 
-      {canCheckout && checkoutMode === "hosted" && (
-        <HostedCheckoutForm />
+      {canCheckout && !useStripeElements && (
+        <HostedCheckoutForm
+          providerId={providerId}
+          providerLabel={providerLabel}
+          collectsDetails={provider?.collectsCustomerDetails === true}
+          onPage={checkoutMode === "embedded" && provider?.checkoutStyles?.includes("on_page") === true}
+          defaultCountry={storeCountry}
+        />
       )}
 
-      {canCheckout && checkoutMode === "embedded" && (
+      {canCheckout && useStripeElements && (
         <>
       <!-- Step 1: Contact & address -->
       <section id="contact-form" class="co-step">
@@ -130,13 +156,13 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
                 <input required id="region" placeholder="CA" autocomplete="shipping address-level1" />
               </label>
               <label class="co-label">
-                <span>Postal code</span>
-                <input required id="postalCode" autocomplete="shipping postal-code" />
+                <span>Postal code <small>(optional)</small></span>
+                <input id="postalCode" autocomplete="shipping postal-code" />
               </label>
             </div>
             <label class="co-label">
               <span>Country <small>(ISO-2 code)</small></span>
-              <input required id="country" value="US" maxlength="2" autocomplete="shipping country" />
+              <input required id="country" value={storeCountry ?? "US"} maxlength="2" autocomplete="shipping country" />
             </label>
           </fieldset>
 
@@ -172,13 +198,13 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
                 <input id="bRegion" placeholder="CA" autocomplete="billing address-level1" />
               </label>
               <label class="co-label">
-                <span>Postal code</span>
+                <span>Postal code <small>(optional)</small></span>
                 <input id="bPostalCode" autocomplete="billing postal-code" />
               </label>
             </div>
             <label class="co-label">
               <span>Country <small>(ISO-2 code)</small></span>
-              <input id="bCountry" value="US" maxlength="2" autocomplete="billing country" />
+              <input id="bCountry" value={storeCountry ?? "US"} maxlength="2" autocomplete="billing country" />
             </label>
           </fieldset>
 
@@ -215,7 +241,8 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
 
     <!-- Sidebar -->
     <aside class="co-sidebar">
-      <CheckoutSidebar />
+      {/* Stripe Elements sets up the payment before Pay, so codes are entered on /cart there. */}
+      <CheckoutSidebar shippingPicker={useStripeElements} couponEntry={!useStripeElements} />
     </aside>
 
   </div>
@@ -446,7 +473,7 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
     if (!sameAsShipping || !billingFieldset) return;
     const different = !sameAsShipping.checked;
     billingFieldset.hidden = !different;
-    const required = ["bFirstName", "bLastName", "bLine1", "bCity", "bRegion", "bPostalCode", "bCountry"];
+    const required = ["bFirstName", "bLastName", "bLine1", "bCity", "bRegion", "bCountry"];
     for (const id of required) {
       const el = document.getElementById(id) as HTMLInputElement | null;
       if (el) el.required = different;
@@ -505,7 +532,11 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
             } satisfies Prefill),
           );
         } catch { /* quota / private-mode → non-fatal */ }
-        window.dispatchEvent(new CustomEvent("dashcommerce:cart-updated"));
+        // Silent: refresh the order summary without popping the cart drawer
+        // open over the payment step.
+        window.dispatchEvent(
+          new CustomEvent("dashcommerce:cart-updated", { detail: { silent: true } }),
+        );
       } catch (err) {
         setError(err instanceof Error ? err.message : "Could not save details.");
         submitBtn.disabled = false;

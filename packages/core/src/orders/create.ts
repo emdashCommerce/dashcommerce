@@ -21,7 +21,7 @@
 
 import type { PluginContext, StorageCollection } from "emdash";
 import { releaseLock } from "../cart/lock";
-import { issueGrantsForOrder } from "../downloads/grant";
+import { type IssuedGrant, issueGrantsForOrder } from "../downloads/grant";
 import { decrementForOrderItem } from "../inventory/decrement";
 import { money, zero } from "../money";
 import type { StripePaymentIntent } from "../stripe/payment-intents";
@@ -264,13 +264,14 @@ export interface CreateOrderInput {
 	paymentIntent: StripePaymentIntent;
 	cartSnapshot: CartState;
 	orderDraftId: string;
+	providerSplitRequested?: boolean;
 }
 
 export async function createOrderFromPaymentIntent(
 	ctx: PluginContext,
 	input: CreateOrderInput,
 ): Promise<{ order: Order; duplicate: boolean }> {
-	const { paymentIntent: pi, cartSnapshot: cart, orderDraftId } = input;
+	const { paymentIntent: pi, cartSnapshot: cart, orderDraftId, providerSplitRequested } = input;
 
 	// (1) Idempotency check.
 	const existing = await findOrderByPaymentIntent(ctx, pi.id);
@@ -376,6 +377,7 @@ export async function createOrderFromPaymentIntent(
 		refundedTotal: zero(cart.currency),
 		taxLines: cart.taxLines,
 		couponCodes: cart.coupons.map((c) => c.code),
+		...(providerSplitRequested === undefined ? {} : { providerSplitRequested }),
 		stripePaymentIntentId: pi.id,
 		providerId: pi.metadata?.providerId ?? "stripe",
 		paymentReference: pi.id,
@@ -470,9 +472,10 @@ export async function createOrderFromPaymentIntent(
 	// (8) Digital download grants (no-op when no digital items present).
 	// Withhold grants when amount_received or currency does not match the
 	// cart — operator must review the on-hold order before releasing downloads.
+	let issued: IssuedGrant[] = [];
 	if (!integrityHold) {
 		try {
-			const issued = await issueGrantsForOrder(ctx, order, items);
+			issued = await issueGrantsForOrder(ctx, order, items);
 			if (issued.length > 0) {
 				ctx.log.info("Issued download grants", {
 					orderId: order.id,
@@ -498,7 +501,10 @@ export async function createOrderFromPaymentIntent(
 	}
 
 	// (9) Receipt email (swallows its own errors).
-	await sendOrderReceipt(ctx, order, items);
+	await sendOrderReceipt(ctx, order, items, undefined, issued.map(({ grant, url }) => ({
+		name: grant.fileName,
+		url,
+	})));
 
 	return { order, duplicate: false };
 }

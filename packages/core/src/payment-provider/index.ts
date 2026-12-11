@@ -1,14 +1,26 @@
+export { minorUnitsFactor } from "../money";
 export {
 	addressFromProviderSession,
 	splitPersonName,
 	withBillingShippingFallback,
 } from "./addresses";
-export { unsupportedHostedCheckoutFeatures } from "./capabilities";
+export { providerCheckoutStyles, unsupportedHostedCheckoutFeatures } from "./capabilities";
 export type { RequestedHostedCheckoutFeatures } from "./capabilities";
 export {
 	loadPaymentProviderCredentials,
+	providerCredentialSetting,
 	webhookSignatureHeader,
 } from "./credentials";
+export type {
+	ProviderCredentialName,
+	ProviderCredentialSetting,
+} from "./credentials";
+export {
+	CurrencyNotSupportedError,
+	isCurrencyNotSupportedError,
+	isSplitNotPossibleError,
+	SplitNotPossibleError,
+} from "./errors";
 export { createMockPaymentProvider } from "./mock-provider";
 export type { MockPaymentProviderOptions } from "./mock-provider";
 export {
@@ -24,20 +36,35 @@ export {
 export type { RegisterProviderOptions } from "./registry";
 export { stripePaymentProvider, toCreateCheckoutSessionInput } from "./stripe-provider";
 export type {
+	CheckoutStyle,
+	ConnectionCheckResult,
 	CreateRefundInput,
+	OnPageCheckoutClient,
 	InitCheckoutInput,
 	InitCheckoutResult,
 	NormalizedPaymentEvent,
 	PaymentProvider,
 	PaymentProviderAddress,
 	PaymentProviderCapabilities,
+	PaymentProviderCredentialField,
 	PaymentProviderCredentials,
 	PaymentProviderCustomer,
 	PaymentProviderLineItem,
 	PaymentProviderRuntimeContext,
 	PaymentProviderShippingOption,
+	PaymentProviderSplitAllocation,
+	PaymentProviderBank,
+	CreatedPayoutAccount,
+	CreatePayoutAccountInput,
+	ResolvePayoutAccountInput,
 	PaymentStatusResult,
+	ProviderSubscriptionInfo,
 	RefundResult,
 	VerifyWebhookInput,
 	VerifyWebhookResult,
 } from "./types";
+export { verifyHostedCheckoutPayment } from "./verify-hosted-checkout";
+export type {
+	HostedCheckoutPaymentEvidence,
+	HostedCheckoutPaymentVerification,
+} from "./verify-hosted-checkout";

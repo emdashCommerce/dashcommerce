@@ -1195,8 +1195,8 @@ const demoTrustItems: GenericEntry[] = [
 		status: "published",
 		data: {
 			icon: "✦",
-			title: "Free Shipping",
-			description: "On all orders over $75",
+			title: "Shipping",
+			description: "Options and costs shown at checkout",
 			sort_order: 10,
 		},
 	},
@@ -1207,7 +1207,7 @@ const demoTrustItems: GenericEntry[] = [
 		data: {
 			icon: "◈",
 			title: "Secure Checkout",
-			description: "Stripe-powered, PCI compliant",
+			description: "Payments handled by a secure payment provider",
 			sort_order: 20,
 		},
 	},
@@ -1296,7 +1296,7 @@ const demoAnnouncements: GenericEntry[] = [
 		slug: "free-shipping",
 		status: "published",
 		data: {
-			message: "Free shipping on orders over $75",
+			message: "Shipping options and costs shown at checkout",
 			location: "both",
 			enabled: true,
 			sort_order: 10,
@@ -1318,7 +1318,7 @@ const demoAnnouncements: GenericEntry[] = [
 		slug: "secure-checkout",
 		status: "published",
 		data: {
-			message: "Secure checkout powered by Stripe",
+			message: "Secure checkout",
 			location: "top_bar",
 			enabled: true,
 			sort_order: 30,
@@ -1396,7 +1396,7 @@ const demoAnnouncements: GenericEntry[] = [
 		slug: "m-stripe",
 		status: "published",
 		data: {
-			message: "Stripe Secure",
+			message: "Secure payments",
 			location: "marquee",
 			enabled: true,
 			sort_order: 140,
@@ -1682,7 +1682,7 @@ const seed = {
 	meta: {
 		name: "DashCommerce starter",
 		description:
-			"A Stripe-powered storefront with 6 demo products spanning every DashCommerce product type.",
+			"A storefront with 6 demo products spanning every DashCommerce product type.",
 		author: "DashCommerce",
 	},
 	// Native Site Settings — the starter's first-class identity store.
@@ -1698,7 +1698,7 @@ const seed = {
 	// below) and read via `getSiteMeta()` in the starter.
 	settings: {
 		title: "My Shop",
-		tagline: "A Stripe-powered storefront, editable entirely from the admin.",
+		tagline: "A storefront, editable entirely from the admin.",
 		postsPerPage: 9,
 		social: {
 			instagram: "https://instagram.com/",

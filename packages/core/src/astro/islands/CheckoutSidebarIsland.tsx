@@ -1,7 +1,11 @@
 /**
  * Order summary sidebar for the checkout page. Polls the cart + the
  * available shipping methods (once an address is on the cart), lets
- * the user pick a method, and renders running totals.
+ * the user pick a method and apply a coupon, and renders running totals.
+ *
+ * With `shippingPicker={false}` the summary leaves choosing to the
+ * checkout form's own shipping step and shows the chosen option in the
+ * totals instead, so the options aren't listed twice.
  *
  * Listens for `dashcommerce:cart-updated` and refetches on every
  * update so the totals stay in sync with payment-form state changes
@@ -9,6 +13,8 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
+import { type TaxLineLike, taxRows } from "../tax-rows";
+import CouponBox, { type AppliedCoupon } from "./CouponBox";
 
 interface Money {
 	currency: string;
@@ -28,10 +34,12 @@ interface ShippingRateOption {
 }
 interface CartState {
 	items: CartLine[];
+	coupons: AppliedCoupon[];
 	subtotal: Money;
 	discountTotal: Money;
 	shippingTotal: Money;
 	taxTotal: Money;
+	taxLines?: TaxLineLike[];
 	total: Money;
 	currency: string;
 	shippingAddress?: unknown;
@@ -52,12 +60,56 @@ function formatMoney(m: Money | null | undefined, locale = "en-US") {
 	}
 }
 
+/** Whether the summary lists shipping options to choose from. */
+export function showsShippingOptions(
+	shippingPicker: boolean,
+	hasAddress: boolean,
+	optionCount: number,
+): boolean {
+	return shippingPicker && hasAddress && optionCount > 0;
+}
+
+/**
+ * The summary's shipping row. With the picker off it names the chosen
+ * option, and a zero-priced one reads "Free"; otherwise it's a plain
+ * "Shipping" row, shown only when shipping costs something.
+ */
+export function shippingTotalRow(
+	shippingPicker: boolean,
+	method: { label: string } | undefined,
+	total: Money,
+	format: (m: Money) => string,
+): { label: string; value: string } | null {
+	if (!shippingPicker && method) {
+		return {
+			label: `Shipping · ${method.label}`,
+			value: total.amount > 0 ? format(total) : "Free",
+		};
+	}
+	return total.amount > 0 ? { label: "Shipping", value: format(total) } : null;
+}
+
 export interface CheckoutSidebarIslandProps {
 	locale?: string;
+	/**
+	 * List the shipping options to choose from (default). Turn off when the
+	 * checkout form has its own shipping step, such as `HostedCheckoutForm`.
+	 */
+	shippingPicker?: boolean;
+	/**
+	 * Show the coupon box (default). Turn off when the payment is set up
+	 * before the customer presses Pay, as with Stripe Elements: a code
+	 * applied after that would show in the summary but not be charged.
+	 * Hosted and on-page checkouts (HostedCheckoutForm) fix the amount on
+	 * Pay, so they keep the box.
+	 */
+	couponEntry?: boolean;
 }
 
 export default function CheckoutSidebarIsland({
 	locale = "en-US",
+	shippingPicker = true,
+	couponEntry = true,
 }: CheckoutSidebarIslandProps) {
 	const [cart, setCart] = useState<CartState | null>(null);
 	const [methods, setMethods] = useState<ShippingRateOption[]>([]);
@@ -74,7 +126,7 @@ export default function CheckoutSidebarIsland({
 			const body = (await res.json()) as { cart: CartState };
 			setCart(body.cart);
 			setError(null);
-			if (body.cart.shippingAddress) {
+			if (shippingPicker && body.cart.shippingAddress) {
 				const mRes = await fetch(`${API}/cart/shipping-methods`, {
 					credentials: "include",
 				});
@@ -86,7 +138,7 @@ export default function CheckoutSidebarIsland({
 		} catch (err) {
 			setError(err instanceof Error ? err.message : "Network error");
 		}
-	}, []);
+	}, [shippingPicker]);
 
 	useEffect(() => {
 		reload();
@@ -153,7 +205,7 @@ export default function CheckoutSidebarIsland({
 				))}
 			</ul>
 
-			{Boolean(cart.shippingAddress) && methods.length > 0 && (
+			{showsShippingOptions(shippingPicker, Boolean(cart.shippingAddress), methods.length) && (
 				<section className="dc-sidebar-shipping">
 					<h4>Shipping</h4>
 					<ul>
@@ -178,6 +230,17 @@ export default function CheckoutSidebarIsland({
 				</section>
 			)}
 
+			{couponEntry && (
+				<CouponBox<CartState>
+					coupons={cart.coupons}
+					onCart={setCart}
+					onPendingChange={setPending}
+					disabled={pending}
+					headingLevel={4}
+					locale={locale}
+				/>
+			)}
+
 			<section className="dc-sidebar-totals">
 				<div className="dc-row">
 					<span>Subtotal</span>
@@ -189,18 +252,26 @@ export default function CheckoutSidebarIsland({
 						<span>−{formatMoney(cart.discountTotal, locale)}</span>
 					</div>
 				)}
-				{cart.shippingTotal.amount > 0 && (
-					<div className="dc-row">
-						<span>Shipping</span>
-						<span>{formatMoney(cart.shippingTotal, locale)}</span>
+				{(() => {
+					const row = shippingTotalRow(
+						shippingPicker,
+						cart.shippingMethod,
+						cart.shippingTotal,
+						(m) => formatMoney(m, locale),
+					);
+					return row ? (
+						<div className="dc-row">
+							<span>{row.label}</span>
+							<span>{row.value}</span>
+						</div>
+					) : null;
+				})()}
+				{taxRows(cart.taxLines, cart.taxTotal).map((row, i) => (
+					<div className="dc-row" key={`${i}-${row.label}`}>
+						<span>{row.label}</span>
+						<span>{formatMoney(row.amount, locale)}</span>
 					</div>
-				)}
-				{cart.taxTotal.amount > 0 && (
-					<div className="dc-row">
-						<span>Tax</span>
-						<span>{formatMoney(cart.taxTotal, locale)}</span>
-					</div>
-				)}
+				))}
 				<div className="dc-row dc-row-grand">
 					<strong>Total</strong>
 					<strong>{formatMoney(cart.total, locale)}</strong>
@@ -229,6 +300,7 @@ export default function CheckoutSidebarIsland({
 				.dc-sidebar-shipping li { padding: 0.25rem 0; }
 				.dc-sidebar-shipping label { display: grid; grid-template-columns: auto 1fr auto; gap: 0.5rem; align-items: center; cursor: pointer; color: var(--text, #111); }
 				.dc-sidebar-method-amt { font-variant-numeric: tabular-nums; color: var(--text-mid, #444); }
+				.dc-checkout-sidebar .dc-coupon { padding: 0.75rem 0 0; margin-bottom: 0; }
 				.dc-sidebar-totals { margin-top: 1rem; padding-top: 0.75rem; border-top: 1px solid var(--border-mid, #e4e4e7); }
 				.dc-row { display: flex; justify-content: space-between; padding: 0.25rem 0; font-size: 0.9em; color: var(--text, #111); }
 				.dc-row-grand { padding-top: 0.5rem; margin-top: 0.5rem; border-top: 1px solid var(--border-mid, #e4e4e7); font-size: 1em; color: var(--text, #111); }

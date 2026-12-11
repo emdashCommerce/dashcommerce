@@ -1,0 +1,1154 @@
+/**
+ * PaystackPaymentProvider — Paystack implementing @dashcommerce/core's
+ * PaymentProvider interface.
+ *
+ * Channel note: Paystack's hosted checkout page offers whichever
+ * channels are enabled on the merchant's Paystack Kenya account
+ * ("card", "mobile_money" — M-Pesa STK is triggered from inside the
+ * `mobile_money` channel on the hosted page).
+ */
+
+import type {
+	ConnectionCheckResult,
+	CreatePayoutAccountInput,
+	CreateRefundInput,
+	CreatedPayoutAccount,
+	InitCheckoutInput,
+	InitCheckoutResult,
+	NormalizedPaymentEvent,
+	PaymentProvider,
+	PaymentProviderBank,
+	PaymentProviderCredentials,
+	PaymentProviderRuntimeContext,
+	RefundResult,
+	ResolvePayoutAccountInput,
+	VerifyWebhookInput,
+	VerifyWebhookResult,
+} from "@dashcommerce/core/payment-provider";
+import { CurrencyNotSupportedError } from "@dashcommerce/core/payment-provider";
+import { PaystackApiError, type PaystackClientOptions, call, callEnvelope } from "./client";
+import { PAYSTACK_LOGO } from "./logo";
+import { verifyPaystackSignature } from "./webhook-verify";
+
+const SUPPORTED_CURRENCIES = new Set(["KES", "NGN", "GHS", "ZAR", "USD"]);
+
+const PAYSTACK_CHANNEL_MAP: Record<string, string> = {
+	card: "card",
+	mpesa: "mobile_money",
+	"m-pesa": "mobile_money",
+	mobile_money: "mobile_money",
+};
+
+/**
+ * Paystack accepts only `-`, `.`, `=` and alphanumerics in a transaction
+ * reference. Core's draft ids are hex, so this is normally `dc-<draftId>`;
+ * anything else is replaced rather than sent and rejected.
+ */
+export function paystackReferenceFor(orderDraftId: string): string {
+	return `${REFERENCE_PREFIX}${orderDraftId.replace(/[^A-Za-z0-9.=-]/g, "-")}`;
+}
+
+const REFERENCE_PREFIX = "dc-";
+
+/** Recover a core draft id from a reference this provider issued. */
+function draftIdFromReference(reference: string): string | undefined {
+	if (!reference.startsWith(REFERENCE_PREFIX)) return undefined;
+	const id = reference.slice(REFERENCE_PREFIX.length);
+	return /^[0-9a-f]{32}$/.test(id) ? id : undefined;
+}
+
+/**
+ * Core builds the success URL for Stripe, with a `{CHECKOUT_SESSION_ID}`
+ * placeholder that Stripe fills in. Paystack does not, so drop it and let
+ * Paystack append its own `trxref` and `reference` parameters.
+ */
+function paystackCallbackUrl(successUrl: string): string {
+	const url = new URL(successUrl);
+	for (const [key, value] of [...url.searchParams]) {
+		if (value === "{CHECKOUT_SESSION_ID}") url.searchParams.delete(key);
+	}
+	return url.toString();
+}
+
+/** Paystack documents metadata as a JSON object, but tolerate a string. */
+function metadataOf(raw: unknown): Record<string, unknown> | undefined {
+	if (typeof raw === "string") {
+		try {
+			const parsed = JSON.parse(raw) as unknown;
+			return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : undefined;
+		} catch {
+			return undefined;
+		}
+	}
+	return raw && typeof raw === "object" ? (raw as Record<string, unknown>) : undefined;
+}
+
+function toPaystackClient(credentials: PaymentProviderCredentials): PaystackClientOptions {
+	return { secretKey: credentials.secretKey };
+}
+
+function mapChannels(preferred: string[] | undefined): string[] | undefined {
+	if (!preferred || preferred.length === 0) return undefined;
+	const mapped = new Set<string>();
+	for (const p of preferred) {
+		const m = PAYSTACK_CHANNEL_MAP[p.toLowerCase()];
+		if (m) mapped.add(m);
+	}
+	return mapped.size > 0 ? Array.from(mapped) : undefined;
+}
+
+interface PaystackInitializeData {
+	authorization_url: string;
+	access_code: string;
+	reference: string;
+}
+
+interface PaystackWebhookEvent {
+	event: string;
+	data: {
+		id: number;
+		reference: string;
+		amount?: number;
+		currency?: string;
+		status?: string;
+		customer?: {
+			id?: number;
+			email?: string;
+			first_name?: string;
+			last_name?: string;
+			phone?: string;
+		};
+		authorization?: { channel?: string };
+		channel?: string;
+		metadata?: {
+			orderDraftId?: string;
+			checkoutReference?: string;
+			billingAddress?: unknown;
+			shippingAddress?: unknown;
+			[key: string]: unknown;
+		};
+		gateway_response?: string;
+		/** Present when the payment was split: what each party was paid. */
+		split?: {
+			shares?: {
+				paystack?: number;
+				integration?: number;
+				subaccounts?: Array<{ amount?: number; subaccount_code?: string }>;
+			};
+		};
+	};
+}
+
+interface PaystackVerifyData {
+	id: number;
+	reference: string;
+	amount: number;
+	currency: string;
+	status: string;
+	gateway_response?: string;
+	channel?: string;
+}
+
+interface PaystackRefundData {
+	id: number;
+	status: string;
+	amount: number;
+	currency: string;
+	merchant_note?: string | null;
+	createdAt?: string;
+}
+
+interface PaystackRefundPage {
+	data: PaystackRefundData[];
+	pageCount: number;
+}
+
+/**
+ * Transaction statuses from https://paystack.com/docs/payments/verify-payments/,
+ * plus `reversal-pending`, which the docs omit but /transaction/verify returns
+ * once a refund has started (seen on the test account, 19 Nov 2026).
+ * A reversed transaction was paid: Paystack reports `reversed` and
+ * `reversal-pending` after partial refunds too, and those refunds are tracked
+ * on their own. `getPaymentStatus` refuses only one that has been refunded in
+ * full, so a late webhook retry cannot create an order for money already
+ * returned.
+ * `abandoned` is not final: the customer may still complete the payment.
+ */
+const TRANSACTION_STATUS: Record<string, "pending" | "succeeded" | "failed"> = {
+	success: "succeeded",
+	reversed: "succeeded",
+	"reversal-pending": "succeeded",
+	failed: "failed",
+	abandoned: "pending",
+	ongoing: "pending",
+	pending: "pending",
+	processing: "pending",
+	queued: "pending",
+};
+
+/** Refund statuses from https://paystack.com/docs/payments/refunds/. */
+const REFUND_STATUS: Record<string, RefundResult["status"]> = {
+	pending: "pending",
+	processing: "pending",
+	"needs-attention": "pending",
+	processed: "succeeded",
+	failed: "failed",
+};
+
+/**
+ * Paystack keeps no idempotency key for refunds, and assigns its own refund
+ * reference. `merchant_note` is the only field that keeps ours, so the request
+ * id goes there in a form that can be read back exactly.
+ */
+const REFUND_REQUEST_ID = /^[^\s()]+$/;
+// Anchored at the end, so text in `reason` cannot pose as the tag.
+const NOTE_REQUEST_ID = /\(refundRequestId=([^\s()]+)\)\s*$/;
+
+function merchantNoteFor(refundRequestId: string, reason?: string): string {
+	const tag = `(refundRequestId=${refundRequestId})`;
+	const text = reason?.replace(/[()]/g, "").trim();
+	return text ? `${text} ${tag}` : tag;
+}
+
+const REVERSED = new Set(["reversed", "reversal-pending"]);
+
+const REFUND_PAGE_SIZE = 100;
+const MAX_REFUND_PAGES = 20;
+
+/**
+ * Find a refund on this transaction already made for `refundRequestId`.
+ * Refunds are listed by the numeric transaction id: filtering by reference
+ * silently returns nothing. A failed refund does not count, so it can be
+ * retried. The earliest match wins.
+ */
+async function findRefundForRequest(
+	ctx: PaymentProviderRuntimeContext,
+	client: PaystackClientOptions,
+	transactionRef: string,
+	refundRequestId: string,
+): Promise<PaystackRefundData | undefined> {
+	const transaction = await call<PaystackVerifyData>(ctx, {
+		client,
+		method: "GET",
+		path: `/transaction/verify/${encodeURIComponent(transactionRef)}`,
+	});
+	if (!Number.isSafeInteger(transaction.id)) {
+		throw new Error("Paystack verify returned no numeric transaction id; refusing to refund blind");
+	}
+
+	const matches: PaystackRefundData[] = [];
+	for (let page = 1, pageCount = 1; page <= pageCount; page += 1) {
+		if (page > MAX_REFUND_PAGES) {
+			throw new Error(
+				`Paystack lists more than ${MAX_REFUND_PAGES} pages of refunds for one transaction`,
+			);
+		}
+		const result = await listRefundPage(ctx, client, transaction.id, page);
+		for (const refund of result.data) {
+			const tagged = NOTE_REQUEST_ID.exec(refund.merchant_note ?? "")?.[1];
+			if (tagged === refundRequestId && refund.status !== "failed") matches.push(refund);
+		}
+		pageCount = result.pageCount;
+	}
+
+	matches.sort((a, b) => (a.createdAt ?? "").localeCompare(b.createdAt ?? "") || a.id - b.id);
+	return matches[0];
+}
+
+/** Sum of a transaction's refunds that have not failed, in minor units. */
+async function refundedTotal(
+	ctx: PaymentProviderRuntimeContext,
+	client: PaystackClientOptions,
+	transactionId: number,
+): Promise<number> {
+	let total = 0;
+	for (let page = 1, pageCount = 1; page <= pageCount; page += 1) {
+		if (page > MAX_REFUND_PAGES) {
+			throw new Error(
+				`Paystack lists more than ${MAX_REFUND_PAGES} pages of refunds for one transaction`,
+			);
+		}
+		const result = await listRefundPage(ctx, client, transactionId, page);
+		for (const refund of result.data) {
+			if (refund.status !== "failed" && typeof refund.amount === "number") total += refund.amount;
+		}
+		pageCount = result.pageCount;
+	}
+	return total;
+}
+
+async function listRefundPage(
+	ctx: PaymentProviderRuntimeContext,
+	client: PaystackClientOptions,
+	transactionId: number,
+	page: number,
+): Promise<PaystackRefundPage> {
+	const query = new URLSearchParams({
+		transaction: String(transactionId),
+		perPage: String(REFUND_PAGE_SIZE),
+		page: String(page),
+	});
+	const result = await callEnvelope<PaystackRefundData[]>(ctx, {
+		client,
+		method: "GET",
+		path: `/refund?${query}`,
+	});
+	if (!Array.isArray(result.data)) {
+		throw new Error("Paystack refund list returned no data array");
+	}
+	const pageCount = result.meta?.pageCount;
+	return {
+		data: result.data,
+		pageCount: typeof pageCount === "number" ? pageCount : 1,
+	};
+}
+
+const SECRET_KEY = /^sk_(test|live)_/;
+
+/**
+ * Pick the header and the secret to verify it with. `Paystack-Signature` is
+ * keyed with the `whsec_` signing secret; `x-paystack-signature` with the
+ * `sk_` secret key, which may be saved as the webhook secret or as the API
+ * key. Paystack can send either or both: a real test-mode run delivered only
+ * `x-paystack-signature` on an account that had a `whsec_` secret.
+ *
+ * When `Paystack-Signature` is present and a `whsec_` secret is saved, it
+ * decides alone, so a replay outside its 300-second window cannot pass on
+ * the window-less legacy header sent alongside it.
+ */
+function signatureToVerify(input: VerifyWebhookInput): { header: string; secret: string } {
+	const current = input.headers?.get("paystack-signature") ?? null;
+	const legacy = input.headers?.get("x-paystack-signature") ?? null;
+	const saved = [input.secret, input.credentials?.webhookSecret, input.credentials?.secretKey];
+	const whsec = saved.find((s) => s?.startsWith("whsec_"));
+	const skKey = saved.find((s) => s !== undefined && SECRET_KEY.test(s));
+
+	if (current && whsec) return { header: current, secret: whsec };
+	if (legacy && skKey) return { header: legacy, secret: skKey };
+	// Nothing pairs up: verify what core routed on with the webhook secret,
+	// which gives the merchant the precise reason it fails.
+	return { header: input.signatureHeader, secret: input.secret };
+}
+
+interface PaystackRefundWebhookData {
+	id?: number | string;
+	status?: string;
+	transaction_reference?: string;
+	refund_reference?: string;
+}
+
+/** Refund webhooks, from https://paystack.com/docs/payments/refunds/. */
+const REFUND_EVENT_STATUS: Record<string, "pending" | "succeeded" | "failed"> = {
+	"refund.pending": "pending",
+	"refund.processing": "pending",
+	"refund.needs-attention": "pending",
+	"refund.processed": "succeeded",
+	"refund.failed": "failed",
+};
+
+/**
+ * Report a refund's new status by the numeric refund id that `refund()`
+ * returned. Paystack's documented sample shows only `refund_reference`, but
+ * real deliveries carry `id` (a string such as "19244346") with a null
+ * `refund_reference`. Without an id the event is left unhandled rather than
+ * matched by guesswork.
+ */
+function refundEvent(
+	eventName: string,
+	data: PaystackRefundWebhookData | undefined,
+	raw: unknown,
+): NormalizedPaymentEvent {
+	const status = REFUND_EVENT_STATUS[eventName];
+	const id = data?.id;
+	if (!status || (typeof id !== "number" && typeof id !== "string") || String(id) === "") {
+		return { type: "unhandled", providerEventType: eventName, raw };
+	}
+	return {
+		type: "refund.updated",
+		providerId: "paystack",
+		// Paystack sends no event id, so the event name plus the refund id
+		// stands in for one. Core records it before the handler runs, so a
+		// repeat or overlapping delivery of the same status is skipped instead
+		// of reversing a failed refund twice. Each status keeps its own id, so
+		// `refund.pending` never blocks the later `refund.failed`.
+		providerEventId: `${eventName}:${String(id)}`,
+		providerRefundId: String(id),
+		status,
+		...(data?.transaction_reference ? { paymentReference: data.transaction_reference } : {}),
+		raw,
+	};
+}
+
+/**
+ * A vendor split Paystack can't take. Core recognises the `code` and tells
+ * the shopper with a 409 (a core without that check answers 500, as before).
+ * Defined here rather than imported so the package still loads on core 0.6.
+ */
+class SplitNotPossibleError extends Error {
+	readonly code = "split_not_possible";
+
+	constructor(message: string) {
+		super(message);
+		this.name = "SplitNotPossibleError";
+	}
+}
+
+/**
+ * Paystack's answer when the shop's share of a split can't cover the fee it
+ * bears: a 400 `invalid_params` saying the merchant share would go below zero.
+ */
+function isMerchantShareRefusal(err: unknown): err is PaystackApiError {
+	return (
+		err instanceof PaystackApiError &&
+		err.status === 400 &&
+		/merchant share/i.test(String(err.body.message ?? err.message))
+	);
+}
+
+/**
+ * Core's allocations are exact minor-unit shares, so they become a flat
+ * split passed with this one payment: each vendor's subaccount gets its
+ * share, and the shop keeps the rest and pays Paystack's fee
+ * (`bearer_type: "account"`), as with Stripe Connect. Validated first: a
+ * bad share must fail checkout rather than settle everything to the shop.
+ */
+function splitFor(input: InitCheckoutInput):
+	| {
+			type: "flat";
+			bearer_type: "account";
+			subaccounts: Array<{ subaccount: string; share: number }>;
+	  }
+	| undefined {
+	if (!input.allocations || input.allocations.length === 0) return undefined;
+	let total = 0;
+	const subaccounts = input.allocations.map((allocation) => {
+		const subaccount = allocation.accountReference?.trim();
+		if (!subaccount) {
+			throw new SplitNotPossibleError(
+				`Vendor ${allocation.vendorId} has no Paystack subaccount code`,
+			);
+		}
+		if (!Number.isSafeInteger(allocation.amountMinor) || allocation.amountMinor <= 0) {
+			throw new SplitNotPossibleError(
+				`Vendor ${allocation.vendorId}'s split amount must be a positive integer in minor units`,
+			);
+		}
+		total += allocation.amountMinor;
+		if (!Number.isSafeInteger(total)) {
+			throw new SplitNotPossibleError("Split allocations exceed the safe integer range");
+		}
+		return { subaccount, share: allocation.amountMinor };
+	});
+	if (total > input.amount) {
+		throw new SplitNotPossibleError(
+			`Split allocations (${total}) exceed the checkout amount (${input.amount})`,
+		);
+	}
+	// The shop's account bears Paystack's fee, so it must keep part of the payment.
+	if (total === input.amount) {
+		throw new SplitNotPossibleError(
+			`Split allocations take the whole checkout amount (${input.amount}), leaving the shop nothing to pay Paystack's fee from`,
+		);
+	}
+	return { type: "flat", bearer_type: "account", subaccounts };
+}
+
+/** What each party was paid, from `charge.success` `split.shares`. */
+function splitSettlementFrom(
+	split: PaystackWebhookEvent["data"]["split"],
+	currency: string,
+):
+	| {
+			allocations: Array<{ accountReference: string; amountMinor: number }>;
+			platformRemainderMinor?: number;
+			providerFeeMinor?: number;
+			currency: string;
+			raw: unknown;
+	  }
+	| undefined {
+	const shares = split?.shares;
+	if (!shares || !Array.isArray(shares.subaccounts)) return undefined;
+	const allocations = shares.subaccounts
+		.filter(
+			(s): s is { amount: number; subaccount_code: string } =>
+				typeof s?.subaccount_code === "string" &&
+				s.subaccount_code !== "" &&
+				Number.isSafeInteger(s.amount),
+		)
+		.map((s) => ({ accountReference: s.subaccount_code, amountMinor: s.amount }));
+	if (allocations.length === 0) return undefined;
+	return {
+		allocations,
+		...(Number.isSafeInteger(shares.integration)
+			? { platformRemainderMinor: shares.integration as number }
+			: {}),
+		...(Number.isSafeInteger(shares.paystack)
+			? { providerFeeMinor: shares.paystack as number }
+			: {}),
+		currency,
+		raw: split,
+	};
+}
+
+interface PaystackBankRow {
+	code?: string;
+	name?: string;
+	active?: boolean;
+}
+
+interface PaystackBankPage {
+	data: PaystackBankRow[];
+	meta?: Record<string, unknown>;
+}
+
+interface PaystackSubaccountRow {
+	subaccount_code: string;
+	business_name?: string;
+	settlement_bank?: string;
+	account_number?: string;
+	is_verified?: boolean;
+	active?: number | boolean;
+}
+
+/** Pages of 100 searched for an existing subaccount: up to 2,000 subaccounts. */
+const SUBACCOUNT_SEARCH_PAGES = 20;
+
+/**
+ * The active subaccount already set up for this account number and business
+ * name, if any. Paystack's list can't filter by account, so this pages
+ * through it. A failed look-up returns undefined: setup goes ahead, as a
+ * duplicate subaccount settles to the same account and does no harm.
+ */
+async function findExistingSubaccount(
+	ctx: PaymentProviderRuntimeContext,
+	credentials: PaymentProviderCredentials,
+	accountNumber: string,
+	businessName: string,
+): Promise<PaystackSubaccountRow | undefined> {
+	const client = toPaystackClient(credentials);
+	const name = businessName.toLowerCase();
+	try {
+		for (let page = 1; page <= SUBACCOUNT_SEARCH_PAGES; page++) {
+			const res = await callEnvelope<PaystackSubaccountRow[]>(ctx, {
+				client,
+				method: "GET",
+				path: `/subaccount?perPage=100&page=${page}`,
+			});
+			const rows = Array.isArray(res.data) ? res.data : [];
+			const match = rows.find(
+				(row) =>
+					row.account_number === accountNumber &&
+					row.business_name?.trim().toLowerCase() === name &&
+					row.active !== 0 &&
+					row.active !== false &&
+					Boolean(row.subaccount_code?.trim()),
+			);
+			if (match) return match;
+			const pageCount = Number(res.meta?.pageCount);
+			if (rows.length < 100 || !Number.isFinite(pageCount) || page >= pageCount) return undefined;
+		}
+	} catch (err) {
+		ctx.log.warn("Could not check Paystack for an existing subaccount; creating one", {
+			error: err instanceof Error ? err.message : String(err),
+		});
+	}
+	return undefined;
+}
+
+/** Paystack's `country` filter for the bank list, by ISO-2 code. */
+const PAYSTACK_COUNTRY: Record<string, string> = {
+	GH: "ghana",
+	KE: "kenya",
+	NG: "nigeria",
+	ZA: "south africa",
+};
+
+/** Each payout country's own currency, for the mobile-money list. */
+const COUNTRY_CURRENCY: Record<string, string> = { GH: "GHS", KE: "KES", NG: "NGN", ZA: "ZAR" };
+
+/** The country a Paystack account is in, from its balance currencies. */
+const CURRENCY_COUNTRY: Record<string, string> = { GHS: "GH", KES: "KE", NGN: "NG", ZAR: "ZA" };
+
+/**
+ * Countries this Paystack account can pay vendors in. Subaccounts must be in
+ * the account's own country, so a Kenyan shop pays Kenyan banks and mobile
+ * money only. Worked out from the account's balance currencies (USD is
+ * ignored; Kenyan and Nigerian accounts can hold it too). Returns `null`
+ * when the key may not read the balance (a restricted key, say), and the
+ * caller then doesn't restrict: Paystack still refuses a wrong-country
+ * subaccount itself.
+ */
+async function accountPayoutCountries(
+	ctx: PaymentProviderRuntimeContext,
+	credentials: PaymentProviderCredentials,
+): Promise<string[] | null> {
+	try {
+		const balances = await call<Array<{ currency?: string }>>(ctx, {
+			client: toPaystackClient(credentials),
+			method: "GET",
+			path: "/balance",
+		});
+		const countries = new Set<string>();
+		for (const row of Array.isArray(balances) ? balances : []) {
+			const country = CURRENCY_COUNTRY[row?.currency?.toUpperCase() ?? ""];
+			if (country) countries.add(country);
+		}
+		return countries.size > 0 ? Array.from(countries) : null;
+	} catch {
+		return null;
+	}
+}
+
+const COUNTRY_NAME: Record<string, string> = {
+	GH: "Ghana",
+	KE: "Kenya",
+	NG: "Nigeria",
+	ZA: "South Africa",
+};
+
+async function assertPayoutCountry(
+	ctx: PaymentProviderRuntimeContext,
+	iso: string,
+	credentials: PaymentProviderCredentials,
+): Promise<void> {
+	const allowed = await accountPayoutCountries(ctx, credentials);
+	if (allowed && !allowed.includes(iso)) {
+		const names = allowed.map((c) => COUNTRY_NAME[c] ?? c).join(", ");
+		throw new Error(
+			`This Paystack account pays vendors in ${names} only. Choose ${allowed.join(" or ")} as the vendor's country.`,
+		);
+	}
+}
+
+/** Dialling codes of the countries a Paystack account can be in. */
+const DIALLING_CODES = ["254", "233", "234", "27"];
+
+/**
+ * Paystack wants account and mobile numbers as digits only, and a mobile
+ * number in its local form (0724…, not +254 724…). Vendors often type the
+ * international form, so spaces and dashes are dropped and a leading
+ * +<dialling code> becomes 0.
+ */
+function payoutAccountNumber(raw: string | undefined): string {
+	const compact = (raw ?? "").trim().replace(/[\s-]/g, "");
+	if (!compact.startsWith("+")) return compact;
+	const digits = compact.slice(1);
+	const code = DIALLING_CODES.find((c) => digits.startsWith(c));
+	return code ? `0${digits.slice(code.length)}` : digits;
+}
+
+function lastFour(accountNumber: string): string {
+	return `****${accountNumber.slice(-4)}`;
+}
+
+export const paystackPaymentProvider: PaymentProvider = {
+	id: "paystack",
+	label: "Paystack",
+	capabilities: {
+		// Core works out the discount and sends Paystack the cart total after
+		// it, so Paystack charges the right amount without its own coupons.
+		coupons: true,
+		connect: false,
+		subscriptions: false,
+		splits: true,
+	},
+
+	logo: PAYSTACK_LOGO,
+	description: "Card and M-Pesa payments for African shoppers, settled in your local currency.",
+	// Hosted page, or the Popup over the store's checkout (./checkout-client).
+	checkoutStyles: ["hosted", "on_page"],
+
+	// Paystack's API look-up (/bank/resolve) only covers Nigeria and Ghana.
+	// In Kenya and South Africa a vendor's payout account is created
+	// without a confirmed name and saved unverified.
+	payoutVerificationCountries: ["NG", "GH"],
+
+	// Current scheme first; see ./webhook-verify for both.
+	webhookHeaders: ["paystack-signature", "x-paystack-signature"],
+
+	credentialFields: {
+		secretKey: {
+			label: "Paystack secret or restricted key",
+			prefixes: ["sk_test_", "sk_live_", "rk_test_", "rk_live_"],
+			help: "Best: a restricted key with transactions:write and disputes_refunds:write only.",
+		},
+		webhookSecret: {
+			label: "Paystack webhook signing secret",
+			prefixes: ["whsec_", "sk_test_", "sk_live_"],
+			help: "The whsec_ signing secret from Developers → API configuration, or your sk_ secret key. Webhooks Paystack signs with the secret key are checked with the sk_ key from either field.",
+		},
+	},
+
+	supportsCurrency(currency: string): boolean {
+		if (!currency || typeof currency !== "string") return false;
+		return SUPPORTED_CURRENCIES.has(currency.trim().toUpperCase());
+	},
+
+	async initCheckout(
+		ctx: PaymentProviderRuntimeContext,
+		input: InitCheckoutInput,
+		credentials: PaymentProviderCredentials,
+	): Promise<InitCheckoutResult> {
+		const email = input.customer.email?.trim();
+		if (!email) {
+			throw new Error("Paystack requires customer email to initialize checkout");
+		}
+		if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+			throw new Error("Paystack requires a valid customer email to initialize checkout");
+		}
+
+		const currency = input.currency.trim().toUpperCase();
+		if (!SUPPORTED_CURRENCIES.has(currency)) {
+			throw new CurrencyNotSupportedError(currency);
+		}
+		if (input.mode === "subscription") {
+			throw new Error("Paystack provider does not support subscription checkout");
+		}
+
+		const client = toPaystackClient(credentials);
+		const channels = mapChannels(input.preferredChannels);
+		const split = splitFor(input);
+		const checkoutRef = paystackReferenceFor(input.orderDraftId);
+
+		let data: PaystackInitializeData;
+		try {
+			data = await call<PaystackInitializeData>(ctx, {
+				client,
+				path: "/transaction/initialize",
+				body: {
+					email,
+					amount: input.amount,
+					currency,
+					reference: checkoutRef,
+					callback_url: paystackCallbackUrl(input.successUrl),
+					metadata: {
+						...input.metadata,
+						orderDraftId: input.orderDraftId,
+					},
+					...(channels ? { channels } : {}),
+					...(split ? { split } : {}),
+				},
+			});
+		} catch (err) {
+			// An account not enabled for the currency (Paystack answers 403
+			// `unsupported_currency`). Core turns this into a clear message.
+			if (err instanceof PaystackApiError && err.body.code === "unsupported_currency") {
+				throw new CurrencyNotSupportedError(currency);
+			}
+			// The shop's share is smaller than Paystack's fee, which it bears.
+			// Paystack refuses the split before any money moves.
+			if (split && isMerchantShareRefusal(err)) {
+				throw new SplitNotPossibleError(
+					`Paystack refused the split: the shop's share is smaller than Paystack's fee (${err.message})`,
+				);
+			}
+			throw err;
+		}
+
+		if (input.checkoutStyle === "on_page") {
+			return {
+				kind: "on_page",
+				checkoutReference: data.reference,
+				client: { accessCode: data.access_code },
+			};
+		}
+		return {
+			kind: "redirect",
+			redirectUrl: data.authorization_url,
+			checkoutReference: data.reference,
+		};
+	},
+
+	async verifyWebhook(input: VerifyWebhookInput): Promise<VerifyWebhookResult> {
+		const { header, secret } = signatureToVerify(input);
+		const result = await verifyPaystackSignature({
+			payload: input.rawBody,
+			signatureHeader: header,
+			secret,
+		});
+		return { ok: result.ok, reason: result.reason };
+	},
+
+	parseWebhookEvent(rawBody: string): NormalizedPaymentEvent {
+		let event: PaystackWebhookEvent;
+		try {
+			event = JSON.parse(rawBody);
+		} catch {
+			return {
+				type: "unhandled",
+				providerEventType: "unparseable",
+				raw: rawBody,
+			};
+		}
+
+		if (!event || typeof event !== "object" || !event.event) {
+			return {
+				type: "unhandled",
+				providerEventType: "malformed",
+				raw: event,
+			};
+		}
+
+		if (event.event.startsWith("refund.")) {
+			return refundEvent(event.event, event.data as unknown as PaystackRefundWebhookData, event);
+		}
+
+		// Paystack documents `charge.success` for completed payments. It has no
+		// `charge.failed` webhook, so failures are left to the draft expiring.
+		if (event.event === "charge.success") {
+			const d = event.data;
+			const metaDraftId = metadataOf(d?.metadata)?.orderDraftId;
+			const orderDraftId =
+				typeof metaDraftId === "string" && metaDraftId
+					? metaDraftId
+					: draftIdFromReference(d?.reference ?? "");
+			if (!orderDraftId || !d.reference || !d.currency || typeof d.amount !== "number") {
+				return {
+					type: "unhandled",
+					providerEventType: event.event,
+					raw: event,
+				};
+			}
+
+			const customerName = [d.customer?.first_name, d.customer?.last_name]
+				.filter(Boolean)
+				.join(" ");
+
+			const rawChannel = d.channel ?? d.authorization?.channel;
+			const displayChannel =
+				rawChannel === "mobile_money" ? "M-Pesa" : rawChannel === "card" ? "Card" : rawChannel;
+			const splitSettlement = splitSettlementFrom(d.split, d.currency.toUpperCase());
+
+			return {
+				type: "charge.succeeded",
+				orderDraftId,
+				providerId: "paystack",
+				// The reference, not the numeric id: core passes paymentReference
+				// to getPaymentStatus, and /transaction/verify accepts only the
+				// reference. /refund accepts either.
+				checkoutReference: d.reference,
+				paymentReference: d.reference,
+				// Paystack webhooks carry no event id (`data.id` is the transaction),
+				// so the reference stands in for one. Core records it before the
+				// handler runs, so two overlapping deliveries never both run it.
+				// When confirming with Paystack fails, core releases the record, so
+				// Paystack's retry still creates the order. Other failures keep it,
+				// as they do for Stripe.
+				providerEventId: `charge.success:${d.reference}`,
+				amount: d.amount,
+				currency: d.currency.toUpperCase(),
+				customer: {
+					email: d.customer?.email ?? "",
+					...(customerName ? { name: customerName } : {}),
+					...(d.customer?.phone ? { phone: d.customer.phone } : {}),
+				},
+				...(displayChannel ? { channel: displayChannel } : {}),
+				...(splitSettlement ? { splitSettlement } : {}),
+				raw: event,
+			};
+		}
+
+		return {
+			type: "unhandled",
+			providerEventType: event.event,
+			raw: event,
+		};
+	},
+
+	/**
+	 * Verifies a reference that can't exist. Paystack answers
+	 * `transaction_not_found` only for a key it accepts that can read
+	 * transactions, which checkout needs; nothing is created.
+	 */
+	async checkConnection(
+		ctx: PaymentProviderRuntimeContext,
+		credentials: PaymentProviderCredentials,
+	): Promise<ConnectionCheckResult> {
+		const mode: ConnectionCheckResult["mode"] = /^(sk|rk)_live_/.test(credentials.secretKey)
+			? "live"
+			: /^(sk|rk)_test_/.test(credentials.secretKey)
+				? "test"
+				: undefined;
+		const modeResult = mode ? { mode } : {};
+		try {
+			await call(ctx, {
+				client: toPaystackClient(credentials),
+				method: "GET",
+				path: "/transaction/verify/dashcommerce-connection-check",
+			});
+		} catch (err) {
+			if (!(err instanceof PaystackApiError)) throw err;
+			if (err.body.code === "transaction_not_found") {
+				return {
+					ok: true,
+					...modeResult,
+					message: `Connected${mode ? ` in ${mode} mode` : ""}. The key can read transactions.`,
+				};
+			}
+			if (err.status === 401 || err.status === 403) {
+				return { ok: false, ...modeResult, message: `Paystack refused the key: ${err.message}` };
+			}
+			return {
+				ok: false,
+				...modeResult,
+				message: `Paystack answered ${err.status}: ${err.message}`,
+			};
+		}
+		return { ok: true, ...modeResult, message: `Connected${mode ? ` in ${mode} mode` : ""}.` };
+	},
+
+	async getPaymentStatus(
+		ctx: PaymentProviderRuntimeContext,
+		paymentOrCheckoutReference: string,
+		credentials: PaymentProviderCredentials,
+	): Promise<{
+		status: "pending" | "succeeded" | "failed";
+		paymentReference?: string;
+		amount?: number;
+		currency?: string;
+		reason?: string;
+	}> {
+		const client = toPaystackClient(credentials);
+		if (!paymentOrCheckoutReference) {
+			return {
+				status: "failed",
+				reason: "No reference provided for payment status lookup",
+			};
+		}
+
+		const data = await call<PaystackVerifyData>(ctx, {
+			client,
+			method: "GET",
+			path: `/transaction/verify/${encodeURIComponent(paymentOrCheckoutReference)}`,
+		});
+
+		const status = TRANSACTION_STATUS[data.status];
+		if (REVERSED.has(data.status) && Number.isSafeInteger(data.id)) {
+			const refunded = await refundedTotal(ctx, client, data.id);
+			if (refunded >= data.amount) {
+				return {
+					status: "failed",
+					paymentReference: data.reference,
+					amount: data.amount,
+					currency: data.currency?.toUpperCase(),
+					reason: `Payment was refunded in full at Paystack (${refunded} of ${data.amount})`,
+				};
+			}
+		}
+		return {
+			status: status ?? "pending",
+			paymentReference: data.reference,
+			amount: data.amount,
+			currency: data.currency?.toUpperCase(),
+			reason: status ? data.gateway_response : `Unrecognised Paystack status: ${data.status}`,
+		};
+	},
+
+	async refund(
+		ctx: PaymentProviderRuntimeContext,
+		input: CreateRefundInput,
+		credentials: PaymentProviderCredentials,
+	): Promise<RefundResult> {
+		if (!input.refundRequestId || !input.refundRequestId.trim()) {
+			throw new Error(
+				"Paystack refund requires a non-empty refundRequestId for operation idempotency",
+			);
+		}
+
+		if (!REFUND_REQUEST_ID.test(input.refundRequestId)) {
+			throw new Error(
+				"Paystack refund needs a refundRequestId without spaces or brackets, so the merchant note can carry it",
+			);
+		}
+
+		const client = toPaystackClient(credentials);
+		const transactionRef = input.paymentReference;
+		if (!transactionRef) {
+			throw new Error("Paystack refund requires paymentReference");
+		}
+
+		// Paystack accepts an identical second refund as a new one (tested on
+		// 19 Nov 2026), so a retry with the same refundRequestId must find the
+		// first refund rather than create another.
+		const existing = await findRefundForRequest(ctx, client, transactionRef, input.refundRequestId);
+		const data =
+			existing ??
+			(await call<PaystackRefundData>(ctx, {
+				client,
+				path: "/refund",
+				body: {
+					transaction: transactionRef,
+					...(input.amount !== undefined ? { amount: input.amount } : {}),
+					currency: input.currency.toUpperCase(),
+					merchant_note: merchantNoteFor(input.refundRequestId, input.reason),
+				},
+			}));
+
+		return {
+			providerRefundId: String(data.id),
+			refundRequestId: input.refundRequestId,
+			status: REFUND_STATUS[data.status] ?? "pending",
+			amount: data.amount,
+			currency: (data.currency ?? input.currency).toUpperCase(),
+		};
+	},
+
+	/**
+	 * Banks and mobile money a vendor can be paid out to, in the account's own
+	 * country only. Mobile money is whatever Paystack lists for that country:
+	 * M-PESA, Airtel and Telkom in Kenya; MTN, AirtelTigo and Vodafone in Ghana.
+	 */
+	async listPayoutBanks(
+		ctx: PaymentProviderRuntimeContext,
+		country: string,
+		credentials: PaymentProviderCredentials,
+	): Promise<PaymentProviderBank[]> {
+		const iso = country?.trim().toUpperCase();
+		const paystackCountry = PAYSTACK_COUNTRY[iso];
+		if (!paystackCountry) {
+			throw new Error(
+				`Paystack pays out to banks in ${Object.keys(PAYSTACK_COUNTRY).join(", ")} only`,
+			);
+		}
+		await assertPayoutCountry(ctx, iso, credentials);
+		const client = toPaystackClient(credentials);
+		const lists = [
+			`country=${encodeURIComponent(paystackCountry)}`,
+			`currency=${COUNTRY_CURRENCY[iso]}&type=mobile_money`,
+		];
+		const banks = new Map<string, PaymentProviderBank>();
+		for (const filter of lists) {
+			let next: string | null = null;
+			do {
+				const page: PaystackBankPage = await callEnvelope<PaystackBankRow[]>(ctx, {
+					client,
+					method: "GET",
+					path: `/bank?${filter}&perPage=100&use_cursor=true${next ? `&next=${encodeURIComponent(next)}` : ""}`,
+				});
+				for (const bank of page.data ?? []) {
+					const code = bank?.code?.trim();
+					const name = bank?.name?.trim();
+					if (code && name && bank.active !== false && !banks.has(code)) {
+						banks.set(code, { code, name });
+					}
+				}
+				const cursor: unknown = page.meta?.next;
+				next = typeof cursor === "string" && cursor !== "" ? cursor : null;
+			} while (next);
+		}
+		return Array.from(banks.values());
+	},
+
+	async resolvePayoutAccount(
+		ctx: PaymentProviderRuntimeContext,
+		input: ResolvePayoutAccountInput,
+		credentials: PaymentProviderCredentials,
+	): Promise<{ accountName: string }> {
+		const accountNumber = payoutAccountNumber(input.accountNumber);
+		const bankCode = input.bankCode?.trim();
+		if (!accountNumber || !bankCode) {
+			throw new Error("Paystack account lookup needs an account number and a bank");
+		}
+		const data = await call<{ account_name?: string }>(ctx, {
+			client: toPaystackClient(credentials),
+			method: "GET",
+			path: `/bank/resolve?account_number=${encodeURIComponent(accountNumber)}&bank_code=${encodeURIComponent(bankCode)}`,
+		});
+		const accountName = data?.account_name?.trim();
+		if (!accountName) {
+			throw new Error("Paystack returned no account name for that account");
+		}
+		return { accountName };
+	},
+
+	/**
+	 * A Paystack subaccount for the vendor. Its `percentage_charge` is only
+	 * the default for payments without a split; DashCommerce sends each
+	 * vendor's exact share with every payment.
+	 */
+	async createPayoutAccount(
+		ctx: PaymentProviderRuntimeContext,
+		input: CreatePayoutAccountInput,
+		credentials: PaymentProviderCredentials,
+	): Promise<CreatedPayoutAccount> {
+		const accountNumber = payoutAccountNumber(input.accountNumber);
+		const bankCode = input.bankCode?.trim();
+		const businessName = input.businessName?.trim();
+		const businessEmail = input.businessEmail?.trim();
+		const businessMobile = input.businessMobile?.trim();
+		if (!accountNumber || !bankCode || !businessName) {
+			throw new Error(
+				"Paystack subaccount creation needs the account number, bank and business name",
+			);
+		}
+		if ((input.splitType ?? "percentage") !== "percentage") {
+			throw new Error(
+				"Paystack subaccounts take a percentage default. Choose a percentage split for Paystack.",
+			);
+		}
+		const fraction = input.splitValue ?? 0.1;
+		if (!Number.isFinite(fraction) || fraction < 0 || fraction > 1) {
+			throw new Error("The percentage split is a decimal from 0 to 1");
+		}
+		const country = input.country?.trim().toUpperCase();
+		if (country) await assertPayoutCountry(ctx, country, credentials);
+
+		// Paystack accepts a second subaccount for the same bank account, so a
+		// retry after a timeout or a failed save would create a duplicate.
+		// Reuse the one already there instead.
+		const existing = await findExistingSubaccount(ctx, credentials, accountNumber, businessName);
+		if (existing) {
+			return {
+				accountReference: existing.subaccount_code,
+				accountName: existing.business_name?.trim() || businessName,
+				...(existing.settlement_bank ? { bankName: existing.settlement_bank } : {}),
+				bankCode,
+				...(country ? { country } : {}),
+				maskedAccountNumber: lastFour(accountNumber),
+				...(typeof existing.is_verified === "boolean" ? { verified: existing.is_verified } : {}),
+			};
+		}
+
+		const data = await call<{
+			subaccount_code?: string;
+			account_name?: string;
+			settlement_bank?: string;
+			account_number?: string;
+			/** Paystack creates subaccounts unverified, then verifies them later. */
+			is_verified?: boolean;
+		}>(ctx, {
+			client: toPaystackClient(credentials),
+			path: "/subaccount",
+			body: {
+				business_name: businessName,
+				settlement_bank: bankCode,
+				account_number: accountNumber,
+				percentage_charge: Math.round(fraction * 10000) / 100,
+				...(businessEmail ? { primary_contact_email: businessEmail } : {}),
+				...(businessMobile ? { primary_contact_phone: businessMobile } : {}),
+				...(input.businessContact ? { primary_contact_name: input.businessContact } : {}),
+				...(input.metadata ? { metadata: JSON.stringify(input.metadata) } : {}),
+			},
+		});
+
+		const accountReference = data?.subaccount_code?.trim();
+		if (!accountReference) {
+			throw new Error("Paystack returned no subaccount code");
+		}
+		return {
+			accountReference,
+			accountName: data.account_name?.trim() || businessName,
+			...(data.settlement_bank ? { bankName: data.settlement_bank } : {}),
+			bankCode,
+			...(input.country ? { country: input.country.trim().toUpperCase() } : {}),
+			maskedAccountNumber: lastFour(accountNumber),
+			// Usable at once; core shows "unverified" until Paystack verifies it.
+			...(typeof data.is_verified === "boolean" ? { verified: data.is_verified } : {}),
+		};
+	},
+
+	formatAmount(amount: number, currency: string): string {
+		const major = (amount / 100).toFixed(2);
+		return `${currency.toUpperCase()} ${major}`;
+	},
+};

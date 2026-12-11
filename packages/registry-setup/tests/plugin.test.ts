@@ -50,13 +50,17 @@ describe("setup page", () => {
 		expect(text).toContain("npm install @dashcommerce/core");
 		expect(text).toContain("npm create @dashcommerce@latest");
 		expect(text).toContain("plugins: [dashcommerce()]");
-		expect(text).toContain("emdash@1.5.0.patch");
+		expect(text).toContain("emdash@1.7.1.patch");
 		expect(text).toContain("https://demo.dashcommerce.dev");
 		expect(text).toContain("https://dashcommerce.dev/docs");
 		expect(text).toContain("https://github.com/emdashCommerce/dashcommerce");
 		expect(text).toContain("DashCommerce Lite");
 		expect(text).toContain("dashcommerce-lite");
 		expect(text).toContain("Don't install Lite alongside core.");
+		expect(text).toContain("npm install @dashcommerce/paystack");
+		expect(text).toContain('import "@dashcommerce/paystack"');
+		expect(text).toContain('allowedHosts: ["api.paystack.co"]');
+		expect(text).toContain("checkout/webhook?provider=paystack");
 		expect(text).not.toMatch(/in progress/i);
 	});
 

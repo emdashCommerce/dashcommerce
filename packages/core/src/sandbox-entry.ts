@@ -64,6 +64,13 @@ const DEFAULT_CAPABILITIES: PluginCapability[] = [
 ];
 const DEFAULT_ALLOWED_HOSTS = ["api.stripe.com", "files.stripe.com"];
 
+/** Declared request policy (EmDash 1.1+). Omitted on routes that use legacy JSON parse. */
+type CommerceRouteRequestDecl = {
+	body: "none" | "json" | "text" | "bytes" | "form-data";
+	maxBytes?: number;
+	headers?: string[];
+};
+
 /**
  * DashCommerce's route handlers are authored in the two-arg convention
  * `(routeCtx, ctx)` — `routeCtx` for request data (`.request`, `.input`) and
@@ -73,6 +80,11 @@ const DEFAULT_ALLOWED_HOSTS = ["api.stripe.com", "files.stripe.com"];
  */
 type CommerceRouteEntry = {
 	public?: boolean;
+	/** EmDash permission a private route needs. Unset means EmDash's `plugins:manage` (Admins). */
+	permission?: string;
+	methods?: Array<"GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE">;
+	request?: CommerceRouteRequestDecl;
+	response?: "json" | "raw";
 	input?: PluginRoute["input"];
 	handler: (routeCtx: RouteContext, ctx: PluginContext) => Promise<unknown>;
 };
@@ -100,7 +112,8 @@ export const ROUTES = {
 /**
  * Adapt the authored two-arg route handlers into emdash's native single-arg
  * `PluginRoute` form. `RouteContext` extends `PluginContext`, so the one
- * `ctx` is passed as both arguments. `public` and `input` pass through.
+ * `ctx` is passed as both arguments. `public`, `input` and `permission` pass
+ * through.
  *
  * Do not default `response: "raw"`. That field does not exist on EmDash 0.37
  * `PluginRoute` (typecheck fails), and on unpatched 1.x it requires
@@ -116,7 +129,11 @@ export function toNativeRoutes(
 			public: route.public,
 			input: route.input,
 			handler: (ctx) => route.handler(ctx, ctx),
-		};
+			...(route.permission ? { permission: route.permission } : {}),
+			...(route.methods ? { methods: route.methods } : {}),
+			...(route.request ? { request: route.request } : {}),
+			...(route.response ? { response: route.response } : {}),
+		} as PluginRoute;
 	}
 	return out;
 }

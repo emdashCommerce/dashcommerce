@@ -24,7 +24,12 @@ import { money, zero } from "../money";
 import {
 	DEFAULT_PAYMENT_PROVIDER_ID,
 	type InitCheckoutInput,
+	type PaymentProviderSplitAllocation,
+	getPaymentProvider,
+	isCurrencyNotSupportedError,
+	isSplitNotPossibleError,
 	loadPaymentProviderCredentials,
+	providerCheckoutStyles,
 	resolveProvider,
 	unsupportedHostedCheckoutFeatures,
 } from "../payment-provider";
@@ -41,9 +46,11 @@ import {
 } from "../stripe/checkout-sessions";
 import type { StripeClientOptions } from "../stripe/client";
 import { createPaymentIntent } from "../stripe/payment-intents";
+import { loadTableTaxResolver } from "../tax/rates";
 import type { CartLineItem, CartState, StockLockEntry } from "../types";
 import { randomId } from "../util/ids";
 import { getPublicSiteUrl } from "../util/site-url";
+import { computeProviderSplit } from "../vendors/provider-split";
 import { computeSplit, connectEnabled } from "../vendors/split";
 import { resolveSessionId } from "./cart";
 
@@ -60,6 +67,7 @@ async function readPricingPolicy(ctx: PluginContext): Promise<PricingPolicy> {
 		taxAppliesToShipping: onShipping,
 	};
 	if (policy.taxMode === "flat") policy.flatTaxPercent = pct;
+	if (policy.taxMode === "table") policy.taxResolver = await loadTableTaxResolver(ctx);
 	return policy;
 }
 
@@ -107,6 +115,10 @@ async function repriceAndCheckStock(ctx: PluginContext, cart: CartState): Promis
 			continue;
 		}
 		const fields = normalizeProductFields(record.data as Record<string, unknown>);
+		if (fields.type === "variable" && !line.variantId) {
+			errors.push({ lineId: line.lineId, productId: line.productId, reason: "variant required" });
+			continue;
+		}
 		const variant = line.variantId ? await getVariant(ctx, line.variantId) : null;
 		if (line.variantId) {
 			if (!isVariantOfProduct(variant, record.id)) {
@@ -206,6 +218,22 @@ async function finalizeCheckoutCart(
 	let next: CartState = { ...cart, items: repricedItems };
 	next = await refreshAppliedCoupons(ctx, next);
 	next = await requoteShipping(ctx, next);
+	return recalculate(next, policy);
+}
+
+/**
+ * What each renewal of a subscription cart charges: the items at full
+ * price, their tax, and the chosen shipping method at its own rate. A
+ * coupon, free shipping included, discounts the first payment only, so
+ * the renewal is the cart without its coupons.
+ */
+async function renewalCartFor(
+	ctx: PluginContext,
+	cart: CartState,
+	policy: PricingPolicy,
+): Promise<CartState> {
+	if (cart.coupons.length === 0) return cart;
+	const next = await requoteShipping(ctx, { ...cart, coupons: [] });
 	return recalculate(next, policy);
 }
 
@@ -407,7 +435,7 @@ export const checkoutRoutes = {
 	 * Pre-conditions the storefront already satisfied before calling:
 	 *   • Cart has at least one item.
 	 *   • Cart has a `shippingAddress` — even a partial one is fine; we
-	 *     only need country + postalCode to have picked a zone. Stripe
+	 *     only need the country to have picked a zone. Stripe
 	 *     collects the full address on its page and the webhook merges
 	 *     it back in via `session.shipping_details`.
 	 *   • Cart has a `shippingMethod` (set via `cart/shipping-method`).
@@ -430,10 +458,14 @@ export const checkoutRoutes = {
 	"checkout/create-session": {
 		public: true,
 		handler: async (routeCtx: RouteContext, _ctx?: PluginContext) => {
+			if (routeCtx.request.method !== "POST") {
+				return new Response(null, { status: 405, headers: { Allow: "POST" } });
+			}
 			const ctx = (_ctx ?? (routeCtx as unknown as PluginContext)) as PluginContext;
 			const input = (routeCtx.input ?? {}) as {
 				notes?: string;
 				customerEmail?: string;
+				providerId?: string;
 			};
 
 			const { sessionId } = resolveSessionId(routeCtx.request);
@@ -445,19 +477,38 @@ export const checkoutRoutes = {
 				});
 			}
 
-			const provider = await resolveProvider(ctx.kv);
+			const requestedProviderId =
+				typeof input.providerId === "string" ? input.providerId.trim() : "";
+			const provider = requestedProviderId
+				? getPaymentProvider(requestedProviderId)
+				: await resolveProvider(ctx.kv);
+			if (!provider) {
+				return Response.json(
+					{ error: "The selected payment provider is unavailable." },
+					{ status: 409 },
+				);
+			}
 			const checkoutMode =
 				(await ctx.kv.get<CheckoutMode>("settings:checkoutMode")) ?? DEFAULT_CHECKOUT_MODE;
-			if (provider.id !== "stripe" && checkoutMode === "embedded") {
+			// For providers other than Stripe, "embedded" means on-page checkout
+			// with that provider. (Stripe's on-page flow is Elements, through
+			// checkout/create-intent; create-session stays hosted for Stripe.)
+			const onPage = provider.id !== "stripe" && checkoutMode === "embedded";
+			if (onPage && !providerCheckoutStyles(provider).includes("on_page")) {
 				return new Response(
 					JSON.stringify({
-						error:
-							"Embedded checkout is Stripe-only. Switch checkoutMode to hosted before using another payment provider so in-flight Stripe PaymentIntents can still complete.",
+						error: `${provider.label} doesn't offer on-page checkout. Set the checkout flow to hosted in DashCommerce settings.`,
 					}),
 					{ status: 409, headers: { "Content-Type": "application/json" } },
 				);
 			}
 			const creds = await loadPaymentProviderCredentials(ctx.kv, provider.id);
+			if (requestedProviderId && (!creds?.secretKey || !creds.webhookSecret)) {
+				return Response.json(
+					{ error: "The selected payment provider is unavailable." },
+					{ status: 409 },
+				);
+			}
 			if (!creds) {
 				const message =
 					provider.id === "stripe"
@@ -477,10 +528,10 @@ export const checkoutRoutes = {
 			// without either — Stripe collects only billing in that case.
 			const hasPhysical = cart.items.some((l) => !l.isDigital);
 			if (hasPhysical) {
-				if (!cart.shippingAddress?.country || !cart.shippingAddress?.postalCode) {
+				if (!cart.shippingAddress?.country) {
 					return new Response(
 						JSON.stringify({
-							error: "Pick a ship-to country and postal code before paying.",
+							error: "Pick a ship-to country before paying.",
 						}),
 						{ status: 409, headers: { "Content-Type": "application/json" } },
 					);
@@ -508,6 +559,20 @@ export const checkoutRoutes = {
 			}
 
 			const policy = await readPricingPolicy(ctx);
+			// Stripe Tax is calculated by Stripe at checkout; core deliberately
+			// returns zero tax for this mode. A provider that does not implement
+			// Stripe's automatic_tax would charge the pre-tax total, so fail
+			// loudly instead of silently undercharging.
+			if (policy.taxMode === "stripe_tax" && provider.id !== "stripe") {
+				return new Response(
+					JSON.stringify({
+						error:
+							"Stripe Tax is only available with Stripe. Set the tax mode to flat or table in Settings → Tax, or switch to Stripe.",
+						code: "stripe_tax_requires_stripe",
+					}),
+					{ status: 409, headers: { "Content-Type": "application/json" } },
+				);
+			}
 			const recalculated = await finalizeCheckoutCart(ctx, withContact, items, policy);
 			if (totalsChanged(withContact, recalculated)) {
 				await save(ctx, recalculated);
@@ -534,6 +599,22 @@ export const checkoutRoutes = {
 					{ status: 400, headers: { "Content-Type": "application/json" } },
 				);
 			}
+			if (!provider.collectsCustomerDetails) {
+				const missing = [
+					...(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recalculated.customerEmail ?? "") ? [] : ["email"]),
+					...(recalculated.billingAddress || recalculated.shippingAddress ? [] : ["address"]),
+				];
+				if (missing.length > 0) {
+					return new Response(
+						JSON.stringify({
+							error: `${provider.label} needs the customer's ${missing.join(" and ")} before payment. Send them with cart/contact.`,
+							code: "customer_details_required",
+							missing,
+						}),
+						{ status: 409, headers: { "Content-Type": "application/json" } },
+					);
+				}
+			}
 			await save(ctx, recalculated);
 
 			const orderDraftId = randomId();
@@ -549,6 +630,7 @@ export const checkoutRoutes = {
 				cart: recalculated,
 				ttlMs: DRAFT_TTL_MS,
 				createdAt: new Date().toISOString(),
+				providerId: provider.id,
 			});
 
 			// Decide session mode. Stripe Checkout requires a session to
@@ -569,10 +651,24 @@ export const checkoutRoutes = {
 					{ status: 409, headers: { "Content-Type": "application/json" } },
 				);
 			}
-
 			let transferDataPreview: { destination: string; amount?: number } | undefined;
 			let applicationFeePreview: number | undefined;
-			if (await connectEnabled(ctx)) {
+			const hasVendorItems = recalculated.items.some((item) => item.vendorId);
+			// Recurring vendor splits are not implemented for any provider:
+			// Stripe's subscription path does not send transfer_data, and
+			// Flutterwave's Payment Plans do not guarantee subaccount payouts on
+			// renewal. Refuse rather than underpay the vendor.
+			if (isSubscriptionCart && hasVendorItems) {
+				return new Response(
+					JSON.stringify({
+						error:
+							"Subscription carts with vendor-owned items are not supported yet. Split the subscription from the vendor items.",
+						code: "subscription_vendor_items",
+					}),
+					{ status: 409, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			if (provider.id === "stripe" && (await connectEnabled(ctx))) {
 				try {
 					const plan = await computeSplit(ctx, recalculated);
 					if (plan.mode === "single-vendor") {
@@ -591,6 +687,7 @@ export const checkoutRoutes = {
 				coupons: recalculated.discountTotal.amount > 0 && !isSubscriptionCart,
 				connect: Boolean(transferDataPreview) || applicationFeePreview !== undefined,
 				subscriptions: isSubscriptionCart,
+				splits: provider.id !== "stripe" && hasVendorItems,
 			});
 			if (unsupported.length > 0) {
 				return new Response(
@@ -602,6 +699,26 @@ export const checkoutRoutes = {
 				);
 			}
 
+			// Non-Stripe split: core computes exact per-vendor minor amounts
+			// from trusted cart prices and the vendor's payout account. The
+			// provider only routes them.
+			let allocations: PaymentProviderSplitAllocation[] | undefined;
+			let platformRemainderMinor: number | undefined;
+			if (provider.id !== "stripe" && hasVendorItems) {
+				try {
+					const plan = await computeProviderSplit(ctx, recalculated, provider.id);
+					allocations = plan.allocations;
+					platformRemainderMinor = plan.platformRemainderMinor;
+				} catch (err) {
+					return new Response(
+						JSON.stringify({
+							error: err instanceof Error ? err.message : "Vendor split computation failed",
+						}),
+						{ status: 409, headers: { "Content-Type": "application/json" } },
+					);
+				}
+			}
+
 			// Tax mode "stripe_tax" means defer tax calculation to Stripe.
 			// Stripe Tax requires line items to declare tax_behavior so it
 			// knows whether the price is pre- or post-tax. We default to
@@ -611,10 +728,27 @@ export const checkoutRoutes = {
 
 			// Build Checkout Session line items from the re-priced cart.
 			// Product lines use unit prices (pre-discount). Shipping is passed
-			// as `shipping_options`. Flat/table tax is appended as its own
+			// as `shipping_options` (the Stripe provider turns it into a
+			// recurring line item in subscription mode, where Stripe refuses
+			// `shipping_options`). Flat/table tax is appended as its own
 			// line item (stripe_tax uses automatic_tax instead). Merchant
 			// coupon discounts are applied via a one-time Stripe Coupon so
 			// the hosted total matches cart.total.
+			//
+			// A subscription's lines describe what every renewal charges
+			// (`renewal`: the cart without its coupons), so tax and shipping
+			// recur with the product. The coupon then takes the first
+			// payment down to the cart total.
+			const renewal = isSubscriptionCart
+				? await renewalCartFor(ctx, recalculated, policy)
+				: undefined;
+			const renewalInterval = subscriptionLines[0]?.subscriptionConfig
+				? {
+						interval: subscriptionLines[0].subscriptionConfig.interval,
+						intervalCount: subscriptionLines[0].subscriptionConfig.intervalCount,
+					}
+				: undefined;
+			const linesSource = renewal ?? recalculated;
 			const lineItems: CheckoutLineItem[] = recalculated.items.map((line) => ({
 				amount: line.unitPrice.amount,
 				currency: line.unitPrice.currency.toLowerCase(),
@@ -635,28 +769,29 @@ export const checkoutRoutes = {
 				...(stripeTaxEnabled ? { taxBehavior: "exclusive" as const } : {}),
 			}));
 
-			if (!stripeTaxEnabled && recalculated.taxTotal.amount > 0) {
+			if (!stripeTaxEnabled && linesSource.taxTotal.amount > 0) {
 				const taxLabel =
-					recalculated.taxLines
+					linesSource.taxLines
 						.map((l) => l.label)
 						.filter(Boolean)
 						.join(", ") || "Tax";
 				lineItems.push({
-					amount: recalculated.taxTotal.amount,
+					amount: linesSource.taxTotal.amount,
 					currency: recalculated.currency.toLowerCase(),
 					name: taxLabel,
 					quantity: 1,
 					metadata: { kind: "tax" },
+					...(renewal && renewalInterval ? { recurring: renewalInterval } : {}),
 				});
 			}
 
-			const shippingOptions: CheckoutShippingOption[] = recalculated.shippingMethod
+			const shippingOptions: CheckoutShippingOption[] = linesSource.shippingMethod
 				? [
 						{
-							displayName: recalculated.shippingMethod.label,
-							amount: recalculated.shippingMethod.amount.amount,
-							currency: recalculated.shippingMethod.amount.currency.toLowerCase(),
-							metadata: { shippingMethodId: recalculated.shippingMethod.id },
+							displayName: linesSource.shippingMethod.label,
+							amount: linesSource.shippingMethod.amount.amount,
+							currency: linesSource.shippingMethod.amount.currency.toLowerCase(),
+							metadata: { shippingMethodId: linesSource.shippingMethod.id },
 						},
 					]
 				: [];
@@ -675,7 +810,7 @@ export const checkoutRoutes = {
 			// create-intent. Multi-vendor carts are rejected the same way.
 			let transferData: { destination: string; amount?: number } | undefined;
 			let applicationFeeAmount: number | undefined;
-			if (await connectEnabled(ctx)) {
+			if (provider.id === "stripe" && (await connectEnabled(ctx))) {
 				try {
 					const plan = await computeSplit(ctx, recalculated);
 					if (plan.mode === "single-vendor") {
@@ -742,17 +877,36 @@ export const checkoutRoutes = {
 					}
 				: undefined;
 
+			// A subscription's lines add up to the renewal amount, so its
+			// first-payment coupon is whatever takes that down to the cart
+			// total: the cart discount plus the tax and shipping it saved.
+			// Trials are left as they were (no coupon).
+			let couponAmountOff = 0;
+			let couponName = recalculated.coupons.map((c) => c.code).join("+") || "Cart discount";
+			if (!isSubscriptionCart) {
+				couponAmountOff = recalculated.discountTotal.amount;
+			} else if (renewal && subscriptionTrialPeriodDays === 0) {
+				couponAmountOff = renewal.total.amount - recalculated.total.amount;
+				couponName =
+					renewal.taxTotal.amount > recalculated.taxTotal.amount
+						? "First payment discount (incl. tax)"
+						: "First payment discount";
+				if (couponAmountOff < 0) {
+					ctx.log.warn("Subscription renewal is less than the first payment", {
+						orderDraftId,
+						renewal: renewal.total.amount,
+						total: recalculated.total.amount,
+					});
+					couponAmountOff = 0;
+				}
+			}
+
 			let stripeDiscountCouponId: string | undefined;
-			if (
-				provider.id === "stripe" &&
-				recalculated.discountTotal.amount > 0 &&
-				!isSubscriptionCart
-			) {
-				const couponName = recalculated.coupons.map((c) => c.code).join("+") || "Cart discount";
+			if (provider.id === "stripe" && couponAmountOff > 0) {
 				const stripeCoupon = await createOneTimeCoupon(
 					ctx,
 					{
-						amountOff: recalculated.discountTotal.amount,
+						amountOff: couponAmountOff,
 						currency: recalculated.currency,
 						name: couponName,
 					},
@@ -765,6 +919,7 @@ export const checkoutRoutes = {
 			const initCheckout: InitCheckoutInput = {
 				orderDraftId,
 				amount: recalculated.total.amount,
+				...(renewal ? { renewalAmount: renewal.total.amount } : {}),
 				currency: recalculated.currency,
 				customer: {
 					email: recalculated.customerEmail ?? "",
@@ -785,6 +940,8 @@ export const checkoutRoutes = {
 				allowPromotionCodes: false,
 				clientReferenceId: orderDraftId,
 				metadata,
+				...(allocations ? { allocations } : {}),
+				...(platformRemainderMinor !== undefined ? { platformRemainderMinor } : {}),
 				...(hasPhysical && recalculated.shippingAddress
 					? {
 							shippingAddressCollection: {
@@ -823,7 +980,72 @@ export const checkoutRoutes = {
 					: {}),
 			};
 
-			const checkoutResult = await provider.initCheckout(ctx, initCheckout, creds);
+			let checkoutResult: Awaited<ReturnType<typeof provider.initCheckout>>;
+			try {
+				checkoutResult = await provider.initCheckout(
+					ctx,
+					{ ...initCheckout, checkoutStyle: onPage ? "on_page" : "hosted" },
+					creds,
+				);
+			} catch (err) {
+				if (isSplitNotPossibleError(err)) {
+					ctx.log.warn("Payment provider could not send the vendor split", {
+						providerId: provider.id,
+						reason: err instanceof Error ? err.message : String(err),
+					});
+					return new Response(
+						JSON.stringify({
+							error:
+								"This order can't be paid in one checkout right now. Try buying the items separately, or contact the shop.",
+							code: "split_not_possible",
+						}),
+						{ status: 409, headers: { "Content-Type": "application/json" } },
+					);
+				}
+				if (!isCurrencyNotSupportedError(err)) throw err;
+				ctx.log.warn("Payment provider refused the cart's currency", {
+					providerId: provider.id,
+					currency: err.currency,
+				});
+				return new Response(
+					JSON.stringify({
+						error: `This shop can't take payments in ${err.currency} right now. Choose another currency, or contact the shop.`,
+						code: "currency_not_supported",
+						currency: err.currency,
+					}),
+					{ status: 400, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			const snapshot: CheckoutDraftSnapshot = {
+				cart: recalculated,
+				ttlMs: DRAFT_TTL_MS,
+				createdAt: new Date().toISOString(),
+				providerId: provider.id,
+				checkoutReference: checkoutResult.checkoutReference,
+				providerSplitRequested: Boolean(allocations?.length),
+			};
+			if (onPage) {
+				if (checkoutResult.kind !== "on_page") {
+					return new Response(
+						JSON.stringify({ error: `${provider.label} did not return on-page checkout data` }),
+						{ status: 502, headers: { "Content-Type": "application/json" } },
+					);
+				}
+				await ctx.kv.set(draftKey(orderDraftId), snapshot);
+				return new Response(
+					JSON.stringify({
+						kind: "on_page",
+						providerId: provider.id,
+						client: checkoutResult.client,
+						returnUrl: `${siteUrl}/thank-you/${encodeURIComponent(orderDraftId)}`,
+						sessionId: checkoutResult.checkoutReference,
+						orderDraftId,
+						total: recalculated.total,
+						currency: recalculated.currency,
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
 			if (checkoutResult.kind !== "redirect" || !checkoutResult.redirectUrl) {
 				return new Response(
 					JSON.stringify({
@@ -836,16 +1058,11 @@ export const checkoutRoutes = {
 				);
 			}
 
-			await ctx.kv.set(`${DRAFT_PREFIX}${orderDraftId}`, {
-				cart: recalculated,
-				ttlMs: DRAFT_TTL_MS,
-				createdAt: new Date().toISOString(),
-				providerId: provider.id,
-				checkoutReference: checkoutResult.checkoutReference,
-			});
+			await ctx.kv.set(draftKey(orderDraftId), snapshot);
 
 			return new Response(
 				JSON.stringify({
+					kind: "redirect",
 					url: checkoutResult.redirectUrl,
 					sessionId: checkoutResult.checkoutReference,
 					orderDraftId,
@@ -883,6 +1100,7 @@ export type CheckoutDraftSnapshot = {
 	createdAt: string;
 	providerId?: string;
 	checkoutReference?: string;
+	providerSplitRequested?: boolean;
 };
 
 export function draftKey(orderDraftId: string): string {

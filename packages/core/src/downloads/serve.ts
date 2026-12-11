@@ -88,6 +88,7 @@ export async function serveDownload(
 			headers: {
 				Location: target,
 				"Cache-Control": "no-store, private",
+				"Referrer-Policy": "no-referrer",
 			},
 		}),
 		grantId: verified.grantId,

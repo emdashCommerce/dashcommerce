@@ -16,7 +16,7 @@
  * validation.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { type CSSProperties, useEffect, useMemo, useState } from "react";
 import {
 	Alert,
 	Button,
@@ -30,6 +30,7 @@ import {
 	getCurrencyInfo,
 	usePluginAPI,
 } from "../kit";
+import { T } from "../theme";
 
 interface PriceEntry {
 	amount: number;
@@ -263,7 +264,7 @@ function PriceMapEditor({
 					onChange={setShowCompareAt}
 					disabled={readOnly}
 				/>
-				<span style={{ color: "#888", fontSize: "0.85em" }}>
+				<span style={{ color: T.textMuted, fontSize: "0.85em" }}>
 					{pricedCount} currenc{pricedCount === 1 ? "y" : "ies"} priced
 				</span>
 			</div>
@@ -273,14 +274,14 @@ function PriceMapEditor({
 					display: "flex",
 					flexDirection: "column",
 					gap: 6,
-					border: "1px solid #e4e4e7",
+					border: `1px solid ${T.hairline}`,
 					borderRadius: 6,
 					padding: 8,
-					background: "#fafafa",
+					background: T.surfaceSunken,
 				}}
 			>
 				{rowCodes.length === 0 ? (
-					<p style={{ color: "#888", fontSize: "0.9em", margin: "4px 0" }}>
+					<p style={{ color: T.textMuted, fontSize: "0.9em", margin: "4px 0" }}>
 						No currencies configured. Enable at least one currency in store
 						Settings, then come back to price this product.
 					</p>
@@ -309,7 +310,7 @@ function PriceMapEditor({
 							style={{
 								cursor: "pointer",
 								fontSize: "0.85em",
-								color: "#555",
+								color: T.textMuted,
 							}}
 						>
 							Add another currency (not in your enabled list)
@@ -328,6 +329,15 @@ function PriceMapEditor({
 		</FormField>
 	);
 }
+
+/** Room for a 9-digit amount plus the currency symbol. */
+export const PRICE_BOX_MIN = "13rem";
+
+/** Grows to fill the row; wraps to its own line before going below PRICE_BOX_MIN. */
+const PRICE_BOX: CSSProperties = {
+	flex: `999 1 ${PRICE_BOX_MIN}`,
+	minWidth: `min(100%, ${PRICE_BOX_MIN})`,
+};
 
 function PriceRow({
 	code,
@@ -354,28 +364,29 @@ function PriceRow({
 	const symbol = info?.symbol ?? code;
 	const active = entry !== undefined;
 
+	// Wraps rather than squeezing: in a narrow editor column (or at 360px)
+	// the price boxes drop under the currency name at full width, and never
+	// shrink below PRICE_BOX_MIN, room for 9 digits beside the symbol.
 	return (
 		<div
 			style={{
-				display: "grid",
-				gridTemplateColumns: showCompareAt
-					? "140px 1fr 1fr 32px"
-					: "140px 1fr 32px",
+				display: "flex",
+				flexWrap: "wrap",
 				alignItems: "center",
 				gap: 8,
 				padding: "4px 2px",
 			}}
 		>
-			<div>
+			<div style={{ flex: "1 1 140px", minWidth: 0 }}>
 				<strong style={{ fontFamily: "var(--font-mono)" }}>{code}</strong>
-				<div style={{ fontSize: "0.75em", color: "#888" }}>
+				<div style={{ fontSize: "0.75em", color: T.textMuted }}>
 					{info?.name ?? "Unknown currency"}
 					{isDefault && (
 						<span
 							style={{
 								marginLeft: 4,
-								background: "#eef2ff",
-								color: "#3730a3",
+								background: T.infoBg,
+								color: T.info,
 								borderRadius: 3,
 								padding: "0 4px",
 							}}
@@ -387,8 +398,8 @@ function PriceRow({
 						<span
 							style={{
 								marginLeft: 4,
-								background: "#fef3c7",
-								color: "#92400e",
+								background: T.warningBg,
+								color: T.warning,
 								borderRadius: 3,
 								padding: "0 4px",
 							}}
@@ -398,25 +409,31 @@ function PriceRow({
 					)}
 				</div>
 			</div>
-			<NumberInput
-				value={entry?.amount ?? null}
-				onChange={onAmountChange}
-				min={0}
-				step={1}
-				prefix={symbol}
-				placeholder={active ? "0" : "Not sold in this currency"}
-				disabled={readOnly}
-			/>
-			{showCompareAt && (
+			<div style={PRICE_BOX}>
 				<NumberInput
-					value={entry?.compareAtAmount ?? null}
-					onChange={onCompareAtChange}
+					value={entry?.amount ?? null}
+					onChange={onAmountChange}
 					min={0}
 					step={1}
 					prefix={symbol}
-					placeholder="Compare-at (optional)"
-					disabled={readOnly || !active}
+					placeholder={active ? "0" : "Not sold in this currency"}
+					aria-label={`${code} price`}
+					disabled={readOnly}
 				/>
+			</div>
+			{showCompareAt && (
+				<div style={PRICE_BOX}>
+					<NumberInput
+						value={entry?.compareAtAmount ?? null}
+						onChange={onCompareAtChange}
+						min={0}
+						step={1}
+						prefix={symbol}
+						placeholder="Compare-at (optional)"
+						aria-label={`${code} compare-at price`}
+						disabled={readOnly || !active}
+					/>
+				</div>
 			)}
 			<Button
 				size="sm"

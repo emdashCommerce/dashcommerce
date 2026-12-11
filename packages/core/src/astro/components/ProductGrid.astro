@@ -8,6 +8,7 @@
 // stay in the host's control.
 
 import ProductCard from "./ProductCard.astro";
+import { shopperCurrency } from "../currency";
 
 interface Props {
   products: Array<{
@@ -20,7 +21,8 @@ interface Props {
   columns?: number;
 }
 
-const { products, currency, locale, columns = 3 } = Astro.props;
+const { products, locale, columns = 3 } = Astro.props;
+const currency = Astro.props.currency ?? (await shopperCurrency(Astro.cookies));
 ---
 <ul class="dc-product-grid" style={`grid-template-columns: repeat(${columns}, minmax(0, 1fr));`}>
   {products.map((product) => (

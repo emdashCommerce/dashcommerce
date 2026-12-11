@@ -10,15 +10,22 @@
  */
 
 import type { PluginContext } from "emdash";
+import { taxRows } from "../astro/tax-rows";
 import type { Order, OrderItem } from "../types";
 import { formatMoney, greet } from "./format";
 import { escapeHtml, renderHtml } from "./layout";
+
+interface ReceiptDownload {
+	name: string;
+	url: string;
+}
 
 export interface ComposeReceiptInput {
 	order: Order;
 	items: OrderItem[];
 	siteName: string;
 	viewOrderUrl?: string;
+	downloads?: readonly ReceiptDownload[];
 }
 
 export interface ComposedEmail {
@@ -28,7 +35,7 @@ export interface ComposedEmail {
 }
 
 export function composeOrderReceipt(input: ComposeReceiptInput): ComposedEmail {
-	const { order, items, siteName, viewOrderUrl } = input;
+	const { order, items, siteName, viewOrderUrl, downloads = [] } = input;
 
 	const subject = `Your order ${order.orderNumber} from ${siteName}`;
 
@@ -38,9 +45,7 @@ export function composeOrderReceipt(input: ComposeReceiptInput): ComposedEmail {
 		"Thanks for your order. Payment received — we'll email again when it ships.",
 		"",
 		`Order: ${order.orderNumber}`,
-		...items.map(
-			(it) => `  ${it.quantity} × ${it.name} — ${formatMoney(it.total)}`,
-		),
+		...items.map((it) => `  ${it.quantity} × ${it.name} — ${formatMoney(it.total)}`),
 		"",
 		`Subtotal: ${formatMoney(order.subtotal)}`,
 	];
@@ -50,12 +55,15 @@ export function composeOrderReceipt(input: ComposeReceiptInput): ComposedEmail {
 	if (order.shippingTotal.amount > 0) {
 		textLines.push(`Shipping: ${formatMoney(order.shippingTotal)}`);
 	}
-	if (order.taxTotal.amount > 0) {
-		textLines.push(`Tax: ${formatMoney(order.taxTotal)}`);
+	for (const row of taxRows(order.taxLines, order.taxTotal)) {
+		textLines.push(`${row.label}: ${formatMoney(row.amount)}`);
 	}
 	textLines.push(`Total: ${formatMoney(order.total)}`);
 	if (viewOrderUrl) {
 		textLines.push("", `View your order: ${viewOrderUrl}`);
+	}
+	if (downloads.length) {
+		textLines.push("", "Downloads", ...downloads.map(({ name, url }) => `${name}: ${url}`));
 	}
 	textLines.push("", `— ${siteName}`);
 
@@ -83,9 +91,9 @@ export function composeOrderReceipt(input: ComposeReceiptInput): ComposedEmail {
 			`<tr><td>Shipping</td><td class="amt">${escapeHtml(formatMoney(order.shippingTotal))}</td></tr>`,
 		);
 	}
-	if (order.taxTotal.amount > 0) {
+	for (const row of taxRows(order.taxLines, order.taxTotal)) {
 		totalRows.push(
-			`<tr><td>Tax</td><td class="amt">${escapeHtml(formatMoney(order.taxTotal))}</td></tr>`,
+			`<tr><td>${escapeHtml(row.label)}</td><td class="amt">${escapeHtml(formatMoney(row.amount))}</td></tr>`,
 		);
 	}
 	totalRows.push(
@@ -94,6 +102,15 @@ export function composeOrderReceipt(input: ComposeReceiptInput): ComposedEmail {
 
 	const button = viewOrderUrl
 		? `<p style="margin-top:20px;"><a class="btn" href="${escapeHtml(viewOrderUrl)}">View order</a></p>`
+		: "";
+
+	const downloadLinks = downloads.length
+		? `<h2>Downloads</h2><ul>${downloads
+				.map(
+					({ name, url }) =>
+						`<li><a href="${escapeHtml(url)}" rel="noreferrer">${escapeHtml(name)}</a></li>`,
+				)
+				.join("")}</ul>`
 		: "";
 
 	const body = `
@@ -107,6 +124,7 @@ export function composeOrderReceipt(input: ComposeReceiptInput): ComposedEmail {
 	<h2>Summary</h2>
 	<table class="totals" role="presentation">${totalRows.join("")}</table>
 ${button}
+${downloadLinks}
 	<p class="muted" style="margin-top:24px;">Questions? Just reply to this email.</p>`;
 
 	return {
@@ -125,6 +143,7 @@ export async function sendOrderReceipt(
 	order: Order,
 	items: OrderItem[],
 	viewOrderUrl?: string,
+	downloads?: readonly ReceiptDownload[],
 ): Promise<void> {
 	if (!ctx.email) {
 		ctx.log.debug("No email provider — skipping order receipt", {
@@ -138,6 +157,7 @@ export async function sendOrderReceipt(
 			items,
 			siteName: ctx.site.name,
 			...(viewOrderUrl ? { viewOrderUrl } : {}),
+			downloads,
 		});
 		await ctx.email.send({ to: order.customerEmail, subject, text, html });
 	} catch (err) {

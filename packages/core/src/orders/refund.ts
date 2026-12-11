@@ -19,13 +19,15 @@
  */
 
 import type { PluginContext, StorageCollection } from "emdash";
+import { OversoldError, decrementForOrderItem } from "../inventory/decrement";
 import { restoreForOrderItem } from "../inventory/restore";
-import { CurrencyMismatchError, type Money, add } from "../money";
+import { CurrencyMismatchError, type Money, add, money } from "../money";
 import { loadPaymentProviderCredentials, requirePaymentProvider } from "../payment-provider";
 import type { StripeClientOptions } from "../stripe/client";
 import type { StripeRefund } from "../stripe/refunds";
-import type { Order, Refund } from "../types";
+import type { Order, OrderStatus, Refund } from "../types";
 import { randomId } from "../util/ids";
+import { isUniqueViolation } from "../util/storage";
 import { loadOrder, loadOrderItems, refundsStore } from "./create";
 import { sendRefundReceipt } from "./receipt";
 import { deriveOrderStatusFromRefunds, derivePaymentStatus } from "./status";
@@ -64,9 +66,26 @@ export interface RefundOrderInput {
 	idempotencyKey: string;
 }
 
+async function findRefundByRequestId(
+	ctx: PluginContext,
+	refundRequestId: string,
+): Promise<Refund | null> {
+	const result = await refundsStore(ctx).query({
+		where: { refundRequestId },
+		limit: 1,
+	});
+	const row = result.items[0];
+	return row ? { ...(row.data as Refund), id: row.id } : null;
+}
+
 export async function refundOrder(ctx: PluginContext, input: RefundOrderInput): Promise<Refund> {
 	const order = await loadOrder(ctx, input.orderId);
 	if (!order) throw new Error(`Order ${input.orderId} not found`);
+
+	const refundRequestId = input.idempotencyKey.trim();
+	if (!refundRequestId) {
+		throw new Error("Refund requires an explicit refundRequestId / idempotencyKey");
+	}
 
 	if (order.currency !== input.amount.currency) {
 		throw new CurrencyMismatchError(order.currency, input.amount.currency);
@@ -74,13 +93,144 @@ export async function refundOrder(ctx: PluginContext, input: RefundOrderInput): 
 	if (input.amount.amount <= 0) {
 		throw new Error("Refund amount must be > 0");
 	}
+	// Look up retries before checking the balance, which the original
+	// request may already have reduced.
+	const existing = await findRefundByRequestId(ctx, refundRequestId);
+	if (existing) {
+		if (existing.orderId !== order.id) {
+			throw new Error("Refund request id belongs to a different order");
+		}
+		ctx.log.info("Refund already recorded for this request id; returning it", {
+			refundId: existing.id,
+			orderId: order.id,
+			refundRequestId,
+		});
+		return existing;
+	}
+
+	if (order.providerId !== "flutterwave") return applyOrderRefund(ctx, order, input);
+	return refundFlutterwaveOrder(ctx, order, { ...input, idempotencyKey: refundRequestId });
+}
+
+const REFUND_LEASE_MS = 120_000;
+const REFUND_REVIEW =
+	"A Flutterwave refund is awaiting provider verification. Retry the original refund request.";
+
+interface FlutterwaveRefundDispatch {
+	orderId: string;
+	fingerprint: string;
+	leasedUntil: number;
+}
+
+async function refundFlutterwaveOrder(
+	ctx: PluginContext,
+	order: Order,
+	input: RefundOrderInput,
+): Promise<Refund> {
+	const request = JSON.stringify([
+		input.idempotencyKey,
+		order.paymentReference ?? order.stripePaymentIntentId,
+		input.amount,
+		input.reason ?? "",
+		Boolean(input.restock),
+		input.lineItemRefunds ?? [],
+	]);
+	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(request));
+	const fingerprint = Array.from(new Uint8Array(digest), (byte) =>
+		byte.toString(16).padStart(2, "0"),
+	).join("");
+	const store = (
+		ctx.storage as unknown as {
+			refund_dispatches: StorageCollection<FlutterwaveRefundDispatch>;
+		}
+	).refund_dispatches;
+	const [{ id: previousId, data: previous } = {}] = (
+		await store.query({ where: { orderId: order.id }, limit: 1 })
+	).items;
+	if (previous && (previous.fingerprint !== fingerprint || previous.leasedUntil > Date.now())) {
+		throw new Error(REFUND_REVIEW);
+	}
+	const id = previousId ?? randomId();
+	const reservation = { orderId: order.id, fingerprint, leasedUntil: Date.now() + REFUND_LEASE_MS };
+	let mayDispatch = !previous;
+	if (mayDispatch) {
+		try {
+			// A unique order id lets exactly one caller reserve a new dispatch.
+			await store.put(id, reservation);
+		} catch (error) {
+			if (isUniqueViolation(error)) throw new Error(REFUND_REVIEW);
+			throw error;
+		}
+	}
+	const resultKey = `refund-dispatch-result:${id}`;
+	let unresolved = !mayDispatch;
+	try {
+		const current = await reloadRefundOrder(ctx, order);
+		const recorded = await findRefundByRequestId(ctx, input.idempotencyKey);
+		if (recorded) {
+			if (recorded.orderId !== order.id)
+				throw new Error("Refund request id belongs to a different order");
+			return recorded;
+		}
+		const refund = await applyOrderRefund(ctx, current, input, async () => {
+			const known = await ctx.kv.get<StripeRefund>(resultKey);
+			if (known) return known;
+			const result = await providerRefundWithDedup(ctx, current, input, async () => {
+				if (!mayDispatch || reservation.leasedUntil <= Date.now() || !(await store.get(id))) {
+					throw new Error(REFUND_REVIEW);
+				}
+				mayDispatch = false;
+				unresolved = true;
+			});
+			unresolved = true;
+			await ctx.kv.set(resultKey, result);
+			return result;
+		});
+		unresolved = false;
+		return refund;
+	} catch (error) {
+		if (unresolved) throw new Error(REFUND_REVIEW, { cause: error });
+		throw error;
+	} finally {
+		try {
+			if (!unresolved) {
+				await store.delete(id);
+				await ctx.kv.delete(resultKey);
+			} else if (!previous && reservation.leasedUntil > Date.now() && (await store.get(id))) {
+				await store.put(id, { ...reservation, leasedUntil: 0 });
+			}
+		} catch {
+			ctx.log.warn("Could not release Flutterwave refund reservation", { orderId: order.id });
+		}
+	}
+}
+
+async function reloadRefundOrder(ctx: PluginContext, order: Order): Promise<Order> {
+	const current = await loadOrder(ctx, order.id);
+	if (
+		!current ||
+		current.providerId !== order.providerId ||
+		(current.paymentReference ?? current.stripePaymentIntentId) !==
+			(order.paymentReference ?? order.stripePaymentIntentId)
+	) {
+		throw new Error("The refund payment reference changed. Reload the order before refunding.");
+	}
+	return current;
+}
+
+async function applyOrderRefund(
+	ctx: PluginContext,
+	order: Order,
+	input: RefundOrderInput,
+	getProviderRefund = () => providerRefundWithDedup(ctx, order, input),
+): Promise<Refund> {
 	const remaining = order.paidTotal.amount - order.refundedTotal.amount;
 	if (input.amount.amount > remaining) {
 		throw new Error(`Refund ${input.amount.amount} exceeds remaining refundable ${remaining}`);
 	}
 
-	// Provider call first — if this fails, we don't write anything.
-	const stripeRefund = await providerRefundWithDedup(ctx, order, input);
+	// Record a refund only after the provider confirms it exists.
+	const stripeRefund = await getProviderRefund();
 
 	// Persist refund row (unique-indexed on stripeRefundId).
 	const refundId = randomId();
@@ -96,13 +246,24 @@ export async function refundOrder(ctx: PluginContext, input: RefundOrderInput): 
 					? "failed"
 					: "pending",
 		stripeRefundId: stripeRefund.id,
-		refundRequestId: input.idempotencyKey,
+		refundRequestId: input.idempotencyKey.trim(),
 		...(input.lineItemRefunds ? { lineItemRefunds: input.lineItemRefunds } : {}),
-		restocked: Boolean(input.restock),
+		restocked: Boolean(input.restock) && stripeRefund.status !== "failed",
+		orderStatusBefore: order.status,
 		createdAt: new Date().toISOString(),
 		...(input.createdByUserId ? { createdByUserId: input.createdByUserId } : {}),
 	};
 	await refundsStore(ctx).put(refundId, refund);
+
+	// A refund the provider failed straight away moves no money: keep the
+	// row for the record, but leave stock, totals and the customer alone.
+	if (refund.status === "failed") {
+		ctx.log.error("Refund failed at the payment provider; the order is unchanged", {
+			refundId: refund.id,
+			orderId: order.id,
+		});
+		return refund;
+	}
 
 	// Optional restock per line item.
 	if (input.restock && input.lineItemRefunds?.length) {
@@ -162,9 +323,22 @@ async function providerRefundWithDedup(
 	ctx: PluginContext,
 	order: Order,
 	input: RefundOrderInput,
+	beforeDispatch?: () => Promise<void>,
 ): Promise<StripeRefund> {
 	const providerId = order.providerId ?? "stripe";
 	const provider = requirePaymentProvider(providerId);
+	if (provider.capabilities?.splitRefunds === false) {
+		const isSplit =
+			Boolean(order.providerSplits) ||
+			(order.providerSplitRequested ??
+				(provider.capabilities.splits === true &&
+					(await loadOrderItems(ctx, order.id)).some((item) => item.vendorId)));
+		if (isSplit) {
+			throw new Error(
+				`${provider.label} cannot refund split payments from DashCommerce. Refund this order in the ${provider.label} dashboard.`,
+			);
+		}
+	}
 	const creds = await loadPaymentProviderCredentials(ctx.kv, providerId);
 	if (!creds) {
 		throw new Error(`Payment provider "${providerId}" is not configured`);
@@ -185,6 +359,7 @@ async function providerRefundWithDedup(
 			currency: input.amount.currency,
 			reason: input.reason,
 			metadata: { orderId: order.id, orderNumber: order.orderNumber },
+			...(beforeDispatch ? { beforeDispatch } : {}),
 		},
 		creds,
 	);
@@ -249,9 +424,11 @@ export async function recordRefundFromWebhook(
 					: "pending",
 		stripeRefundId: stripeRefund.id,
 		restocked: false,
+		orderStatusBefore: order.status,
 		createdAt: new Date().toISOString(),
 	};
 	await refundsStore(ctx).put(refundId, refund);
+	if (refund.status === "failed") return refund;
 
 	const newRefundedTotal = add(order.refundedTotal, amount);
 	const paymentStatus = derivePaymentStatus(order.paidTotal.amount, newRefundedTotal.amount);
@@ -270,4 +447,117 @@ export async function recordRefundFromWebhook(
 
 	await sendRefundReceipt(ctx, order, refund);
 	return refund;
+}
+
+export type ProviderRefundUpdateOutcome = "updated" | "unchanged" | "unknown" | "other-provider";
+
+/**
+ * Apply a provider's report that one of its refunds changed status.
+ * Matches the stored refund by the provider's refund id, and only when its
+ * order was paid through that provider. A settled refund (succeeded or
+ * failed) never moves again.
+ *
+ * A refund that fails no longer counts: see `reverseFailedRefund`. It stays
+ * on the order, marked failed, and is logged as an error.
+ */
+export async function applyProviderRefundUpdate(
+	ctx: PluginContext,
+	update: { providerId: string; providerRefundId: string; status: Refund["status"] },
+): Promise<ProviderRefundUpdateOutcome> {
+	const found = await refundsStore(ctx).query({
+		where: { stripeRefundId: update.providerRefundId },
+		limit: 1,
+	});
+	const row = found.items[0];
+	if (!row) {
+		ctx.log.warn("Provider reported an unknown refund", {
+			providerId: update.providerId,
+			providerRefundId: update.providerRefundId,
+		});
+		return "unknown";
+	}
+	const refund = { ...(row.data as Refund), id: row.id };
+	const order = await loadOrder(ctx, refund.orderId);
+	if ((order?.providerId ?? "stripe") !== update.providerId) {
+		ctx.log.warn("Refund update from a provider that did not take the payment", {
+			providerId: update.providerId,
+			providerRefundId: update.providerRefundId,
+			orderId: refund.orderId,
+		});
+		return "other-provider";
+	}
+	if (refund.status !== "pending" || update.status === "pending") return "unchanged";
+
+	await refundsStore(ctx).put(refund.id, { ...refund, status: update.status });
+	if (update.status === "failed" && order) {
+		await reverseFailedRefund(ctx, order, refund);
+		ctx.log.error("Refund failed at the payment provider; reversed on the order", {
+			providerId: update.providerId,
+			providerRefundId: update.providerRefundId,
+			refundId: refund.id,
+			orderId: refund.orderId,
+		});
+	}
+	return "updated";
+}
+
+const REFUND_STATUSES: ReadonlySet<OrderStatus> = new Set(["refunded", "partially-refunded"]);
+
+/**
+ * Undo what a refund did to its order when the provider later fails it:
+ * take its amount back off the refunded total, derive the payment and order
+ * status again, and take back stock the refund put back. With no refund
+ * left counting, the order returns to the status its first refund recorded.
+ * Stock already sold again is not taken back; that is logged instead.
+ */
+async function reverseFailedRefund(
+	ctx: PluginContext,
+	order: Order,
+	refund: Refund,
+): Promise<void> {
+	const refunded = Math.max(0, order.refundedTotal.amount - refund.amount.amount);
+	let status: OrderStatus = deriveOrderStatusFromRefunds(
+		order.status,
+		order.paidTotal.amount,
+		refunded,
+	);
+	if (refunded === 0 && REFUND_STATUSES.has(order.status)) {
+		status = (await statusBeforeFirstRefund(ctx, order.id)) ?? "processing";
+	}
+	await ordersStore(ctx).put(order.id, {
+		...order,
+		refundedTotal: money(order.refundedTotal.currency, refunded),
+		paymentStatus: derivePaymentStatus(order.paidTotal.amount, refunded),
+		status,
+		updatedAt: new Date().toISOString(),
+	});
+
+	if (!refund.restocked || !refund.lineItemRefunds?.length) return;
+	const items = new Map((await loadOrderItems(ctx, order.id)).map((it) => [it.id, it]));
+	for (const li of refund.lineItemRefunds) {
+		const orderItem = items.get(li.orderItemId);
+		if (!orderItem || li.quantity <= 0) continue;
+		try {
+			await decrementForOrderItem(ctx, { ...orderItem, quantity: li.quantity }, "refund_failed");
+		} catch (err) {
+			ctx.log.warn("Stock put back by a failed refund was not taken back", {
+				refundId: refund.id,
+				orderItemId: li.orderItemId,
+				reason: err instanceof OversoldError ? "already sold again" : String(err),
+			});
+		}
+	}
+}
+
+/** The order status recorded by the order's earliest refund, if any. */
+async function statusBeforeFirstRefund(
+	ctx: PluginContext,
+	orderId: string,
+): Promise<OrderStatus | undefined> {
+	const { items } = await refundsStore(ctx).query({ where: { orderId }, limit: 200 });
+	const earliest = items
+		.map((row) => row.data as Refund)
+		.filter((r) => r.orderStatusBefore && !REFUND_STATUSES.has(r.orderStatusBefore))
+		.sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
+	return earliest?.orderStatusBefore;
 }

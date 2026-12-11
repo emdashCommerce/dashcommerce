@@ -78,6 +78,14 @@ const { currencies, current, label, afterChange } = Astro.props;
     color: #111;
     background: #fff;
   }
+  .dc-currency-switcher {
+    flex-wrap: wrap;
+  }
+  .dc-currency-switcher__hint {
+    font-size: .7rem;
+    /* The picker's own colour, so the hint reads on any header. */
+    color: inherit;
+  }
   .dc-currency-switcher__error {
     color: var(--ember, #e57373);
     font-size: .75rem;

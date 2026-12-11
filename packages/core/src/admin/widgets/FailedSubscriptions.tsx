@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
 import { Loading, usePluginAPI } from "../kit";
 import { MoneyDisplay } from "../ui/MoneyDisplay";
+import { intervalLabel } from "../../subscriptions/interval-label";
+import { renewalAmountOf } from "../../subscriptions/renewal-amount";
 import type { Subscription } from "../../types";
+import { T } from "../theme";
 
 interface Shape {
 	count: number;
@@ -24,14 +27,14 @@ export function FailedSubscriptions() {
 
 	return (
 		<div>
-			<div style={{ fontWeight: 700, color: "#a00", marginBottom: 4 }}>
+			<div style={{ fontWeight: 700, color: T.danger, marginBottom: 4 }}>
 				{data.count} past-due
 			</div>
 			<ul style={{ margin: 0, paddingLeft: 18 }}>
 				{(data.items ?? []).map((s) => (
 					<li key={s.id}>
-						<MoneyDisplay value={s.unitAmount} /> / {s.intervalCount}{" "}
-						{s.interval}
+						<MoneyDisplay value={renewalAmountOf(s)} /> /{" "}
+						{intervalLabel(s.interval, s.intervalCount)}
 					</li>
 				))}
 			</ul>

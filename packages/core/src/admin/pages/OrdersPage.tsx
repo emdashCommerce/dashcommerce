@@ -30,8 +30,9 @@ import { EmptyState } from "../ui/EmptyState";
 import { MoneyDisplay } from "../ui/MoneyDisplay";
 import { StatusBadge } from "../ui/StatusBadge";
 import type { Order, OrderStatus, PaymentStatus } from "../../types";
-import { useListControls } from "../hooks/useListControls";
+import { listBody, useListControls } from "../hooks/useListControls";
 import { OrderDetailPage } from "./OrderDetailPage";
+import { T } from "../theme";
 
 // The emdash admin shell resolves plugin pages by *exact* path match on the
 // entry's `pages` map, so a parametric key like `/orders/:id` never mounts.
@@ -141,6 +142,8 @@ function OrdersList() {
 		filters.to,
 	].filter((v) => v !== "" && v !== undefined && v !== null).length;
 
+	const body = listBody({ itemCount: items.length, loading, error });
+
 	return (
 		<Card title="Orders">
 			<div
@@ -216,7 +219,7 @@ function OrdersList() {
 						marginBottom: 12,
 					}}
 				>
-					<span style={{ color: "#6b7280", fontSize: 13 }}>
+					<span style={{ color: T.textMuted, fontSize: 13 }}>
 						{activeFilterCount} filter{activeFilterCount === 1 ? "" : "s"} applied
 					</span>
 					<Button size="sm" variant="secondary" onClick={resetFilters}>
@@ -231,7 +234,7 @@ function OrdersList() {
 				</Alert>
 			)}
 
-			{items.length === 0 && !loading ? (
+			{body === "none" ? null : body === "empty" ? (
 				<EmptyState
 					title={
 						activeFilterCount > 0 ? "No orders match" : "No orders yet"
@@ -295,7 +298,7 @@ function OrdersList() {
 								Load more
 							</Button>
 						) : items.length > 0 ? (
-							<span style={{ color: "#6b7280", fontSize: 13 }}>
+							<span style={{ color: T.textMuted, fontSize: 13 }}>
 								End of results — {items.length} orders
 							</span>
 						) : null}

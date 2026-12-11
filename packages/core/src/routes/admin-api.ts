@@ -17,7 +17,6 @@ import type {
 	Customer,
 	Order,
 	OrderItem,
-	ProductFields,
 	Refund,
 	Review,
 	ShippingClass,
@@ -27,6 +26,7 @@ import type {
 	Subscription,
 	TaxRate,
 	Vendor,
+	VendorPaymentAccount,
 	VendorPayout,
 } from "../types";
 import { refundOrder } from "../orders/refund";
@@ -48,6 +48,15 @@ import {
 	validateSettingsKey,
 } from "../settings/schema";
 import { normalizeCurrencyList } from "../data/currencies";
+import {
+	type PaymentProvider,
+	getPaymentProvider,
+	listPaymentProviders,
+	loadPaymentProviderCredentials,
+	providerCheckoutStyles,
+	providerCredentialSetting,
+} from "../payment-provider";
+import { EDITOR_ROUTE_PERMISSION } from "./route-permissions";
 
 // ────────────────────────────────────────────────────────────────────────────
 // Helpers
@@ -105,6 +114,17 @@ async function requireConnectEnabled(ctx: PluginContext): Promise<boolean> {
 	return (await ctx.kv.get<boolean>("settings:connectEnabled")) === true;
 }
 
+/**
+ * Vendor routes are useful when either Stripe Connect is on or a registered
+ * provider can split a payment across vendor accounts (Flutterwave
+ * subaccounts). The Stripe-only onboarding, refresh and payout routes still
+ * require Connect itself.
+ */
+async function requireVendorRoutesEnabled(ctx: PluginContext): Promise<boolean> {
+	if (await requireConnectEnabled(ctx)) return true;
+	return listPaymentProviders().some((provider) => provider.capabilities?.splits === true);
+}
+
 function connectOffResponse(): Response {
 	return json(
 		{
@@ -116,9 +136,68 @@ function connectOffResponse(): Response {
 	);
 }
 
-function storeOf<T>(ctx: PluginContext, name: string): StorageCollection<T> {
-	return (ctx.storage as unknown as Record<string, StorageCollection<T>>)[name] as StorageCollection<T>;
+function vendorRoutesOffResponse(): Response {
+	return json(
+		{
+			error: "marketplace_disabled",
+			message:
+				"Multi-vendor marketplace is disabled. Enable Stripe Connect, or install a payment provider that supports split payments, to use vendor routes.",
+		},
+		409,
+	);
 }
+
+function storeOf<T>(ctx: PluginContext, name: string): StorageCollection<T> {
+	return (ctx.storage as unknown as Record<string, StorageCollection<T>>)[
+		name
+	] as StorageCollection<T>;
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+// Admin-only actions — refunds and payment settings
+// ────────────────────────────────────────────────────────────────────────────
+
+/** EmDash's `Role.ADMIN`. Plugin routes see the caller's role as a number. */
+const EMDASH_ADMIN_ROLE = 50;
+
+/**
+ * Routes Editors may call declare `EDITOR_ROUTE_PERMISSION`; EmDash lets them
+ * through for every method. Their handlers check for an Admin before a
+ * refund, a payment setting, a vendor payout or a subscription change.
+ * Routes that are Admin-only throughout declare no permission, so EmDash's
+ * `plugins:manage` default refuses Editors before the handler runs.
+ * No `ctx.user` means we can't tell who is asking, so the answer is no.
+ */
+function isAdmin(routeCtx: RouteContext): boolean {
+	const role = routeCtx.user?.role;
+	return typeof role === "number" && role >= EMDASH_ADMIN_ROLE;
+}
+
+function adminOnly(message: string): Response {
+	return json({ error: { code: "ADMIN_ONLY", message } }, 403);
+}
+
+/** Settings that pick or reach the payment provider: admin-only. */
+const PAYMENT_SETTINGS_KEYS: ReadonlySet<string> = new Set<string>([
+	"paymentProvider",
+	"checkoutMode",
+	"stripeSecretKey",
+	"stripePublishableKey",
+	"stripeWebhookSecret",
+]);
+
+function isPaymentSetting(key: string): boolean {
+	return PAYMENT_SETTINGS_KEYS.has(key) || providerCredentialSetting(key) !== undefined;
+}
+
+/**
+ * Turning the multi-vendor marketplace on and the platform's cut of each
+ * vendor payout: admin-only, like the other vendor payout changes.
+ */
+const VENDOR_PAYOUT_SETTINGS_KEYS: ReadonlySet<string> = new Set<string>([
+	"connectEnabled",
+	"connectPlatformFeePercent",
+]);
 
 // ────────────────────────────────────────────────────────────────────────────
 // Settings — GET/POST with secret masking (validation lives in settings/schema)
@@ -129,14 +208,101 @@ function secretHint(value: unknown): string {
 	return `${MASKED_SECRET_PREFIX}${value.slice(-4)}`;
 }
 
+/** Only https URLs and image data URIs may reach an <img src>. */
+function safeLogo(logo: string | undefined): string | null {
+	if (!logo) return null;
+	return /^https:\/\//i.test(logo) || /^data:image\/(svg\+xml|png|webp|jpeg);/i.test(logo)
+		? logo
+		: null;
+}
+
+/** A registered non-Stripe provider's credential setting, for validation. */
+function providerCredentialSpec(key: string): { prefixes?: readonly string[] } | undefined {
+	return providerCredentialSetting(key)?.spec;
+}
+
+/**
+ * `paymentProvider` must name a provider registered on this server. The
+ * schema only checks its shape (it can't see the registry), so without this
+ * a typo or a provider whose package isn't imported would save and then
+ * fail at checkout.
+ */
+function unregisteredProviderError(value: unknown): string | null {
+	if (typeof value !== "string" || getPaymentProvider(value)) return null;
+	const registered = listPaymentProviders()
+		.map((p) => p.id)
+		.join(", ");
+	return `paymentProvider "${value}" is not a registered payment provider. Registered: ${registered}. Import the provider's package in a server module first.`;
+}
+
+function isSecretSetting(key: string): boolean {
+	return SECRET_SETTINGS_KEYS.has(key) || providerCredentialSetting(key) !== undefined;
+}
+
+async function secretStatus(ctx: PluginContext, key: string) {
+	const v = await ctx.kv.get(`settings:${key}`);
+	const isSet = typeof v === "string" && v.length > 0;
+	return { isSet, hint: isSet ? secretHint(v) : null };
+}
+
+/**
+ * Registered providers for the admin picker: Stripe first (its fields are
+ * the fixed Stripe settings), then each other provider with its declared
+ * credential fields and whether each secret is set. Never the secrets.
+ */
+/**
+ * The countries a provider's account look-up covers, as upper-case ISO-2
+ * codes, or null when it covers every country (or the provider has none).
+ */
+function payoutVerificationCountries(provider: PaymentProvider): string[] | null {
+	if (typeof provider.resolvePayoutAccount !== "function") return null;
+	const countries = provider.payoutVerificationCountries;
+	if (!Array.isArray(countries)) return null;
+	return countries
+		.filter((c): c is string => typeof c === "string" && /^[A-Za-z]{2}$/.test(c))
+		.map((c) => c.toUpperCase());
+}
+
+async function providerSettingsRows(ctx: PluginContext) {
+	const rows: Array<Record<string, unknown>> = [];
+	for (const provider of listPaymentProviders()) {
+		const card = {
+			id: provider.id,
+			label: provider.label,
+			description: provider.description ?? null,
+			logo: safeLogo(provider.logo),
+			brandColour: /^#[0-9a-f]{6}$/i.test(provider.brandColour ?? "") ? provider.brandColour : null,
+		};
+		if (provider.id === "stripe") {
+			rows.unshift(card);
+			continue;
+		}
+		rows.push({
+			...card,
+			credentialFields: provider.credentialFields ?? {},
+			capabilities: provider.capabilities ?? {},
+			checkoutStyles: providerCheckoutStyles(provider),
+			canCheckConnection: typeof provider.checkConnection === "function",
+			payoutOnboarding: typeof provider.createPayoutAccount === "function",
+			payoutVerification: typeof provider.resolvePayoutAccount === "function",
+			payoutVerificationCountries: payoutVerificationCountries(provider),
+			secrets: {
+				secretKey: await secretStatus(ctx, `${provider.id}SecretKey`),
+				webhookSecret: await secretStatus(ctx, `${provider.id}WebhookSecret`),
+				...(provider.credentialFields?.publicKey
+					? { publicKey: await secretStatus(ctx, `${provider.id}PublicKey`) }
+					: {}),
+			},
+		});
+	}
+	return rows;
+}
+
 // ────────────────────────────────────────────────────────────────────────────
 // Handlers
 // ────────────────────────────────────────────────────────────────────────────
 
-async function queryOrders(
-	ctx: PluginContext,
-	req: Request,
-): Promise<Response> {
+async function queryOrders(ctx: PluginContext, req: Request): Promise<Response> {
 	const url = new URL(req.url);
 	const status = url.searchParams.get("status");
 	const paymentStatus = url.searchParams.get("paymentStatus");
@@ -210,9 +376,7 @@ async function queryOrders(
 			{
 				error: "query_failed",
 				message:
-					err instanceof Error
-						? err.message
-						: "Could not query orders — please contact support",
+					err instanceof Error ? err.message : "Could not query orders — please contact support",
 			},
 			500,
 		);
@@ -222,6 +386,7 @@ async function queryOrders(
 async function getOrderDetail(
 	ctx: PluginContext,
 	orderId: string,
+	canRefund: boolean,
 ): Promise<Response> {
 	const order = await storeOf<Order>(ctx, "orders").get(orderId);
 	if (!order) return json({ error: "Order not found" }, 404);
@@ -237,7 +402,7 @@ async function getOrderDetail(
 			limit: 100,
 		})
 	).items.map((r) => ({ ...(r.data as Refund), id: r.id }));
-	return json({ order: { ...order, id: orderId }, items, refunds });
+	return json({ order: { ...order, id: orderId }, items, refunds, canRefund });
 }
 
 async function postOrderRefund(
@@ -250,10 +415,24 @@ async function postOrderRefund(
 		currency?: string;
 		reason?: string;
 		restock?: boolean;
-		lineItemRefunds?: Array<{ orderItemId: string; quantity: number; amount: number; currency: string }>;
+		refundRequestId?: string;
+		lineItemRefunds?: Array<{
+			orderItemId: string;
+			quantity: number;
+			amount: number;
+			currency: string;
+		}>;
 	};
 	if (typeof input.amount !== "number" || !input.currency) {
 		return json({ error: "amount (minor units) and currency required" }, 400);
+	}
+	const requestedRefundId =
+		typeof input.refundRequestId === "string" ? input.refundRequestId.trim() : "";
+	if (requestedRefundId && !/^[A-Za-z0-9:_-]{1,200}$/.test(requestedRefundId)) {
+		return json(
+			{ error: "refundRequestId must be 1–200 letters, digits, colons, underscores or hyphens" },
+			400,
+		);
 	}
 	try {
 		const refund = await refundOrder(ctx, {
@@ -270,16 +449,18 @@ async function postOrderRefund(
 						})),
 					}
 				: {}),
-			idempotencyKey: `refund:${orderId}:${randomId()}`,
+			idempotencyKey: requestedRefundId || `refund:${orderId}:${randomId()}`,
 		});
 		return json({ refund });
 	} catch (err) {
-		return json(
-			{ error: err instanceof Error ? err.message : "Refund failed" },
-			400,
-		);
+		return json({ error: err instanceof Error ? err.message : "Refund failed" }, 400);
 	}
 }
+
+const REFUNDED_STATUSES: ReadonlySet<Order["status"]> = new Set<Order["status"]>([
+	"refunded",
+	"partially-refunded",
+]);
 
 async function postOrderStatus(
 	ctx: PluginContext,
@@ -288,15 +469,17 @@ async function postOrderStatus(
 ): Promise<Response> {
 	const body = (routeCtx.input ?? {}) as { status?: Order["status"] };
 	if (!body.status) return json({ error: "status required" }, 400);
+	// A refunded status should come from a real refund. Only an admin can
+	// set one by hand (for a refund made in the provider's dashboard).
+	if (REFUNDED_STATUSES.has(body.status) && !isAdmin(routeCtx)) {
+		return adminOnly("Only an admin can mark an order refunded.");
+	}
 	const order = await storeOf<Order>(ctx, "orders").get(orderId);
 	if (!order) return json({ error: "Order not found" }, 404);
 	try {
 		assertTransition(order.status, body.status);
 	} catch (err) {
-		return json(
-			{ error: err instanceof Error ? err.message : "Invalid transition" },
-			400,
-		);
+		return json({ error: err instanceof Error ? err.message : "Invalid transition" }, 400);
 	}
 	const updated: Order = {
 		...order,
@@ -331,10 +514,7 @@ async function postOrderStatus(
 	return json({ order: updated });
 }
 
-async function loadOrderItems(
-	ctx: PluginContext,
-	orderId: string,
-): Promise<OrderItem[]> {
+async function loadOrderItems(ctx: PluginContext, orderId: string): Promise<OrderItem[]> {
 	const res = await storeOf<OrderItem>(ctx, "order_items").query({
 		where: { orderId },
 		limit: 200,
@@ -342,10 +522,7 @@ async function loadOrderItems(
 	return res.items.map((r) => orderItemFromStorage(r.id, r.data as OrderItem));
 }
 
-async function queryCustomers(
-	ctx: PluginContext,
-	req: Request,
-): Promise<Response> {
+async function queryCustomers(ctx: PluginContext, req: Request): Promise<Response> {
 	const url = new URL(req.url);
 	const search = url.searchParams.get("search")?.trim().toLowerCase();
 	const guestFilter = url.searchParams.get("guest"); // "true" | "false" | null
@@ -399,19 +576,14 @@ async function queryCustomers(
 			{
 				error: "query_failed",
 				message:
-					err instanceof Error
-						? err.message
-						: "Could not query customers — please contact support",
+					err instanceof Error ? err.message : "Could not query customers — please contact support",
 			},
 			500,
 		);
 	}
 }
 
-async function getCustomerDetail(
-	ctx: PluginContext,
-	customerId: string,
-): Promise<Response> {
+async function getCustomerDetail(ctx: PluginContext, customerId: string): Promise<Response> {
 	const customer = await storeOf<Customer>(ctx, "customers").get(customerId);
 	if (!customer) return json({ error: "Customer not found" }, 404);
 	const [orders, subs] = await Promise.all([
@@ -459,9 +631,7 @@ async function upsertCoupon(
 ): Promise<Coupon> {
 	const now = new Date().toISOString();
 	const id = couponId ?? randomId();
-	const existing = couponId
-		? await storeOf<Coupon>(ctx, "coupons").get(couponId)
-		: null;
+	const existing = couponId ? await storeOf<Coupon>(ctx, "coupons").get(couponId) : null;
 	const record: Coupon = {
 		id,
 		code: input.code.toUpperCase(),
@@ -474,12 +644,8 @@ async function upsertCoupon(
 		...(input.endsAt ? { endsAt: input.endsAt } : {}),
 		...(input.minAmount ? { minAmount: input.minAmount } : {}),
 		...(input.maxAmount ? { maxAmount: input.maxAmount } : {}),
-		...(input.includedProductIds
-			? { includedProductIds: input.includedProductIds }
-			: {}),
-		...(input.excludedProductIds
-			? { excludedProductIds: input.excludedProductIds }
-			: {}),
+		...(input.includedProductIds ? { includedProductIds: input.includedProductIds } : {}),
+		...(input.excludedProductIds ? { excludedProductIds: input.excludedProductIds } : {}),
 		excludeSaleItems: input.excludeSaleItems ?? false,
 		...(input.usageLimit !== undefined ? { usageLimit: input.usageLimit } : {}),
 		...(input.usageLimitPerCustomer !== undefined
@@ -599,10 +765,7 @@ function validateTaxRateInput(
 	return { ok: true, value: out };
 }
 
-async function postTaxRate(
-	ctx: PluginContext,
-	routeCtx: RouteContext,
-): Promise<Response> {
+async function postTaxRate(ctx: PluginContext, routeCtx: RouteContext): Promise<Response> {
 	const input = (routeCtx.input ?? {}) as Record<string, unknown>;
 	const validated = validateTaxRateInput(input);
 	if (!validated.ok) return json({ error: validated.error }, 400);
@@ -683,10 +846,7 @@ function validateShippingZone(
 				};
 			}
 			if (l.regions !== undefined) {
-				if (
-					!Array.isArray(l.regions) ||
-					l.regions.some((r) => typeof r !== "string")
-				) {
+				if (!Array.isArray(l.regions) || l.regions.some((r) => typeof r !== "string")) {
 					return { ok: false, error: "regions must be an array of strings" };
 				}
 				locations.push({ country: l.country, regions: l.regions as string[] });
@@ -709,10 +869,7 @@ function validateShippingZone(
 	return { ok: true, value: out };
 }
 
-async function postShippingZone(
-	ctx: PluginContext,
-	routeCtx: RouteContext,
-): Promise<Response> {
+async function postShippingZone(ctx: PluginContext, routeCtx: RouteContext): Promise<Response> {
 	const input = (routeCtx.input ?? {}) as Record<string, unknown>;
 	const v = validateShippingZone(input);
 	if (!v.ok) return json({ error: v.error }, 400);
@@ -751,10 +908,7 @@ async function patchShippingZone(
 	return json({ zone: next });
 }
 
-async function deleteShippingZone(
-	ctx: PluginContext,
-	id: string,
-): Promise<Response> {
+async function deleteShippingZone(ctx: PluginContext, id: string): Promise<Response> {
 	const store = storeOf<ShippingZone>(ctx, "shipping_zones");
 	const current = await store.get(id);
 	if (!current) return json({ error: "Zone not found" }, 404);
@@ -769,8 +923,7 @@ async function deleteShippingZone(
 	if (zoneHasMethods) {
 		return json(
 			{
-				error:
-					"Zone still has methods — delete the methods first or move them to another zone.",
+				error: "Zone still has methods — delete the methods first or move them to another zone.",
 			},
 			409,
 		);
@@ -805,8 +958,7 @@ function validateShippingMethod(
 		) {
 			return {
 				ok: false,
-				error:
-					"type must be one of flat_rate | free_shipping | local_pickup | weight_based",
+				error: "type must be one of flat_rate | free_shipping | local_pickup | weight_based",
 			};
 		}
 		out.type = input.type;
@@ -836,10 +988,7 @@ function validateShippingMethod(
 	return { ok: true, value: out };
 }
 
-async function postShippingMethod(
-	ctx: PluginContext,
-	routeCtx: RouteContext,
-): Promise<Response> {
+async function postShippingMethod(ctx: PluginContext, routeCtx: RouteContext): Promise<Response> {
 	const input = (routeCtx.input ?? {}) as Record<string, unknown>;
 	const v = validateShippingMethod(input);
 	if (!v.ok) return json({ error: v.error }, 400);
@@ -873,10 +1022,7 @@ async function patchShippingMethod(
 	return json({ method: next });
 }
 
-async function deleteShippingMethod(
-	ctx: PluginContext,
-	id: string,
-): Promise<Response> {
+async function deleteShippingMethod(ctx: PluginContext, id: string): Promise<Response> {
 	const store = storeOf<ShippingMethod>(ctx, "shipping_methods");
 	const current = await store.get(id);
 	if (!current) return json({ error: "Method not found" }, 404);
@@ -916,10 +1062,7 @@ function validateShippingClass(
 	return { ok: true, value: out };
 }
 
-async function postShippingClass(
-	ctx: PluginContext,
-	routeCtx: RouteContext,
-): Promise<Response> {
+async function postShippingClass(ctx: PluginContext, routeCtx: RouteContext): Promise<Response> {
 	const input = (routeCtx.input ?? {}) as Record<string, unknown>;
 	const v = validateShippingClass(input);
 	if (!v.ok) return json({ error: v.error }, 400);
@@ -928,9 +1071,7 @@ async function postShippingClass(
 		id,
 		slug: v.value.slug as string,
 		name: v.value.name as string,
-		...(v.value.description !== undefined
-			? { description: v.value.description }
-			: {}),
+		...(v.value.description !== undefined ? { description: v.value.description } : {}),
 	};
 	try {
 		await storeOf<ShippingClass>(ctx, "shipping_classes").put(id, row);
@@ -971,10 +1112,7 @@ async function patchShippingClass(
 	return json({ class: next });
 }
 
-async function deleteShippingClass(
-	ctx: PluginContext,
-	id: string,
-): Promise<Response> {
+async function deleteShippingClass(ctx: PluginContext, id: string): Promise<Response> {
 	const store = storeOf<ShippingClass>(ctx, "shipping_classes");
 	const current = await store.get(id);
 	if (!current) return json({ error: "Class not found" }, 404);
@@ -982,10 +1120,7 @@ async function deleteShippingClass(
 	return json({ ok: true });
 }
 
-async function listSubscriptions(
-	ctx: PluginContext,
-	req: Request,
-): Promise<Response> {
+async function listSubscriptions(ctx: PluginContext, req: Request): Promise<Response> {
 	const url = new URL(req.url);
 	const status = url.searchParams.get("status");
 	const email = url.searchParams.get("email")?.trim().toLowerCase();
@@ -1037,11 +1172,19 @@ async function listSubscriptions(
 				}),
 			);
 			const emailById = new Map(customers);
-			items = items.filter((s) =>
-				(emailById.get(s.customerId) ?? "").includes(email),
-			);
+			items = items.filter((s) => (emailById.get(s.customerId) ?? "").includes(email));
 		}
-		return json({ items, cursor: result.cursor, hasMore: result.hasMore });
+		return json({
+			items: items.map((subscription) => {
+				const providerId = subscription.providerId ?? "stripe";
+				return {
+					...subscription,
+					providerLabel: getPaymentProvider(providerId)?.label ?? providerId,
+				};
+			}),
+			cursor: result.cursor,
+			hasMore: result.hasMore,
+		});
 	} catch (err) {
 		ctx.log.error("listSubscriptions failed", {
 			error: err instanceof Error ? err.message : String(err),
@@ -1065,8 +1208,7 @@ async function postSubscriptionAction(
 	action: string,
 	routeCtx: RouteContext,
 ): Promise<Response> {
-	const client = await loadStripeClient(ctx);
-	if (!client) return json({ error: "Stripe not configured" }, 500);
+	const client = (await loadStripeClient(ctx)) ?? undefined;
 	const body = (routeCtx.input ?? {}) as {
 		mode?: "immediate" | "at_period_end";
 		resumesAt?: number;
@@ -1094,10 +1236,7 @@ async function postSubscriptionAction(
 		}
 		return json({ error: `Unknown action ${action}` }, 400);
 	} catch (err) {
-		return json(
-			{ error: err instanceof Error ? err.message : "Action failed" },
-			500,
-		);
+		return json({ error: err instanceof Error ? err.message : "Action failed" }, 500);
 	}
 }
 
@@ -1159,9 +1298,7 @@ async function listReviews(ctx: PluginContext, req: Request): Promise<Response> 
 			{
 				error: "query_failed",
 				message:
-					err instanceof Error
-						? err.message
-						: "Could not query reviews — please contact support",
+					err instanceof Error ? err.message : "Could not query reviews — please contact support",
 			},
 			500,
 		);
@@ -1179,21 +1316,13 @@ async function postReviewModerate(
 	};
 	if (!body.status) return json({ error: "status required" }, 400);
 	try {
-		const updated = await moderateReview(
-			ctx,
-			reviewId,
-			body.status,
-			body.moderatedByUserId,
-		);
+		const updated = await moderateReview(ctx, reviewId, body.status, body.moderatedByUserId);
 		if (body.status === "approved" || updated.status === "approved") {
 			await recomputeSummary(ctx, updated.productId);
 		}
 		return json({ review: updated });
 	} catch (err) {
-		return json(
-			{ error: err instanceof Error ? err.message : "Moderation failed" },
-			500,
-		);
+		return json({ error: err instanceof Error ? err.message : "Moderation failed" }, 500);
 	}
 }
 
@@ -1220,7 +1349,10 @@ async function listVendors(ctx: PluginContext, req: Request): Promise<Response> 
 			(v) =>
 				v.name.toLowerCase().includes(q) ||
 				v.email.toLowerCase().includes(q) ||
-				v.stripeAccountId.toLowerCase().includes(q),
+				(v.stripeAccountId ?? "").toLowerCase().includes(q) ||
+				Object.values(v.paymentAccounts ?? {}).some((account) =>
+					account.accountReference.toLowerCase().includes(q),
+				),
 		);
 	}
 	return json({ items, cursor: result.cursor, hasMore: result.hasMore });
@@ -1237,6 +1369,8 @@ async function patchVendor(
 	const input = (routeCtx.input ?? {}) as {
 		name?: string;
 		platformFeePercent?: number;
+		paymentAccount?: PaymentAccountInput;
+		paymentAccounts?: PaymentAccountInput[];
 	};
 	const patch: Partial<Vendor> = {};
 	if (typeof input.name === "string") {
@@ -1251,6 +1385,23 @@ async function patchVendor(
 		}
 		patch.platformFeePercent = fee;
 	}
+	const accountInputs =
+		input.paymentAccounts ?? (input.paymentAccount ? [input.paymentAccount] : []);
+	if (accountInputs.length > 0) {
+		const accounts = { ...(current.paymentAccounts ?? {}) };
+		for (const raw of accountInputs) {
+			const parsed = parsePaymentAccount(raw);
+			if (!parsed.ok) return json({ error: parsed.error }, 400);
+			if (parsed.account) accounts[parsed.providerId] = parsed.account;
+			else delete accounts[parsed.providerId];
+		}
+		patch.paymentAccounts = Object.keys(accounts).length > 0 ? accounts : undefined;
+		if (!current.stripeAccountId) {
+			patch.onboardingStatus = Object.values(accounts).some((a) => a.status === "active")
+				? "active"
+				: "pending";
+		}
+	}
 	if (Object.keys(patch).length === 0) {
 		return json({ error: "No updatable fields provided" }, 400);
 	}
@@ -1263,15 +1414,359 @@ async function patchVendor(
 	return json({ vendor: { ...next, id: vendorId } });
 }
 
-async function refreshVendorFromStripe(
+interface PaymentAccountInput {
+	providerId?: string;
+	accountReference?: string | null;
+	status?: string;
+	currency?: string;
+	label?: string;
+}
+
+type ParsedPaymentAccount =
+	| { ok: true; providerId: string; account: VendorPaymentAccount | null }
+	| { ok: false; error: string };
+
+/**
+ * Validate a vendor payment account from the admin API. `accountReference:
+ * null` (or an empty string) removes the provider's account; anything else
+ * must name a registered provider that declares `capabilities.splits`.
+ */
+function parsePaymentAccount(input: PaymentAccountInput): ParsedPaymentAccount {
+	const providerId = typeof input.providerId === "string" ? input.providerId.trim() : "";
+	if (!providerId) return { ok: false, error: "paymentAccount.providerId is required" };
+	const provider = getPaymentProvider(providerId);
+	if (!provider) return { ok: false, error: `Unknown payment provider "${providerId}"` };
+	if (!provider.capabilities?.splits) {
+		return { ok: false, error: `Payment provider "${providerId}" does not support split payments` };
+	}
+
+	const rawReference = input.accountReference;
+	if (rawReference === null || (typeof rawReference === "string" && rawReference.trim() === "")) {
+		return { ok: true, providerId, account: null };
+	}
+	if (typeof rawReference !== "string") {
+		return { ok: false, error: "paymentAccount.accountReference must be a string or null" };
+	}
+	const accountReference = rawReference.trim();
+	if (!/^\S{4,128}$/u.test(accountReference)) {
+		return {
+			ok: false,
+			error: "paymentAccount.accountReference must be 4–128 characters with no spaces",
+		};
+	}
+
+	const status = input.status ?? "active";
+	if (status !== "active" && status !== "pending" && status !== "disabled") {
+		return { ok: false, error: "paymentAccount.status must be active, pending or disabled" };
+	}
+
+	const currencyRaw = input.currency?.trim().toUpperCase();
+	if (currencyRaw && !/^[A-Z]{3}$/u.test(currencyRaw)) {
+		return { ok: false, error: "paymentAccount.currency must be an ISO 4217 code" };
+	}
+
+	const label = input.label?.trim();
+	if (label && label.length > 80) {
+		return { ok: false, error: "paymentAccount.label must be at most 80 characters" };
+	}
+
+	return {
+		ok: true,
+		providerId,
+		account: {
+			accountReference,
+			status,
+			...(currencyRaw ? { currency: currencyRaw } : {}),
+			...(label ? { label } : {}),
+			updatedAt: new Date().toISOString(),
+		},
+	};
+}
+
+async function createVendor(ctx: PluginContext, routeCtx: RouteContext): Promise<Response> {
+	const input = (routeCtx.input ?? {}) as {
+		name?: string;
+		email?: string;
+		platformFeePercent?: number;
+		paymentAccount?: PaymentAccountInput;
+	};
+	const name = typeof input.name === "string" ? input.name.trim() : "";
+	if (!name) return json({ error: "name is required" }, 400);
+	const email = typeof input.email === "string" ? input.email.trim() : "";
+	if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+		return json({ error: "A valid email is required" }, 400);
+	}
+	const fee = input.platformFeePercent ?? 0;
+	if (typeof fee !== "number" || !Number.isFinite(fee) || fee < 0 || fee > 100) {
+		return json({ error: "platformFeePercent must be between 0 and 100" }, 400);
+	}
+
+	const accounts: Record<string, VendorPaymentAccount> = {};
+	if (input.paymentAccount) {
+		const parsed = parsePaymentAccount(input.paymentAccount);
+		if (!parsed.ok) return json({ error: parsed.error }, 400);
+		if (parsed.account) accounts[parsed.providerId] = parsed.account;
+	}
+
+	const id = randomId();
+	const now = new Date().toISOString();
+	const vendor: Vendor = {
+		id,
+		name,
+		email,
+		onboardingStatus: Object.values(accounts).some((a) => a.status === "active")
+			? "active"
+			: "pending",
+		platformFeePercent: fee,
+		detailsSubmitted: false,
+		chargesEnabled: false,
+		payoutsEnabled: false,
+		...(Object.keys(accounts).length > 0 ? { paymentAccounts: accounts } : {}),
+		createdAt: now,
+		updatedAt: now,
+	};
+	await storeOf<Vendor>(ctx, "vendors").put(id, vendor);
+	return json({ vendor }, 201);
+}
+
+function maskAccountNumber(value: string): string {
+	const trimmed = value.trim();
+	if (trimmed.length <= 4) return "••••";
+	return `••••${trimmed.slice(-4)}`;
+}
+
+async function listProviderPayoutBanks(ctx: PluginContext, req: Request): Promise<Response> {
+	const url = new URL(req.url);
+	const providerId = (url.searchParams.get("provider") ?? "").trim();
+	const country = (url.searchParams.get("country") ?? "").trim().toUpperCase();
+	if (!providerId) return json({ error: "provider is required" }, 400);
+	if (!/^[A-Z]{2}$/u.test(country)) {
+		return json({ error: "country must be an ISO-2 code" }, 400);
+	}
+	const provider = getPaymentProvider(providerId);
+	if (!provider?.listPayoutBanks) {
+		return json({ error: `Payment provider "${providerId}" does not support payout banks` }, 400);
+	}
+	const credentials = await loadPaymentProviderCredentials(ctx.kv, providerId);
+	if (!credentials) {
+		return json({ error: `Payment provider "${providerId}" is not configured` }, 400);
+	}
+	try {
+		const banks = await provider.listPayoutBanks(ctx, country, credentials);
+		return json({ banks });
+	} catch (err) {
+		return json({ error: err instanceof Error ? err.message : "Could not load banks" }, 502);
+	}
+}
+
+async function resolveProviderPayoutAccount(
 	ctx: PluginContext,
-	vendorId: string,
+	routeCtx: RouteContext,
 ): Promise<Response> {
+	const input = (routeCtx.input ?? {}) as {
+		providerId?: string;
+		accountNumber?: string;
+		bankCode?: string;
+	};
+	const providerId = typeof input.providerId === "string" ? input.providerId.trim() : "";
+	const accountNumber = typeof input.accountNumber === "string" ? input.accountNumber.trim() : "";
+	const bankCode = typeof input.bankCode === "string" ? input.bankCode.trim() : "";
+	if (!providerId) return json({ error: "providerId is required" }, 400);
+	if (!/^\S{4,34}$/u.test(accountNumber)) {
+		return json({ error: "accountNumber must be 4–34 characters with no spaces" }, 400);
+	}
+	if (!/^\S{1,16}$/u.test(bankCode)) {
+		return json({ error: "bankCode is required" }, 400);
+	}
+	const provider = getPaymentProvider(providerId);
+	if (!provider?.resolvePayoutAccount) {
+		return json(
+			{ error: `Payment provider "${providerId}" does not support account resolution` },
+			400,
+		);
+	}
+	const credentials = await loadPaymentProviderCredentials(ctx.kv, providerId);
+	if (!credentials) {
+		return json({ error: `Payment provider "${providerId}" is not configured` }, 400);
+	}
+	try {
+		const result = await provider.resolvePayoutAccount(
+			ctx,
+			{ accountNumber, bankCode },
+			credentials,
+		);
+		if (!result.accountName?.trim()) {
+			return json({ error: "Provider returned no account name" }, 502);
+		}
+		return json({ accountName: result.accountName.trim() });
+	} catch (err) {
+		return json(
+			{ error: err instanceof Error ? err.message : "Could not resolve the account" },
+			502,
+		);
+	}
+}
+
+async function createProviderPayoutAccount(
+	ctx: PluginContext,
+	routeCtx: RouteContext,
+): Promise<Response> {
+	const input = (routeCtx.input ?? {}) as {
+		providerId?: string;
+		vendorId?: string;
+		accountNumber?: string;
+		bankCode?: string;
+		country?: string;
+		businessName?: string;
+		businessEmail?: string;
+		businessMobile?: string;
+		businessContact?: string;
+		businessContactMobile?: string;
+		splitType?: string;
+		splitValue?: number;
+		metadata?: Record<string, string>;
+		replace?: boolean;
+	};
+	const providerId = typeof input.providerId === "string" ? input.providerId.trim() : "";
+	const vendorId = typeof input.vendorId === "string" ? input.vendorId.trim() : "";
+	const accountNumber = typeof input.accountNumber === "string" ? input.accountNumber.trim() : "";
+	const bankCode = typeof input.bankCode === "string" ? input.bankCode.trim() : "";
+	const country = (typeof input.country === "string" ? input.country : "").trim().toUpperCase();
+	const businessName = typeof input.businessName === "string" ? input.businessName.trim() : "";
+	const businessEmail = typeof input.businessEmail === "string" ? input.businessEmail.trim() : "";
+	const businessMobile =
+		typeof input.businessMobile === "string" ? input.businessMobile.trim() : "";
+
+	if (!providerId || !vendorId) {
+		return json({ error: "providerId and vendorId are required" }, 400);
+	}
+	if (!/^\S{4,34}$/u.test(accountNumber)) {
+		return json({ error: "accountNumber must be 4–34 characters with no spaces" }, 400);
+	}
+	if (!/^\S{1,16}$/u.test(bankCode)) return json({ error: "bankCode is required" }, 400);
+	if (!/^[A-Z]{2}$/u.test(country)) {
+		return json({ error: "country must be an ISO-2 code" }, 400);
+	}
+	if (!businessName) return json({ error: "businessName is required" }, 400);
+	if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(businessEmail)) {
+		return json({ error: "A valid businessEmail is required" }, 400);
+	}
+	if (!businessMobile) return json({ error: "businessMobile is required" }, 400);
+
+	const splitType = input.splitType ?? "percentage";
+	if (splitType !== "percentage" && splitType !== "flat") {
+		return json({ error: "splitType must be percentage or flat" }, 400);
+	}
+	const splitValue = input.splitValue ?? (splitType === "percentage" ? 0.1 : 0);
+	if (typeof splitValue !== "number" || !Number.isFinite(splitValue) || splitValue < 0) {
+		return json({ error: "splitValue must be a non-negative number" }, 400);
+	}
+	if (splitType === "percentage" && splitValue > 1) {
+		return json({ error: "percentage splitValue is a decimal from 0 to 1" }, 400);
+	}
+	if (splitType === "flat" && splitValue <= 0) {
+		return json({ error: "flat splitValue must be positive" }, 400);
+	}
+
+	const provider = getPaymentProvider(providerId);
+	if (!provider?.createPayoutAccount) {
+		return json(
+			{ error: `Payment provider "${providerId}" does not support payout onboarding` },
+			400,
+		);
+	}
+	const lookupCountries = payoutVerificationCountries(provider);
+	const canVerify =
+		typeof provider.resolvePayoutAccount === "function" &&
+		(lookupCountries === null || lookupCountries.includes(country.toUpperCase()));
+	const credentials = await loadPaymentProviderCredentials(ctx.kv, providerId);
+	if (!credentials) {
+		return json({ error: `Payment provider "${providerId}" is not configured` }, 400);
+	}
+
+	const store = storeOf<Vendor>(ctx, "vendors");
+	const vendor = (await store.get(vendorId)) as Vendor | null;
+	if (!vendor) return json({ error: "Vendor not found" }, 404);
+	if (vendor.paymentAccounts?.[providerId] && input.replace !== true) {
+		return json(
+			{
+				error: `Vendor already has a ${providerId} payout account. Remove it or pass replace: true.`,
+			},
+			409,
+		);
+	}
+
+	try {
+		const created = await provider.createPayoutAccount(
+			ctx,
+			{
+				accountNumber,
+				bankCode,
+				country,
+				businessName,
+				businessEmail,
+				businessMobile,
+				...(typeof input.businessContact === "string" && input.businessContact.trim()
+					? { businessContact: input.businessContact.trim() }
+					: {}),
+				...(typeof input.businessContactMobile === "string" && input.businessContactMobile.trim()
+					? { businessContactMobile: input.businessContactMobile.trim() }
+					: {}),
+				splitType,
+				splitValue,
+				...(input.metadata ? { metadata: input.metadata } : {}),
+			},
+			credentials,
+		);
+		if (!created.accountReference?.trim()) {
+			return json({ error: "Provider returned no account reference" }, 502);
+		}
+		if (canVerify && !created.accountName?.trim()) {
+			return json({ error: "Provider returned no account name" }, 502);
+		}
+		const now = new Date().toISOString();
+		const account: VendorPaymentAccount = {
+			accountReference: created.accountReference.trim(),
+			status: "active",
+			...(created.accountName ? { accountName: created.accountName.trim() } : {}),
+			verified: created.verified ?? canVerify,
+			...(created.bankName ? { bankName: created.bankName } : {}),
+			bankCode: created.bankCode ?? bankCode,
+			country: created.country ?? country,
+			maskedAccountNumber: created.maskedAccountNumber ?? maskAccountNumber(accountNumber),
+			...(created.metadata ? { metadata: created.metadata } : {}),
+			...(created.bankName ? { label: created.bankName } : {}),
+			createdAt: now,
+			updatedAt: now,
+		};
+		const accounts = { ...(vendor.paymentAccounts ?? {}), [providerId]: account };
+		const next: Vendor = {
+			...vendor,
+			paymentAccounts: accounts,
+			...(vendor.stripeAccountId ? {} : { onboardingStatus: "active" }),
+			updatedAt: now,
+		};
+		await store.put(vendorId, next);
+		return json({ vendor: { ...next, id: vendorId } }, 201);
+	} catch (err) {
+		return json(
+			{
+				error: err instanceof Error ? err.message : "Could not create the payout account",
+			},
+			502,
+		);
+	}
+}
+
+async function refreshVendorFromStripe(ctx: PluginContext, vendorId: string): Promise<Response> {
 	const client = await loadStripeClient(ctx);
 	if (!client) return json({ error: "Stripe not configured" }, 500);
 	const store = storeOf<Vendor>(ctx, "vendors");
 	const current = (await store.get(vendorId)) as Vendor | null;
 	if (!current) return json({ error: "Vendor not found" }, 404);
+	if (!current.stripeAccountId) {
+		return json({ error: "Vendor has no Stripe account" }, 400);
+	}
 	try {
 		const account = await stripeCall<{
 			id: string;
@@ -1299,10 +1794,7 @@ async function refreshVendorFromStripe(
 		await store.put(vendorId, next);
 		return json({ vendor: { ...next, id: vendorId } });
 	} catch (err) {
-		return json(
-			{ error: err instanceof Error ? err.message : "Stripe refresh failed" },
-			502,
-		);
+		return json({ error: err instanceof Error ? err.message : "Stripe refresh failed" }, 502);
 	}
 }
 
@@ -1322,10 +1814,7 @@ async function postVendorOnboardLink(
 		returnUrl?: string;
 	};
 	if (!body.email || !body.name || !body.refreshUrl || !body.returnUrl) {
-		return json(
-			{ error: "email, name, refreshUrl, returnUrl are required" },
-			400,
-		);
+		return json({ error: "email, name, refreshUrl, returnUrl are required" }, 400);
 	}
 	const result = await startOnboarding(ctx, {
 		...(body.vendorId ? { vendorId: body.vendorId } : {}),
@@ -1378,10 +1867,7 @@ function parseToMs(value: string | null): number {
 		: Date.parse(value);
 }
 
-async function reportRevenue(
-	ctx: PluginContext,
-	req: Request,
-): Promise<Response> {
+async function reportRevenue(ctx: PluginContext, req: Request): Promise<Response> {
 	const url = new URL(req.url);
 	const fromMs = Date.parse(url.searchParams.get("from") ?? "1970-01-01T00:00:00Z");
 	const toMs = parseToMs(url.searchParams.get("to"));
@@ -1418,18 +1904,13 @@ function bucketFor(iso: string, groupBy: string): string {
 		const day = d.getUTCDay() || 7;
 		d.setUTCDate(d.getUTCDate() + 4 - day);
 		const year = d.getUTCFullYear();
-		const weekNum = Math.ceil(
-			((d.getTime() - Date.UTC(year, 0, 1)) / 86_400_000 + 1) / 7,
-		);
+		const weekNum = Math.ceil(((d.getTime() - Date.UTC(year, 0, 1)) / 86_400_000 + 1) / 7);
 		return `${year}-W${String(weekNum).padStart(2, "0")}`;
 	}
 	return iso.slice(0, 10);
 }
 
-async function reportTopProducts(
-	ctx: PluginContext,
-	req: Request,
-): Promise<Response> {
+async function reportTopProducts(ctx: PluginContext, req: Request): Promise<Response> {
 	const url = new URL(req.url);
 	const limit = Math.min(50, Number.parseInt(url.searchParams.get("limit") ?? "10", 10));
 	const fromMs = Date.parse(url.searchParams.get("from") ?? "1970-01-01T00:00:00Z");
@@ -1465,16 +1946,11 @@ async function reportTopProducts(
 		prev.revenue += it.total.amount;
 		counts.set(key, prev);
 	}
-	const items = [...counts.values()]
-		.sort((a, b) => b.revenue - a.revenue)
-		.slice(0, limit);
+	const items = [...counts.values()].sort((a, b) => b.revenue - a.revenue).slice(0, limit);
 	return json({ items });
 }
 
-async function reportTopCustomers(
-	ctx: PluginContext,
-	req: Request,
-): Promise<Response> {
+async function reportTopCustomers(ctx: PluginContext, req: Request): Promise<Response> {
 	const url = new URL(req.url);
 	const limit = Math.min(50, Number.parseInt(url.searchParams.get("limit") ?? "10", 10));
 	const result = await storeOf<Customer>(ctx, "customers").query({ limit: 1000 });
@@ -1520,21 +1996,31 @@ async function widgetRevenue(ctx: PluginContext): Promise<Response> {
 	const now = Date.now();
 	const sevenAgo = new Date(now - 7 * 86_400_000).toISOString();
 	const thirtyAgo = new Date(now - 30 * 86_400_000).toISOString();
-	const result = await storeOf<Order>(ctx, "orders").query({
-		where: { paymentStatus: "paid" },
-		limit: 500,
-	});
-	const seven: Record<string, number> = {};
-	const thirty: Record<string, number> = {};
-	for (const row of result.items) {
-		const o = row.data as Order;
-		if (o.createdAt >= thirtyAgo) {
-			thirty[o.currency] = (thirty[o.currency] ?? 0) + o.paidTotal.amount;
-		}
-		if (o.createdAt >= sevenAgo) {
-			seven[o.currency] = (seven[o.currency] ?? 0) + o.paidTotal.amount;
-		}
+	const range = { gte: thirtyAgo, lte: new Date(now).toISOString() };
+	const orders = storeOf<Order>(ctx, "orders");
+	const paymentStatus = { in: ["paid", "partially-refunded", "refunded"] };
+	const seven: Record<string, number> = Object.create(null);
+	const thirty: Record<string, number> = Object.create(null);
+
+	const dateQueries: NonNullable<Parameters<typeof orders.query>[0]>[] = [
+		{ where: { paidAt: range, paymentStatus } },
+		{ where: { paidAt: null, createdAt: range, paymentStatus } },
+	];
+	for (const query of dateQueries) {
+		let cursor: string | undefined;
+		do {
+			const page = await orders.query({ ...query, limit: 100, cursor });
+			for (const { data: order } of page.items) {
+				const net = Math.max(0, order.paidTotal.amount - (order.refundedTotal?.amount ?? 0));
+				thirty[order.currency] = (thirty[order.currency] ?? 0) + net;
+				if ((order.paidAt ?? order.createdAt) >= sevenAgo) {
+					seven[order.currency] = (seven[order.currency] ?? 0) + net;
+				}
+			}
+			cursor = page.hasMore ? page.cursor ?? undefined : undefined;
+		} while (cursor);
 	}
+
 	return json({ sevenDay: seven, thirtyDay: thirty });
 }
 
@@ -1544,9 +2030,7 @@ async function widgetLowStock(ctx: PluginContext): Promise<Response> {
 	const result = await ctx.content.list("products", { limit: 200 });
 	const items = result.items
 		.map((it) => {
-			const data = normalizeProductFields(
-				it.data as Record<string, unknown>,
-			);
+			const data = normalizeProductFields(it.data as Record<string, unknown>);
 			return {
 				productId: it.id,
 				title: data.title,
@@ -1586,18 +2070,14 @@ async function widgetPendingReviews(ctx: PluginContext): Promise<Response> {
 }
 
 async function widgetFailedSubscriptions(ctx: PluginContext): Promise<Response> {
-	const result = await storeOf<Subscription>(ctx, "subscriptions").query({
-		where: { status: "past_due" },
-		limit: 50,
-	});
-	return json({
-		count: result.items.length,
-		items: result.items
-			.slice(0, 5)
-			.map((r) => ({ ...(r.data as Subscription), id: r.id })),
-	});
+	const subscriptions = storeOf<Subscription>(ctx, "subscriptions");
+	const where = { status: "past_due" };
+	const [count, result] = await Promise.all([
+		subscriptions.count(where),
+		subscriptions.query({ where, limit: 5 }),
+	]);
+	return json({ count, items: result.items.map(({ data, id }) => ({ ...data, id })) });
 }
-
 // ────────────────────────────────────────────────────────────────────────────
 // Route map
 // ────────────────────────────────────────────────────────────────────────────
@@ -1605,19 +2085,22 @@ async function widgetFailedSubscriptions(ctx: PluginContext): Promise<Response> 
 export const adminApiRoutes = {
 	// Orders
 	"admin/orders": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) =>
 			queryOrders(getCtx(routeCtx, _c), routeCtx.request),
 	},
 	"admin/orders/item": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
 			const id = queryOrPath(routeCtx.request, "id", "orders");
 			if (!id) return json({ error: "Missing order id" }, 400);
-			return getOrderDetail(ctx, id);
+			return getOrderDetail(ctx, id, isAdmin(routeCtx));
 		},
 	},
 	"admin/orders/refund": {
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
+			if (!isAdmin(routeCtx)) return adminOnly("Only an admin can issue refunds.");
 			const ctx = getCtx(routeCtx, _c);
 			const id = queryOrPath(routeCtx.request, "id", "orders");
 			if (!id) return json({ error: "Missing order id" }, 400);
@@ -1625,6 +2108,7 @@ export const adminApiRoutes = {
 		},
 	},
 	"admin/orders/status": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
 			const id = queryOrPath(routeCtx.request, "id", "orders");
@@ -1635,10 +2119,12 @@ export const adminApiRoutes = {
 
 	// Customers
 	"admin/customers": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) =>
 			queryCustomers(getCtx(routeCtx, _c), routeCtx.request),
 	},
 	"admin/customers/item": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const id = queryOrPath(routeCtx.request, "id", "customers");
 			if (!id) return json({ error: "Missing customer id" }, 400);
@@ -1648,6 +2134,7 @@ export const adminApiRoutes = {
 
 	// Coupons
 	"admin/coupons": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
 			if (routeCtx.request.method === "POST") {
@@ -1660,6 +2147,7 @@ export const adminApiRoutes = {
 		},
 	},
 	"admin/coupons/item": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
 			const id = queryOrPath(routeCtx.request, "id", "coupons");
@@ -1680,72 +2168,71 @@ export const adminApiRoutes = {
 
 	// Shipping
 	"admin/shipping": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) =>
 			listShippingZones(getCtx(routeCtx, _c)),
 	},
 	"admin/shipping/zones": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
-			if (routeCtx.request.method === "POST")
-				return postShippingZone(ctx, routeCtx);
+			if (routeCtx.request.method === "POST") return postShippingZone(ctx, routeCtx);
 			return listShippingZones(ctx);
 		},
 	},
 	"admin/shipping/zones/item": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
 			const id = queryOrPath(routeCtx.request, "id", "zones");
 			if (!id) return json({ error: "Missing zone id" }, 400);
-			if (routeCtx.request.method === "PATCH")
-				return patchShippingZone(ctx, id, routeCtx);
-			if (routeCtx.request.method === "DELETE")
-				return deleteShippingZone(ctx, id);
+			if (routeCtx.request.method === "PATCH") return patchShippingZone(ctx, id, routeCtx);
+			if (routeCtx.request.method === "DELETE") return deleteShippingZone(ctx, id);
 			return json({ error: "Method not allowed" }, 405);
 		},
 	},
 	"admin/shipping/methods": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
-			if (routeCtx.request.method === "POST")
-				return postShippingMethod(ctx, routeCtx);
+			if (routeCtx.request.method === "POST") return postShippingMethod(ctx, routeCtx);
 			return json({ error: "Method not allowed" }, 405);
 		},
 	},
 	"admin/shipping/methods/item": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
 			const id = queryOrPath(routeCtx.request, "id", "methods");
 			if (!id) return json({ error: "Missing method id" }, 400);
-			if (routeCtx.request.method === "PATCH")
-				return patchShippingMethod(ctx, id, routeCtx);
-			if (routeCtx.request.method === "DELETE")
-				return deleteShippingMethod(ctx, id);
+			if (routeCtx.request.method === "PATCH") return patchShippingMethod(ctx, id, routeCtx);
+			if (routeCtx.request.method === "DELETE") return deleteShippingMethod(ctx, id);
 			return json({ error: "Method not allowed" }, 405);
 		},
 	},
 	"admin/shipping/classes": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
-			if (routeCtx.request.method === "POST")
-				return postShippingClass(ctx, routeCtx);
+			if (routeCtx.request.method === "POST") return postShippingClass(ctx, routeCtx);
 			return json({ error: "Method not allowed" }, 405);
 		},
 	},
 	"admin/shipping/classes/item": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
 			const id = queryOrPath(routeCtx.request, "id", "classes");
 			if (!id) return json({ error: "Missing class id" }, 400);
-			if (routeCtx.request.method === "PATCH")
-				return patchShippingClass(ctx, id, routeCtx);
-			if (routeCtx.request.method === "DELETE")
-				return deleteShippingClass(ctx, id);
+			if (routeCtx.request.method === "PATCH") return patchShippingClass(ctx, id, routeCtx);
+			if (routeCtx.request.method === "DELETE") return deleteShippingClass(ctx, id);
 			return json({ error: "Method not allowed" }, 405);
 		},
 	},
 
 	// Tax
 	"admin/tax/rates": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
 			if (routeCtx.request.method === "POST") return postTaxRate(ctx, routeCtx);
@@ -1753,6 +2240,7 @@ export const adminApiRoutes = {
 		},
 	},
 	"admin/tax/rates/item": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
 			const id = queryOrPath(routeCtx.request, "id", "rates");
@@ -1765,12 +2253,14 @@ export const adminApiRoutes = {
 
 	// Subscriptions
 	"admin/subscriptions": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) =>
 			listSubscriptions(getCtx(routeCtx, _c), routeCtx.request),
 	},
 	"admin/subscriptions/action": {
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
+			if (!isAdmin(routeCtx)) return adminOnly("Only an admin can change a subscription.");
 			const url = new URL(routeCtx.request.url);
 			const input = (routeCtx.input ?? {}) as {
 				id?: string;
@@ -1780,9 +2270,7 @@ export const adminApiRoutes = {
 			const parts = pathParts(routeCtx.request);
 			const subIdx = parts.lastIndexOf("subscriptions");
 			const id =
-				url.searchParams.get("id") ??
-				input.id ??
-				(subIdx !== -1 ? parts[subIdx + 1] : undefined);
+				url.searchParams.get("id") ?? input.id ?? (subIdx !== -1 ? parts[subIdx + 1] : undefined);
 			const action =
 				url.searchParams.get("action") ??
 				input.action ??
@@ -1796,10 +2284,12 @@ export const adminApiRoutes = {
 
 	// Reviews
 	"admin/reviews": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) =>
 			listReviews(getCtx(routeCtx, _c), routeCtx.request),
 	},
 	"admin/reviews/moderate": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const id = queryOrPath(routeCtx.request, "id", "reviews");
 			if (!id) return json({ error: "Missing review id" }, 400);
@@ -1809,29 +2299,69 @@ export const adminApiRoutes = {
 
 	// Vendors
 	"admin/vendors": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
-			if (!(await requireConnectEnabled(ctx))) return connectOffResponse();
+			if (!(await requireVendorRoutesEnabled(ctx))) return vendorRoutesOffResponse();
 			return listVendors(ctx, routeCtx.request);
 		},
 	},
 	"admin/vendors/onboard-link": {
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
+			if (!isAdmin(routeCtx)) return adminOnly("Only an admin can manage vendor payouts.");
 			if (!(await requireConnectEnabled(ctx))) return connectOffResponse();
 			return postVendorOnboardLink(ctx, routeCtx);
 		},
 	},
 	"admin/vendors/item": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
-			if (!(await requireConnectEnabled(ctx))) return connectOffResponse();
+			const writes = routeCtx.request.method === "POST" || routeCtx.request.method === "PATCH";
+			if (writes && !isAdmin(routeCtx)) {
+				return adminOnly("Only an admin can manage vendor payouts.");
+			}
+			if (!(await requireVendorRoutesEnabled(ctx))) return vendorRoutesOffResponse();
+			if (routeCtx.request.method === "POST") {
+				return createVendor(ctx, routeCtx);
+			}
 			const id = queryOrPath(routeCtx.request, "id", "vendors");
 			if (!id) return json({ error: "Missing vendor id" }, 400);
 			if (routeCtx.request.method === "PATCH") {
 				return patchVendor(ctx, id, routeCtx);
 			}
 			return json({ error: "Method not allowed" }, 405);
+		},
+	},
+	"admin/vendors/payout-banks": {
+		permission: EDITOR_ROUTE_PERMISSION,
+		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
+			const ctx = getCtx(routeCtx, _c);
+			if (!(await requireVendorRoutesEnabled(ctx))) return vendorRoutesOffResponse();
+			return listProviderPayoutBanks(ctx, routeCtx.request);
+		},
+	},
+	"admin/vendors/payout-account/resolve": {
+		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
+			const ctx = getCtx(routeCtx, _c);
+			if (!isAdmin(routeCtx)) return adminOnly("Only an admin can manage vendor payouts.");
+			if (!(await requireVendorRoutesEnabled(ctx))) return vendorRoutesOffResponse();
+			if (routeCtx.request.method !== "POST") {
+				return json({ error: "Method not allowed" }, 405);
+			}
+			return resolveProviderPayoutAccount(ctx, routeCtx);
+		},
+	},
+	"admin/vendors/payout-account": {
+		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
+			const ctx = getCtx(routeCtx, _c);
+			if (!isAdmin(routeCtx)) return adminOnly("Only an admin can manage vendor payouts.");
+			if (!(await requireVendorRoutesEnabled(ctx))) return vendorRoutesOffResponse();
+			if (routeCtx.request.method !== "POST") {
+				return json({ error: "Method not allowed" }, 405);
+			}
+			return createProviderPayoutAccount(ctx, routeCtx);
 		},
 	},
 	"admin/vendors/refresh": {
@@ -1855,46 +2385,55 @@ export const adminApiRoutes = {
 
 	// Reports
 	"admin/reports/revenue": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) =>
 			reportRevenue(getCtx(routeCtx, _c), routeCtx.request),
 	},
 	"admin/reports/top-products": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) =>
 			reportTopProducts(getCtx(routeCtx, _c), routeCtx.request),
 	},
 	"admin/reports/top-customers": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) =>
 			reportTopCustomers(getCtx(routeCtx, _c), routeCtx.request),
 	},
 	"admin/reports/mrr": {
-		handler: async (routeCtx: RouteContext, _c?: PluginContext) =>
-			reportMrr(getCtx(routeCtx, _c)),
+		permission: EDITOR_ROUTE_PERMISSION,
+		handler: async (routeCtx: RouteContext, _c?: PluginContext) => reportMrr(getCtx(routeCtx, _c)),
 	},
 
 	// Widgets
 	"admin/widgets/revenue-snapshot": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) =>
 			widgetRevenue(getCtx(routeCtx, _c)),
 	},
 	"admin/widgets/low-stock-alerts": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) =>
 			widgetLowStock(getCtx(routeCtx, _c)),
 	},
 	"admin/widgets/recent-orders": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) =>
 			widgetRecentOrders(getCtx(routeCtx, _c)),
 	},
 	"admin/widgets/pending-reviews": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) =>
 			widgetPendingReviews(getCtx(routeCtx, _c)),
 	},
 	"admin/widgets/failed-subscriptions": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) =>
 			widgetFailedSubscriptions(getCtx(routeCtx, _c)),
 	},
 
 	// Settings
 	"admin/settings": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
 			if (routeCtx.request.method === "POST") {
@@ -1903,19 +2442,32 @@ export const adminApiRoutes = {
 				// real writes.
 				for (const k of Object.keys(body)) {
 					if (
-						SECRET_SETTINGS_KEYS.has(k) &&
+						isSecretSetting(k) &&
 						typeof body[k] === "string" &&
 						(body[k] as string).startsWith(MASKED_SECRET_PREFIX)
 					) {
 						delete body[k];
 					}
 				}
-				const currentEnabled = await ctx.kv.get<string[]>(
-					"settings:enabledCurrencies",
-				);
+				if (!isAdmin(routeCtx) && Object.keys(body).some(isPaymentSetting)) {
+					return adminOnly("Only an admin can change payment settings.");
+				}
+				if (
+					!isAdmin(routeCtx) &&
+					Object.keys(body).some((k) => VENDOR_PAYOUT_SETTINGS_KEYS.has(k))
+				) {
+					return adminOnly("Only an admin can change vendor payout settings.");
+				}
+				const currentEnabled = await ctx.kv.get<string[]>("settings:enabledCurrencies");
 				const report = validateSettings(body, {
 					currentEnabledCurrencies: currentEnabled ?? undefined,
+					extraSecret: providerCredentialSpec,
 				});
+				const providerError = unregisteredProviderError(report.values.paymentProvider);
+				if (providerError) {
+					report.ok = false;
+					report.errors.paymentProvider = providerError;
+				}
 				if (!report.ok) {
 					return json({ error: "invalid_settings", errors: report.errors }, 400);
 				}
@@ -1939,13 +2491,19 @@ export const adminApiRoutes = {
 					values[key] = v ?? null;
 				}
 			}
-			return json({ ...values, _secrets: secrets });
+			return json({
+				...values,
+				_secrets: secrets,
+				_providers: await providerSettingsRows(ctx),
+				_canManagePayments: isAdmin(routeCtx),
+			});
 		},
 	},
 
 	// Stripe health check — used by the Settings page "Test connection" button.
 	"admin/stripe/ping": {
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
+			if (!isAdmin(routeCtx)) return adminOnly("Only an admin can check payment settings.");
 			const ctx = getCtx(routeCtx, _c);
 			const client = await loadStripeClient(ctx);
 			if (!client) {
@@ -1964,10 +2522,51 @@ export const adminApiRoutes = {
 					payoutsEnabled: !!account.payouts_enabled,
 				});
 			} catch (err) {
+				return json({ ok: false, error: err instanceof Error ? err.message : "Ping failed" }, 502);
+			}
+		},
+	},
+
+	// Any registered provider's "Test connection" button (Stripe keeps
+	// admin/stripe/ping). One read-only call with the saved credentials.
+	// Outcomes the button shows (no key saved, rejected, unreachable) are
+	// 200 with ok: false; only a bad request is an error status.
+	"admin/payments/check-connection": {
+		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
+			if (!isAdmin(routeCtx)) return adminOnly("Only an admin can check payment settings.");
+			const ctx = getCtx(routeCtx, _c);
+			const { providerId } = (routeCtx.input ?? {}) as { providerId?: unknown };
+			const provider = typeof providerId === "string" ? getPaymentProvider(providerId) : undefined;
+			if (!provider?.checkConnection) {
 				return json(
-					{ ok: false, error: err instanceof Error ? err.message : "Ping failed" },
-					502,
+					{
+						error: {
+							code: "NO_CONNECTION_CHECK",
+							message: "This provider has no connection check.",
+						},
+					},
+					400,
 				);
+			}
+			const creds = await loadPaymentProviderCredentials(ctx.kv, provider.id);
+			if (!creds) {
+				return json({ ok: false, message: `Save the ${provider.label} secret key first.` });
+			}
+			try {
+				return json(await provider.checkConnection(ctx, creds));
+			} catch (err) {
+				let error = err instanceof Error ? err.message : String(err);
+				for (const secret of [creds.secretKey, creds.webhookSecret]) {
+					if (secret) error = error.split(secret).join("[redacted]");
+				}
+				ctx.log.warn("Payment provider connection check failed", {
+					providerId: provider.id,
+					error,
+				});
+				return json({
+					ok: false,
+					message: `Couldn't reach ${provider.label}. Try again in a moment.`,
+				});
 			}
 		},
 	},
@@ -1975,10 +2574,15 @@ export const adminApiRoutes = {
 	// Single-key settings validator — used by the settings form for
 	// real-time inline error feedback without hitting the full save path.
 	"admin/settings/validate": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext) => {
 			const body = (routeCtx.input ?? {}) as { key?: string; value?: unknown };
 			if (!body.key) return json({ ok: false, error: "key required" }, 400);
-			const result = validateSettingsKey(body.key, body.value);
+			const result = validateSettingsKey(body.key, body.value, providerCredentialSpec);
+			if (result.ok && body.key === "paymentProvider") {
+				const providerError = unregisteredProviderError(result.value);
+				if (providerError) return json({ ok: false, error: providerError });
+			}
 			if (result.ok) return json({ ok: true, value: result.value });
 			return json({ ok: false, error: result.error });
 		},

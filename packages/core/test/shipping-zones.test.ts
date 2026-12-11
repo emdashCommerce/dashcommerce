@@ -44,6 +44,14 @@ describe("shipping zone matching", () => {
 		expect(matchesZone(address("US", "CA"), z)).toBe(false);
 	});
 
+	it("matches country and region codes whatever their case", () => {
+		const z = zone("us-east", [{ country: "US", regions: ["NY", "nj "] }]);
+		expect(matchesZone(address("us", "ny"), z)).toBe(true);
+		expect(matchesZone(address("US", " Nj"), z)).toBe(true);
+		expect(matchesZone(address("us", "ca"), z)).toBe(false);
+		expect(matchesZone(address("us"), zone("us", [{ country: "us" }]))).toBe(true);
+	});
+
 	it("does not match zone with empty locations array", () => {
 		const z = zone("empty", []);
 		expect(matchesZone(address("US", "NY"), z)).toBe(false);

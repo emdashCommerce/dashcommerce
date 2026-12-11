@@ -7,7 +7,8 @@
  * double-clicks don't submit twice.
  */
 
-import { type CSSProperties, useCallback, useEffect, useMemo, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
+import { format as formatMoney, minorUnitsFactor } from "../../money";
 import {
 	Alert,
 	Button,
@@ -25,7 +26,22 @@ import {
 import { MoneyDisplay } from "../ui/MoneyDisplay";
 import { StatusBadge } from "../ui/StatusBadge";
 import { EmptyState } from "../ui/EmptyState";
-import type { Order, OrderItem, OrderStatus, Refund } from "../../types";
+import type {
+	Order,
+	OrderItem,
+	OrderProviderSplitAllocation,
+	OrderStatus,
+	Refund,
+} from "../../types";
+import { T } from "../theme";
+
+/** Stable id for one refund attempt, so a retry after a timeout is idempotent. */
+function newRefundRequestId(): string {
+	if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+		return `refund:${crypto.randomUUID()}`;
+	}
+	return `refund:${Date.now().toString(36)}:${Math.random().toString(36).slice(2)}`;
+}
 
 // Allowed forward transitions mirrored from `../../orders/status.ts` so the
 // UI can hide impossible targets without round-tripping to the server.
@@ -73,6 +89,8 @@ interface OrderDetail {
 	order: Order;
 	items: OrderItem[];
 	refunds: Refund[];
+	/** False for non-admins. Absent from older servers: treat as allowed. */
+	canRefund?: boolean;
 }
 
 export function OrderDetailPage() {
@@ -122,14 +140,23 @@ export function OrderDetailPage() {
 		);
 	}
 
-	const { order, items, refunds } = data;
+	const { order, items, refunds, canRefund } = data;
 
 	return (
 		<div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
 			<BackToOrdersLink />
-			<OrderHeader order={order} onChanged={reload} />
+			<OrderHeader order={order} canMarkRefunded={canRefund !== false} onChanged={reload} />
 			<ItemsCard items={items} />
-			<RefundCard order={order} items={items} onRefunded={reload} />
+			<SplitSettlementCard order={order} />
+			{canRefund === false ? (
+				<Card title="Issue refund">
+					<Alert type="info" title="Admins only">
+						Only an admin can issue refunds.
+					</Alert>
+				</Card>
+			) : (
+				<RefundCard key={order.id} order={order} items={items} onRefunded={reload} />
+			)}
 			<RefundHistoryCard refunds={refunds} />
 		</div>
 	);
@@ -161,15 +188,20 @@ function BackToOrdersLink() {
 
 function OrderHeader({
 	order,
+	canMarkRefunded,
 	onChanged,
 }: {
 	order: Order;
+	/** False for non-admins: a refunded status should come from a real refund. */
+	canMarkRefunded: boolean;
 	onChanged: () => Promise<void> | void;
 }) {
 	const api = usePluginAPI();
 	const [pending, setPending] = useState<OrderStatus | null>(null);
 
-	const targets = ALLOWED_TRANSITIONS[order.status] ?? [];
+	const targets = (ALLOWED_TRANSITIONS[order.status] ?? []).filter(
+		(s) => canMarkRefunded || (s !== "refunded" && s !== "partially-refunded"),
+	);
 
 	async function transition(next: OrderStatus): Promise<void> {
 		if (DESTRUCTIVE_STATUSES.has(next)) {
@@ -214,7 +246,7 @@ function OrderHeader({
 				<div style={rowStyle}>
 					<StatusBadge status={order.status} />
 					<StatusBadge status={order.paymentStatus} />
-					<span style={{ color: "#6b7280", fontSize: 13 }}>
+					<span style={{ color: T.textMuted, fontSize: 13 }}>
 						Placed {new Date(order.createdAt).toLocaleString()}
 					</span>
 				</div>
@@ -233,13 +265,13 @@ function OrderHeader({
 						<MoneyDisplay value={order.refundedTotal} />
 					</span>
 				</div>
-				<div style={{ fontSize: 13, color: "#374151" }}>
+				<div style={{ fontSize: 13, color: T.text }}>
 					<strong>Ship to:</strong>{" "}
 					{`${order.shippingAddress.line1}, ${order.shippingAddress.city}, ${order.shippingAddress.country}`}
 				</div>
 				{targets.length > 0 && (
 					<div style={{ ...rowStyle, marginTop: 4 }}>
-						<span style={{ fontSize: 13, color: "#374151" }}>Move to:</span>
+						<span style={{ fontSize: 13, color: T.text }}>Move to:</span>
 						{targets.map((t) => (
 							<Button
 								key={t}
@@ -278,7 +310,7 @@ function ItemsCard({ items }: { items: OrderItem[] }) {
 							render: (i) => (
 								<>
 									<div>{i.name}</div>
-									<div style={{ fontSize: 12, color: "#6b7280" }}>
+									<div style={{ fontSize: 12, color: T.textMuted }}>
 										SKU {i.sku || "—"}
 									</div>
 								</>
@@ -307,8 +339,74 @@ function ItemsCard({ items }: { items: OrderItem[] }) {
 }
 
 // ────────────────────────────────────────────────────────────────────────────
+// Split settlement
+// ────────────────────────────────────────────────────────────────────────────
+
+function SplitSettlementCard({ order }: { order: Order }) {
+	const split = order.providerSplits;
+	if (!split) return null;
+	return (
+		<Card title="Split settlement">
+			<p style={{ color: T.textMuted, marginTop: 0 }}>
+				Reported by {split.providerId} when the payment was captured. This records what the
+				provider says each account earned; it does not change the shares DashCommerce
+				computed.
+			</p>
+			<Alert type="warning" title="Refunds on split payments">
+				A refund comes out of the platform balance; vendor shares are not recovered
+				automatically. If the provider cannot refund a split payment from DashCommerce, use
+				its dashboard.
+			</Alert>
+			<Table<OrderProviderSplitAllocation>
+				data={split.allocations}
+				getRowKey={(a) => a.accountReference}
+				columns={[
+					{
+						key: "vendor",
+						header: "Vendor",
+						render: (a) => a.vendorId ?? "Unmatched account",
+					},
+					{
+						key: "account",
+						header: "Account",
+						render: (a) => a.accountReference,
+					},
+					{
+						key: "amount",
+						header: "Settled",
+						render: (a) => <MoneyDisplay value={a.amount} />,
+					},
+				]}
+			/>
+			{split.platformRemainder && (
+				<p style={{ marginBottom: 4 }}>
+					<strong>Platform remainder:</strong>{" "}
+					<MoneyDisplay value={split.platformRemainder} />
+				</p>
+			)}
+			{split.providerFee && (
+				<p style={{ marginBottom: 0 }}>
+					<strong>Provider fee:</strong> <MoneyDisplay value={split.providerFee} />
+				</p>
+			)}
+		</Card>
+	);
+}
+
+// ────────────────────────────────────────────────────────────────────────────
 // Refund panel
 // ────────────────────────────────────────────────────────────────────────────
+
+interface RefundAttempt {
+	request: {
+		amount: number;
+		currency: string;
+		reason?: string;
+		restock?: boolean;
+		refundRequestId: string;
+	};
+	providerPending: boolean;
+}
 
 function RefundCard({
 	order,
@@ -321,77 +419,114 @@ function RefundCard({
 }) {
 	const api = usePluginAPI();
 	const remainingMinor = order.paidTotal.amount - order.refundedTotal.amount;
-	const remainingMajor = remainingMinor / 100;
+	const factor = minorUnitsFactor(order.currency);
+	const remainingMajor = remainingMinor / factor;
+	const decimalPlaces = Math.log10(factor);
 
 	const [amountMajor, setAmountMajor] = useState<number | undefined>(undefined);
 	const [reason, setReason] = useState("");
 	const [restock, setRestock] = useState(false);
 	const [pending, setPending] = useState(false);
-
-	const fullRefund = useMemo(() => {
-		return typeof amountMajor === "number" && amountMajor >= remainingMajor;
-	}, [amountMajor, remainingMajor]);
+	const [attempt, setAttempt] = useState<RefundAttempt | null>(null);
+	const submitting = useRef(false);
+	const fieldsLocked = pending || attempt !== null;
 
 	async function issueRefund(): Promise<void> {
-		if (pending) return;
-		const amt = typeof amountMajor === "number" ? Math.round(amountMajor * 100) : 0;
-		if (!Number.isFinite(amt) || amt <= 0) {
+		if (submitting.current) return;
+		const amount = attempt?.request.amount ?? Math.round((amountMajor ?? 0) * factor);
+		if (!Number.isSafeInteger(amount) || amount <= 0) {
 			toast.error("Enter a positive refund amount");
 			return;
 		}
-		if (amt > remainingMinor) {
+		if (!attempt && amount > remainingMinor) {
 			toast.error(
 				"Refund exceeds refundable balance",
 				"Reduce the amount to the remaining balance.",
 			);
 			return;
 		}
-		const ok = await confirm({
-			title: fullRefund ? "Refund the remaining balance?" : "Issue partial refund?",
-			description: fullRefund
-				? "Stripe will return the remaining balance to the customer immediately. This cannot be undone."
-				: "Stripe will return the specified amount to the customer. This cannot be undone.",
-			confirmLabel: "Issue refund",
-			destructive: true,
-		});
-		if (!ok) return;
 
+		submitting.current = true;
 		setPending(true);
 		try {
-			await api.post(`admin/orders/refund?id=${encodeURIComponent(order.id)}`, {
-				amount: amt,
-				currency: order.currency,
-				reason: reason || undefined,
-				restock: restock || undefined,
-			});
-			toast.success(
-				fullRefund ? "Full refund issued" : "Refund issued",
-				`${(amt / 100).toFixed(2)} ${order.currency} returned to customer.`,
+			let activeAttempt = attempt;
+			if (!activeAttempt) {
+				const fullRefund = amount === remainingMinor;
+				const ok = await confirm({
+					title: fullRefund ? "Refund the remaining balance?" : "Issue partial refund?",
+					description: `The payment provider will refund ${formatMoney({ amount, currency: order.currency })} to the customer. This cannot be undone.`,
+					confirmLabel: "Issue refund",
+					destructive: true,
+				});
+				if (!ok) return;
+				activeAttempt = {
+					request: {
+						amount,
+						currency: order.currency,
+						reason: reason || undefined,
+						restock: restock || undefined,
+						refundRequestId: newRefundRequestId(),
+					},
+					providerPending: false,
+				};
+				setAttempt(activeAttempt);
+			}
+
+			const result = await api.post<{ refund: Refund }>(
+				`admin/orders/refund?id=${encodeURIComponent(order.id)}`,
+				activeAttempt.request,
 			);
+			if (result.refund?.status === "pending") {
+				setAttempt({ ...activeAttempt, providerPending: true });
+				toast.info("Refund is pending", "Check its status again for the provider’s final result.");
+				return;
+			}
+			if (result.refund?.status === "failed") {
+				toast.error(
+					"Refund failed at the provider",
+					"The order was not changed. Start a new attempt when you are ready.",
+				);
+			} else if (result.refund?.status === "succeeded") {
+				toast.success(
+					"Refund issued",
+					`${formatMoney(result.refund.amount)} returned to customer.`,
+				);
+			} else {
+				throw new Error("The refund response did not include a recognized status.");
+			}
 			setAmountMajor(undefined);
 			setReason("");
 			setRestock(false);
+			setAttempt(null);
 			await onRefunded();
 		} catch (err) {
-			toast.error(
-				"Refund failed",
-				err instanceof Error ? err.message : String(err),
-			);
+			toast.error("Refund status unavailable", err instanceof Error ? err.message : String(err));
 		} finally {
+			submitting.current = false;
 			setPending(false);
 		}
 	}
 
 	return (
 		<Card title="Issue refund">
-			{remainingMinor <= 0 ? (
+			{remainingMinor <= 0 && !attempt ? (
 				<Alert type="info" title="No refundable balance">
 					This order has already been fully refunded or never captured
 					payment.
 				</Alert>
 			) : (
 				<div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-					<div style={{ fontSize: 13, color: "#374151" }}>
+					{attempt && !pending && (
+						<Alert
+							type="info"
+							title={attempt.providerPending ? "Refund pending" : "Refund status unavailable"}
+						>
+							{attempt.providerPending
+								? "Check again for the provider’s final result."
+								: "Retry to check or submit the original refund with the same details."}
+						</Alert>
+					)}
+					<div style={{ fontSize: 13, color: T.text }}>
 						Up to <MoneyDisplay value={{ ...order.paidTotal, amount: remainingMinor }} /> can
 						still be refunded.
 					</div>
@@ -408,9 +543,9 @@ function RefundCard({
 								onChange={setAmountMajor}
 								min={0}
 								max={remainingMajor}
-								step={0.01}
-								placeholder={remainingMajor.toFixed(2)}
-								disabled={pending}
+								step={1 / factor}
+								placeholder={remainingMajor.toFixed(decimalPlaces)}
+								disabled={fieldsLocked}
 							/>
 						</FormField>
 						<FormField label="Reason" description="Optional, shown in refund history.">
@@ -418,7 +553,7 @@ function RefundCard({
 								value={reason}
 								onChange={(e) => setReason(e.currentTarget.value)}
 								placeholder="e.g. Damaged on arrival"
-								disabled={pending}
+								disabled={fieldsLocked}
 							/>
 						</FormField>
 					</div>
@@ -427,20 +562,26 @@ function RefundCard({
 							label="Restock items"
 							checked={restock}
 							onChange={setRestock}
-							disabled={pending}
+							disabled={fieldsLocked}
 						/>
 					)}
 					<div style={{ display: "flex", gap: 8 }}>
 						<Button
 							variant="danger"
-							disabled={pending || !amountMajor}
+							disabled={pending || (!attempt && !amountMajor)}
 							onClick={issueRefund}
 						>
-							{pending ? "Refunding…" : "Issue refund"}
+							{pending
+								? "Checking refund…"
+								: attempt?.providerPending
+									? "Check refund status"
+									: attempt
+										? "Retry refund"
+										: "Issue refund"}
 						</Button>
 						<Button
 							variant="secondary"
-							disabled={pending}
+							disabled={fieldsLocked}
 							onClick={() => setAmountMajor(remainingMajor)}
 						>
 							Fill remaining balance

@@ -29,12 +29,18 @@ import type { PluginContext, RouteContext, StorageCollection } from "emdash";
 import { deleteLock, getLock } from "../cart/lock";
 import { clear as clearCart } from "../cart/store";
 import { sendSubscriptionRenewed, sendVendorActivated, sendVendorPayout } from "../emails";
-import { createOrderFromPaymentIntent, findOrderByPaymentIntent } from "../orders/create";
-import { recordRefundFromWebhook } from "../orders/refund";
+import { money } from "../money";
+import {
+	createOrderFromPaymentIntent,
+	findOrderByPaymentIntent,
+	loadOrderItems,
+} from "../orders/create";
+import { applyProviderRefundUpdate, recordRefundFromWebhook } from "../orders/refund";
 import {
 	type NormalizedPaymentEvent,
 	type PaymentProvider,
 	type PaymentProviderAddress,
+	type ProviderSubscriptionInfo,
 	loadPaymentProviderCredentials,
 	requirePaymentProvider,
 	resolveWebhookProvider,
@@ -45,16 +51,36 @@ import type { StripeAccount, StripePayout } from "../stripe/connect";
 import type { StripePaymentIntent } from "../stripe/payment-intents";
 import { retrievePaymentIntent } from "../stripe/payment-intents";
 import type { StripeRefund } from "../stripe/refunds";
-import type { StripeInvoice, StripeSubscription } from "../stripe/subscriptions";
+import {
+	type StripeInvoice,
+	type StripeSubscription,
+	invoicePaymentIntentId,
+} from "../stripe/subscriptions";
 import {
 	findSubscription,
+	linkFirstPeriodOrder,
 	subsStore,
 	upsertFromStripe,
 	upsertInvoiceFromStripe,
 } from "../subscriptions/create";
 import { handleInvoicePaymentFailed } from "../subscriptions/dunning";
+import {
+	addSubscriptionInterval,
+	findProviderSubscription,
+	recordProviderSubscriptionInvoice,
+	updateProviderSubscription,
+	upsertProviderSubscription,
+} from "../subscriptions/provider";
 import type { CartState, StripeEventRecord } from "../types";
-import type { Address, CountryCode, Customer, Order } from "../types";
+import type {
+	Address,
+	CountryCode,
+	CurrencyCode,
+	Customer,
+	Order,
+	OrderProviderSplit,
+	Vendor,
+} from "../types";
 import { randomId } from "../util/ids";
 import { isUniqueViolation } from "../util/storage";
 import { findVendorByStripeAccountId, upsertVendorFromStripeAccount } from "../vendors/onboarding";
@@ -64,6 +90,16 @@ import { type CheckoutDraftSnapshot, draftKey } from "./checkout";
 type StripeEventsStore = StorageCollection<StripeEventRecord>;
 function stripeEventsStore(ctx: PluginContext): StripeEventsStore {
 	return (ctx.storage as unknown as { stripe_events: StripeEventsStore }).stripe_events;
+}
+
+type OrdersStore = StorageCollection<Order>;
+function ordersStore(ctx: PluginContext): OrdersStore {
+	return (ctx.storage as unknown as { orders: OrdersStore }).orders;
+}
+
+type VendorsStore = StorageCollection<Vendor>;
+function vendorsStore(ctx: PluginContext): VendorsStore {
+	return (ctx.storage as unknown as { vendors: VendorsStore }).vendors;
 }
 
 /**
@@ -78,12 +114,18 @@ function stripeEventsStore(ctx: PluginContext): StripeEventsStore {
  * trade-off: a duplicate dunning email or duplicate stock decrement is
  * worse than a rare dropped event that the merchant can replay
  * manually from the Stripe dashboard.
+ *
+ * Release the record on {@link ConfirmationFailure} or {@link RetryableWebhookError}
+ * when verification failed or the handler can resume a partially applied operation.
+ *
+ * Returns the new row id, or `null` for a duplicate delivery.
  */
 async function recordStripeEvent(
 	ctx: PluginContext,
 	stripeEventId: string,
 	type: string,
-): Promise<boolean> {
+	providerId: string,
+): Promise<string | null> {
 	try {
 		const id = randomId();
 		await stripeEventsStore(ctx).put(id, {
@@ -92,13 +134,79 @@ async function recordStripeEvent(
 			type,
 			createdAt: new Date().toISOString(),
 		});
-		return true;
+		return id;
 	} catch (err) {
 		if (isUniqueViolation(err)) {
-			ctx.log.info("Stripe webhook deduped", { stripeEventId, type });
-			return false;
+			ctx.log.info("Webhook deduped", { providerId, eventId: stripeEventId, type });
+			return null;
 		}
 		throw err;
+	}
+}
+
+/**
+ * Thrown when a handler cannot confirm the payment with the provider (the
+ * live retrieve failed, or did not report it paid). It is thrown before any
+ * order, stock or email side effect, so a retry is safe.
+ */
+class ConfirmationFailure extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "ConfirmationFailure";
+	}
+}
+
+class RetryableWebhookError extends Error {}
+
+function assertDraftProvider(snapshot: CheckoutDraftSnapshot, providerId: string): void {
+	if (snapshot.providerId && snapshot.providerId !== providerId) {
+		throw new ConfirmationFailure("Payment provider does not match the checkout draft");
+	}
+	// A new hosted draft records its provider before the API returns its session reference.
+	if (snapshot.providerId && !snapshot.checkoutReference) {
+		throw new ConfirmationFailure("Checkout session is still being initialized");
+	}
+}
+
+function assertDraftReference(snapshot: CheckoutDraftSnapshot, reference?: string): void {
+	if (snapshot.checkoutReference && snapshot.checkoutReference !== reference) {
+		throw new ConfirmationFailure("Payment reference does not match the checkout draft");
+	}
+}
+
+async function releaseCheckoutLock(
+	ctx: PluginContext,
+	orderDraftId: string | undefined,
+	providerId: string,
+	checkoutReference?: string,
+): Promise<void> {
+	if (!orderDraftId || !(await getLock(ctx, orderDraftId))) return;
+	const snapshot = await ctx.kv.get<CheckoutDraftSnapshot>(draftKey(orderDraftId));
+	if (snapshot) {
+		assertDraftProvider(snapshot, providerId);
+		assertDraftReference(snapshot, checkoutReference);
+	}
+	await deleteLock(ctx, orderDraftId);
+}
+
+/** Let the provider's retry through after a {@link ConfirmationFailure} or {@link RetryableWebhookError}. */
+async function releaseEventRecord(
+	ctx: PluginContext,
+	rowId: string | null,
+	err: unknown,
+): Promise<void> {
+	if (
+		!rowId ||
+		(!(err instanceof ConfirmationFailure) && !(err instanceof RetryableWebhookError))
+	)
+		return;
+	try {
+		await stripeEventsStore(ctx).delete(rowId);
+	} catch (deleteErr) {
+		ctx.log.error("Could not release webhook dedup record; the retry will be skipped", {
+			rowId,
+			error: deleteErr instanceof Error ? deleteErr.message : String(deleteErr),
+		});
 	}
 }
 
@@ -153,6 +261,8 @@ async function handlePaymentIntentSucceeded(
 		});
 	}
 
+	assertDraftProvider(snapshot, "stripe");
+	assertDraftReference(snapshot, pi.id);
 	const cart: CartState = snapshot.cart;
 	const { order, duplicate } = await createOrderFromPaymentIntent(ctx, {
 		paymentIntent: pi,
@@ -217,6 +327,51 @@ function addressFromSession(
 	};
 }
 
+/**
+ * The cart snapshot with the contact details the Stripe session collected.
+ * Stripe is canonical here: a customer who typed a different email or
+ * address on Stripe's page overrides the partial we captured pre-redirect.
+ * Returns `null` when neither a billing nor a shipping address is known.
+ */
+function cartWithSessionDetails(
+	snapshotCart: CartState,
+	session: StripeCheckoutSession,
+): CartState | null {
+	const shippingAddr = addressFromSession(
+		session.shipping_details?.name ?? session.customer_details?.name,
+		session.shipping_details?.address ?? session.customer_details?.address,
+		session.shipping_details?.phone ?? session.customer_details?.phone,
+	);
+	const billingAddr = addressFromSession(
+		session.customer_details?.name,
+		session.customer_details?.address,
+		session.customer_details?.phone,
+	);
+
+	const cart: CartState = {
+		...snapshotCart,
+		...(session.customer_details?.email ? { customerEmail: session.customer_details.email } : {}),
+		...(shippingAddr ? { shippingAddress: shippingAddr } : {}),
+		...(billingAddr
+			? { billingAddress: billingAddr }
+			: shippingAddr
+				? { billingAddress: shippingAddr }
+				: {}),
+	};
+
+	// Digital-only carts legitimately have no shipping address; fall back
+	// to the billing address for the shipping slot so the order-creation
+	// precondition holds.
+	if (cart.billingAddress && !cart.shippingAddress) {
+		cart.shippingAddress = cart.billingAddress;
+	} else if (cart.shippingAddress && !cart.billingAddress) {
+		cart.billingAddress = cart.shippingAddress;
+	} else if (!cart.billingAddress && !cart.shippingAddress) {
+		return null;
+	}
+	return cart;
+}
+
 async function loadStripeClient(ctx: PluginContext): Promise<StripeClientOptions | null> {
 	const secret = await ctx.kv.get<string>("settings:stripeSecretKey");
 	if (!secret) return null;
@@ -277,6 +432,195 @@ async function linkStripeCustomer(
 }
 
 /**
+ * The order a free trial creates: the items, nothing charged. A trial
+ * discount covers the items, and shipping and tax start with the first paid
+ * period, so the order's total is 0 and matches what was paid.
+ */
+function trialCart(cart: CartState): CartState {
+	const cc = cart.currency;
+	return {
+		...cart,
+		coupons: [],
+		discountTotal: cart.subtotal,
+		shippingTotal: money(cc, 0),
+		...(cart.shippingMethod
+			? { shippingMethod: { ...cart.shippingMethod, amount: money(cc, 0) } }
+			: {}),
+		taxLines: [],
+		taxTotal: money(cc, 0),
+		total: money(cc, 0),
+	};
+}
+
+/**
+ * Store the PaymentIntent that paid the first invoice as the order's payment
+ * reference, so the admin can refund it (Stripe refuses a refund against the
+ * subscription id). The order stays keyed on the subscription id. A failure
+ * here leaves the order as it was: it's already paid.
+ */
+async function recordFirstInvoicePayment(
+	ctx: PluginContext,
+	order: Order,
+	session: StripeCheckoutSession,
+	stripeSubscriptionId: string,
+): Promise<Order> {
+	if (
+		!session.invoice ||
+		(order.paymentReference && order.paymentReference !== stripeSubscriptionId)
+	) {
+		return order;
+	}
+	try {
+		const client = await loadStripeClient(ctx);
+		if (!client) return order;
+		const paymentIntentId = await invoicePaymentIntentId(ctx, session.invoice, client);
+		if (!paymentIntentId) return order;
+		const updated: Order = {
+			...order,
+			paymentReference: paymentIntentId,
+			updatedAt: new Date().toISOString(),
+		};
+		await (ctx.storage as unknown as { orders: StorageCollection<Order> }).orders.put(
+			order.id,
+			updated,
+		);
+		return updated;
+	} catch (err) {
+		ctx.log.warn("Could not record the payment of a subscription's first invoice", {
+			orderId: order.id,
+			invoiceId: session.invoice,
+			error: err instanceof Error ? err.message : String(err),
+		});
+		return order;
+	}
+}
+
+/**
+ * A paid Stripe subscription checkout, or a free trial: create the
+ * first-period order so the thank-you page confirms it, decrement stock and
+ * release the lock through the same `createOrderFromPaymentIntent` path as
+ * every other order. A trial's order is for 0 (see {@link trialCart}).
+ *
+ * The order is keyed on the Stripe subscription id: one checkout, one
+ * subscription, one first-period order. Retries find the order by it, and
+ * `customer.subscription.*` uses it to link the order when that event
+ * lands second. `invoice.paid` and `payment_intent.succeeded` never create
+ * an order for a subscription invoice, so they cannot add a second one.
+ * Refunds use the first invoice's PaymentIntent, recorded once the order
+ * exists (see {@link recordFirstInvoicePayment}).
+ */
+async function handlePaidSubscriptionSession(
+	ctx: PluginContext,
+	session: StripeCheckoutSession,
+	orderDraftId: string,
+	stripeSubscriptionId: string,
+	options: { trial?: boolean } = {},
+): Promise<Response> {
+	let trial = options.trial === true;
+	let order = await findOrderByPaymentIntent(ctx, stripeSubscriptionId);
+	let duplicate = order !== null;
+	if (!order) {
+		const snapshot = await ctx.kv.get<CheckoutDraftSnapshot>(draftKey(orderDraftId));
+		if (!snapshot) {
+			ctx.log.error("No cart snapshot for subscription checkout.session.completed", {
+				orderDraftId,
+				sessionId: session.id,
+			});
+			return new Response(JSON.stringify({ error: "Missing draft snapshot" }), {
+				status: 500,
+				headers: { "Content-Type": "application/json" },
+			});
+		}
+		assertDraftProvider(snapshot, "stripe");
+		assertDraftReference(snapshot, session.id);
+		const withDetails = cartWithSessionDetails(snapshot.cart, session);
+		// Stripe reports a trial that collected a card as "paid" with an
+		// amount of 0. Nothing paid for a cart that costs something is a
+		// trial; a cart a coupon makes free costs 0 and stays as it is.
+		trial = trial || (session.amount_total === 0 && (withDetails?.total.amount ?? 0) > 0);
+		const cart = withDetails && trial ? trialCart(withDetails) : withDetails;
+		if (!cart) {
+			ctx.log.error("Stripe subscription session completed without any usable address", {
+				sessionId: session.id,
+				orderDraftId,
+			});
+			return new Response(JSON.stringify({ error: "Session missing address" }), {
+				status: 500,
+				headers: { "Content-Type": "application/json" },
+			});
+		}
+		const amount = trial ? 0 : (session.amount_total ?? cart.total.amount);
+		try {
+			({ order, duplicate } = await createOrderFromPaymentIntent(ctx, {
+				paymentIntent: {
+					id: stripeSubscriptionId,
+					amount,
+					amount_received: amount,
+					currency: (session.currency ?? cart.currency).toLowerCase(),
+					status: "succeeded",
+					...(session.customer ? { customer: session.customer } : {}),
+					metadata: { orderDraftId, providerId: "stripe", checkoutReference: session.id },
+				},
+				cartSnapshot: cart,
+				orderDraftId,
+			}));
+		} catch (err) {
+			// A concurrent delivery may have stored the order: treat that as
+			// idempotent success, like the payment-mode path below.
+			const recovered = await findOrderByPaymentIntent(ctx, stripeSubscriptionId);
+			if (!recovered) throw err;
+			ctx.log.warn("Subscription checkout recovered existing order after error", {
+				orderId: recovered.id,
+				stripeSubscriptionId,
+				error: err instanceof Error ? err.message : String(err),
+			});
+			order = recovered;
+			duplicate = true;
+		}
+		if (!duplicate) {
+			await ctx.kv.delete(draftKey(orderDraftId));
+			try {
+				await clearCart(ctx, cart.sessionId);
+			} catch (err) {
+				ctx.log.warn("Failed to clear cart after subscription checkout", {
+					sessionId: cart.sessionId,
+					error: err instanceof Error ? err.message : String(err),
+				});
+			}
+		}
+	}
+
+	if (!trial && session.amount_total !== 0) {
+		order = await recordFirstInvoicePayment(ctx, order, session, stripeSubscriptionId);
+	}
+
+	// `customer.subscription.created` may have landed first. A failure here
+	// must not fail the order: the payment is captured.
+	try {
+		const local = await findSubscription(ctx, stripeSubscriptionId);
+		if (local) await linkFirstPeriodOrder(ctx, order, local);
+	} catch (err) {
+		ctx.log.error("Could not link the Stripe subscription to its first order", {
+			orderId: order.id,
+			stripeSubscriptionId,
+			error: err instanceof Error ? err.message : String(err),
+		});
+	}
+
+	return new Response(
+		JSON.stringify({
+			received: true,
+			kind: "subscription",
+			...(duplicate ? { duplicate: true } : {}),
+			orderId: order.id,
+			orderNumber: order.orderNumber,
+			stripeSubscriptionId,
+		}),
+		{ status: 200, headers: { "Content-Type": "application/json" } },
+	);
+}
+
+/**
  * `checkout.session.completed` — authoritative for hosted-mode orders.
  *
  * Merges the address Stripe collected onto our cart snapshot, then
@@ -284,9 +628,9 @@ async function linkStripeCustomer(
  * embedded flow. The PI itself is fetched via the API (the event only
  * carries the id).
  *
- * Subscription-mode sessions are ignored here for Pass 1 — subscription
- * creation flows through `customer.subscription.*` events handled
- * elsewhere. When Pass 2 wires subscription line_items we revisit.
+ * A paid subscription-mode session creates the first-period order (see
+ * {@link handlePaidSubscriptionSession}); the subscription row itself
+ * comes from `customer.subscription.*` events.
  */
 async function handleCheckoutSessionCompleted(
 	ctx: PluginContext,
@@ -303,15 +647,34 @@ async function handleCheckoutSessionCompleted(
 		});
 	}
 
-	// Subscription mode: Stripe creates the Subscription object itself
-	// and will fire `customer.subscription.created` immediately after.
-	// We don't create an order here (subscriptions are tracked
-	// separately), but we do:
+	// Subscription mode: Stripe creates the Subscription object itself and
+	// fires `customer.subscription.created`, in no guaranteed order with
+	// this event. A paid session creates the first-period order so the
+	// thank-you page can confirm it, like a payment-mode session; a free
+	// trial (nothing to pay yet) creates an order for 0.
+	if (
+		session.mode === "subscription" &&
+		session.subscription &&
+		(session.payment_status === "paid" || session.payment_status === "no_payment_required")
+	) {
+		return handlePaidSubscriptionSession(ctx, session, orderDraftId, session.subscription, {
+			trial: session.payment_status === "no_payment_required",
+		});
+	}
+
+	// A subscription session that isn't paid yet (an async payment method
+	// still settling) has no order. We do:
 	//   - Link the Stripe Customer id to the local customer row so the
 	//     sub-created webhook can find the customer (it queries by
 	//     stripeCustomerId).
 	//   - Clean up the checkout draft + any stock lock.
 	if (session.mode === "subscription") {
+		// A retry can arrive after the first delivery already cleared the draft.
+		const draft = await ctx.kv.get<CheckoutDraftSnapshot>(draftKey(orderDraftId));
+		if (draft) {
+			assertDraftProvider(draft, "stripe");
+			assertDraftReference(draft, session.id);
+		}
 		const email = session.customer_details?.email;
 		const stripeCustomerId = session.customer;
 		if (email && stripeCustomerId) {
@@ -323,10 +686,6 @@ async function handleCheckoutSessionCompleted(
 				});
 			}
 		}
-		// Load the draft (if still present) so we can clear the buyer's
-		// cart. Under retries the draft may be gone — that's fine, the
-		// cart was already wiped on the first delivery.
-		const draft = await ctx.kv.get<CheckoutDraftSnapshot>(draftKey(orderDraftId));
 		await ctx.kv.delete(draftKey(orderDraftId));
 		const lock = await getLock(ctx, orderDraftId);
 		if (lock) await deleteLock(ctx, orderDraftId);
@@ -407,49 +766,19 @@ async function handleCheckoutSessionCompleted(
 		});
 	}
 
-	// Merge session-collected contact into the cart snapshot. Stripe is
-	// canonical here — a customer who typed a different email/address
-	// on Stripe's page overrides the partial we captured pre-redirect.
-	const shippingAddr = addressFromSession(
-		session.shipping_details?.name ?? session.customer_details?.name,
-		session.shipping_details?.address ?? session.customer_details?.address,
-		session.shipping_details?.phone ?? session.customer_details?.phone,
-	);
-	const billingAddr = addressFromSession(
-		session.customer_details?.name,
-		session.customer_details?.address,
-		session.customer_details?.phone,
-	);
+	assertDraftProvider(snapshot, "stripe");
+	assertDraftReference(snapshot, session.id);
 
-	const cart: CartState = {
-		...snapshot.cart,
-		...(session.customer_details?.email ? { customerEmail: session.customer_details.email } : {}),
-		...(shippingAddr ? { shippingAddress: shippingAddr } : {}),
-		...(billingAddr
-			? { billingAddress: billingAddr }
-			: shippingAddr
-				? { billingAddress: shippingAddr }
-				: {}),
-	};
-
-	if (!cart.billingAddress || !cart.shippingAddress) {
-		// Digital-only carts legitimately have no shipping address;
-		// fall back to the billing address for the shipping slot so the
-		// downstream order-creation precondition holds.
-		if (cart.billingAddress && !cart.shippingAddress) {
-			cart.shippingAddress = cart.billingAddress;
-		} else if (cart.shippingAddress && !cart.billingAddress) {
-			cart.billingAddress = cart.shippingAddress;
-		} else {
-			ctx.log.error("Stripe session completed without any usable address", {
-				sessionId: session.id,
-				orderDraftId,
-			});
-			return new Response(JSON.stringify({ error: "Session missing address" }), {
-				status: 500,
-				headers: { "Content-Type": "application/json" },
-			});
-		}
+	const cart = cartWithSessionDetails(snapshot.cart, session);
+	if (!cart) {
+		ctx.log.error("Stripe session completed without any usable address", {
+			sessionId: session.id,
+			orderDraftId,
+		});
+		return new Response(JSON.stringify({ error: "Session missing address" }), {
+			status: 500,
+			headers: { "Content-Type": "application/json" },
+		});
 	}
 
 	// Retrieve the full PI so `createOrderFromPaymentIntent` has the
@@ -461,7 +790,14 @@ async function handleCheckoutSessionCompleted(
 			headers: { "Content-Type": "application/json" },
 		});
 	}
-	const pi = await retrievePaymentIntent(ctx, session.payment_intent, client);
+	let pi: Awaited<ReturnType<typeof retrievePaymentIntent>>;
+	try {
+		pi = await retrievePaymentIntent(ctx, session.payment_intent, client);
+	} catch (err) {
+		throw new RetryableWebhookError(
+			`Could not retrieve PaymentIntent: ${err instanceof Error ? err.message : String(err)}`,
+		);
+	}
 
 	let order: Order;
 	let duplicate = false;
@@ -528,11 +864,7 @@ async function handleCheckoutSessionTerminated(
 	ctx: PluginContext,
 	session: StripeCheckoutSession,
 ): Promise<Response> {
-	const orderDraftId = session.metadata?.orderDraftId;
-	if (orderDraftId) {
-		const lock = await getLock(ctx, orderDraftId);
-		if (lock) await deleteLock(ctx, orderDraftId);
-	}
+	await releaseCheckoutLock(ctx, session.metadata?.orderDraftId, "stripe", session.id);
 	return new Response(JSON.stringify({ received: true }), {
 		status: 200,
 		headers: { "Content-Type": "application/json" },
@@ -543,10 +875,9 @@ async function handlePaymentIntentFailure(
 	ctx: PluginContext,
 	pi: StripePaymentIntent,
 ): Promise<Response> {
-	const orderDraftId = pi.metadata?.orderDraftId;
-	if (orderDraftId) {
-		const lock = await getLock(ctx, orderDraftId);
-		if (lock) await deleteLock(ctx, orderDraftId);
+	// A hosted PaymentIntent event has no session reference. Checkout Session events own its lock.
+	if (pi.metadata?.checkoutMode !== "hosted") {
+		await releaseCheckoutLock(ctx, pi.metadata?.orderDraftId, "stripe", pi.id);
 	}
 	return new Response(JSON.stringify({ received: true }), {
 		status: 200,
@@ -589,17 +920,15 @@ async function handleChargeRefunded(ctx: PluginContext, charge: StripeCharge): P
 }
 
 export const EMDASH_BODY_CONSUMED_ERROR =
-	"EmDash consumed the request body before DashCommerce could verify the webhook signature. Apply the version-exact patch from @dashcommerce/core/patches (request.clone().json()). Unpatched EmDash 1.2 fails webhooks this way. See packages/core/patches/README.md.";
+	'EmDash consumed the request body before DashCommerce could verify the webhook signature. Declare request: { body: "text" } on checkout/webhook (DashCommerce 0.5.1+) or apply the EmDash patch in @dashcommerce/core/patches/README.md.';
 
-async function readRawBody(req: Request): Promise<string> {
-	// EmDash guards ctx.request.text()/json() after parsing into ctx.input.
-	// Our emdash patch parses via request.clone().json(), so the original
-	// body stream is still readable through an unguarded clone — required
-	// for Stripe signature verification over the exact raw payload.
-	if (req.bodyUsed) {
-		throw new Error(EMDASH_BODY_CONSUMED_ERROR);
-	}
-	return req.clone().text();
+async function readWebhookPayload(routeCtx: RouteContext, req: Request): Promise<string> {
+	const { input } = routeCtx;
+	if (typeof input === "string") return input;
+	if (input instanceof Uint8Array) return new TextDecoder().decode(input);
+	// Direct unit tests invoke the handler without going through EmDash dispatch.
+	if (!req.bodyUsed) return req.text();
+	throw new Error(EMDASH_BODY_CONSUMED_ERROR);
 }
 
 function toCartAddress(addr: PaymentProviderAddress): Address {
@@ -616,13 +945,262 @@ function toCartAddress(addr: PaymentProviderAddress): Address {
 	};
 }
 
+/**
+ * Record what the provider says it settled for a split payment. This is
+ * informational: the order already exists, and a failure here must not make
+ * the webhook retry (which would be answered as a duplicate). The provider's
+ * account references are mapped to vendors when possible.
+ */
+async function recordProviderSplitSettlement(
+	ctx: PluginContext,
+	order: Order,
+	event: Extract<NormalizedPaymentEvent, { type: "charge.succeeded" }>,
+): Promise<void> {
+	const settlement = event.splitSettlement;
+	if (!settlement || settlement.allocations.length === 0) return;
+	const currency = (settlement.currency ?? event.currency).toUpperCase() as CurrencyCode;
+	const vendors = (await vendorsStore(ctx).query({ limit: 2000 })).items;
+	const byReference = new Map<string, string>();
+	for (const row of vendors) {
+		const vendor = row.data as Vendor;
+		const reference = vendor.paymentAccounts?.[event.providerId]?.accountReference;
+		if (reference) byReference.set(reference, vendor.id);
+	}
+	const providerSplits: OrderProviderSplit = {
+		providerId: event.providerId,
+		allocations: settlement.allocations.map((allocation) => {
+			const vendorId = byReference.get(allocation.accountReference);
+			return {
+				...(vendorId ? { vendorId } : {}),
+				accountReference: allocation.accountReference,
+				amount: money(currency, allocation.amountMinor),
+			};
+		}),
+		...(typeof settlement.platformRemainderMinor === "number"
+			? { platformRemainder: money(currency, settlement.platformRemainderMinor) }
+			: {}),
+		...(typeof settlement.providerFeeMinor === "number"
+			? { providerFee: money(currency, settlement.providerFeeMinor) }
+			: {}),
+		capturedAt: new Date().toISOString(),
+	};
+	await ordersStore(ctx).put(order.id, {
+		...order,
+		providerSplits,
+		updatedAt: new Date().toISOString(),
+	});
+}
+
+async function linkProviderOrderSubscription(
+	ctx: PluginContext,
+	order: Order,
+	subscription: ProviderSubscriptionInfo | undefined,
+): Promise<void> {
+	const providerId = order.providerId;
+	if (!providerId || order.subscriptionIds?.length) return;
+	try {
+		const item = (await loadOrderItems(ctx, order.id)).find((row) => row.subscriptionConfig);
+		const config = item?.subscriptionConfig;
+		if (!item || !config) {
+			if (subscription) {
+				ctx.log.warn("Subscription charge created an order with no subscription item", {
+					orderId: order.id,
+					providerId,
+					providerSubscriptionId: subscription.providerSubscriptionId,
+				});
+			}
+			return;
+		}
+		if (!subscription) throw new Error("Provider did not identify the subscription for this charge");
+
+		const local =
+			(await findProviderSubscription(ctx, providerId, subscription.providerSubscriptionId)) ??
+			(await upsertProviderSubscription(ctx, {
+				providerId,
+				providerSubscriptionId: subscription.providerSubscriptionId,
+				customerId: order.customerId,
+				productId: item.productId,
+				...(item.variantId ? { variantId: item.variantId } : {}),
+				status: subscription.status ?? "active",
+				currency: order.currency,
+				unitAmount: item.unitPrice.amount,
+				quantity: item.quantity,
+				interval: config.interval,
+				intervalCount: config.intervalCount,
+				currentPeriodStart: subscription.currentPeriodStart ?? order.paidAt,
+				currentPeriodEnd: subscription.currentPeriodEnd,
+				trialEndsAt: subscription.trialEndsAt,
+				cancelAtPeriodEnd: subscription.cancelAtPeriodEnd,
+				canceledAt: subscription.canceledAt,
+				// The provider's plan amount; the first payment otherwise.
+				renewalAmount: subscription.amount ?? order.total.amount,
+			}));
+		const store = ordersStore(ctx);
+		const latest = await store.get(order.id);
+		if (!latest) throw new Error(`Order ${order.id} is missing`);
+		if (latest.subscriptionIds?.includes(local.id)) return;
+		await store.put(order.id, {
+			...latest,
+			subscriptionIds: [...(latest.subscriptionIds ?? []), local.id],
+			updatedAt: new Date().toISOString(),
+		});
+	} catch (err) {
+		throw new RetryableWebhookError(`Could not link provider subscription to order ${order.id}`, {
+			cause: err,
+		});
+	}
+}
+
+function duplicateChargeResponse(): Response {
+	return Response.json({ received: true, duplicate: true });
+}
+
 async function handleNormalizedChargeSucceeded(
 	ctx: PluginContext,
 	event: Extract<NormalizedPaymentEvent, { type: "charge.succeeded" }>,
 ): Promise<Response> {
-	const existing = await findOrderByPaymentIntent(ctx, event.paymentReference);
+	let existing = await findOrderByPaymentIntent(ctx, event.paymentReference);
+	if (
+		existing &&
+		(existing.providerId !== event.providerId ||
+			existing.subscriptionIds?.length ||
+			!(await loadOrderItems(ctx, existing.id)).some((item) => item.subscriptionConfig))
+	) {
+		return duplicateChargeResponse();
+	}
+
+	const provider = requirePaymentProvider(event.providerId);
+	let amount = event.amount;
+	let currency = event.currency;
+	let paymentReference = event.paymentReference;
+	let subscription = event.subscription;
+	let checkoutReference = event.checkoutReference;
+	let verifiedPayment:
+		| Awaited<ReturnType<NonNullable<PaymentProvider["getPaymentStatus"]>>>
+		| undefined;
+
+	if (provider.getPaymentStatus) {
+		const creds = await loadPaymentProviderCredentials(ctx.kv, provider.id);
+		if (creds) {
+			let live: Awaited<ReturnType<NonNullable<typeof provider.getPaymentStatus>>>;
+			try {
+				live = await provider.getPaymentStatus(ctx, event.paymentReference, creds);
+			} catch (err) {
+				const message = `Provider status check failed: ${err instanceof Error ? err.message : String(err)}`;
+				throw event.orderDraftId
+					? new ConfirmationFailure(message)
+					: new RetryableWebhookError(message);
+			}
+			if (live.status !== "succeeded") {
+				ctx.log.error("Provider retrieve did not confirm a succeeded payment", {
+					providerId: provider.id,
+					paymentReference: event.paymentReference,
+					status: live.status,
+					reason: live.reason,
+				});
+				throw event.orderDraftId
+					? new ConfirmationFailure("Payment not succeeded at provider")
+					: new RetryableWebhookError("Payment not succeeded at provider");
+			}
+			if (
+				live.checkoutReference &&
+				checkoutReference &&
+				live.checkoutReference !== checkoutReference
+			) {
+				throw new ConfirmationFailure(
+					"Provider verification returned a different checkout reference",
+				);
+			}
+			checkoutReference = live.checkoutReference ?? checkoutReference;
+			if (typeof live.amount === "number") amount = live.amount;
+			if (live.currency) currency = live.currency;
+			if (live.paymentReference) paymentReference = live.paymentReference;
+			subscription = live.subscription ?? subscription;
+			verifiedPayment = live;
+		}
+	}
+
+	if (!existing && paymentReference !== event.paymentReference) {
+		existing = await findOrderByPaymentIntent(ctx, paymentReference);
+	}
 	if (existing) {
-		return new Response(JSON.stringify({ received: true, duplicate: true }), {
+		if (existing.providerId === provider.id) {
+			await linkProviderOrderSubscription(ctx, existing, subscription);
+		}
+		return duplicateChargeResponse();
+	}
+
+	// A renewal has no checkout draft and must not create a second order.
+	// Record it as a subscription invoice and extend the local period.
+	if (subscription) {
+		try {
+			const existingSub = await findProviderSubscription(
+				ctx,
+				provider.id,
+				subscription.providerSubscriptionId,
+			);
+			if (existingSub) {
+				// Flutterwave creates its recurring plan from the recurring line total.
+				// Require the verified charge to match that plan and the saved line.
+				if (
+					provider.id === "flutterwave" &&
+					(verifiedPayment?.paymentReference !== event.paymentReference ||
+						verifiedPayment?.subscription?.providerSubscriptionId !==
+							existingSub.providerSubscriptionId ||
+						(event.subscription !== undefined &&
+							event.subscription.providerSubscriptionId !== existingSub.providerSubscriptionId) ||
+						verifiedPayment?.amount !== existingSub.unitAmount.amount * existingSub.quantity ||
+						verifiedPayment.currency?.toUpperCase() !== existingSub.currency.toUpperCase())
+				) {
+					throw new Error(
+						"Flutterwave renewal did not match the original payment plan, amount and currency",
+					);
+				}
+				// The provider may still report the subscription's old period on a
+				// renewal charge. Extend from the local period, which is the last
+				// period we recorded.
+				const periodStart = existingSub.currentPeriodEnd;
+				const periodEnd = addSubscriptionInterval(
+					periodStart,
+					existingSub.interval,
+					existingSub.intervalCount,
+				);
+				const invoice = await recordProviderSubscriptionInvoice(ctx, {
+					subscription: existingSub,
+					providerId: provider.id,
+					providerInvoiceId: paymentReference,
+					amount,
+					currency: currency.toUpperCase() as CurrencyCode,
+					status: "paid",
+					periodStart,
+					periodEnd,
+				});
+				return new Response(
+					JSON.stringify({
+						received: true,
+						subscriptionId: existingSub.id,
+						invoiceId: invoice.id,
+						renewal: true,
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+		} catch (err) {
+			throw new RetryableWebhookError(`Could not record renewal ${paymentReference}`, {
+				cause: err,
+			});
+		}
+	}
+
+	// A charge with no draft and no local subscription is not ours (for
+	// example another payment on the same Flutterwave account). Acknowledge
+	// it instead of returning 500 and making the provider retry.
+	if (!event.orderDraftId) {
+		ctx.log.info("Ignoring a charge with no checkout draft and no subscription", {
+			providerId: provider.id,
+			paymentReference: event.paymentReference,
+		});
+		return new Response(JSON.stringify({ received: true, ignored: "no_draft" }), {
 			status: 200,
 			headers: { "Content-Type": "application/json" },
 		});
@@ -639,12 +1217,16 @@ async function handleNormalizedChargeSucceeded(
 			headers: { "Content-Type": "application/json" },
 		});
 	}
+	assertDraftProvider(snapshot, event.providerId);
+	if (checkoutReference) assertDraftReference(snapshot, checkoutReference);
 
 	const billingAddr = event.billingAddress ? toCartAddress(event.billingAddress) : null;
 	const shippingAddr = event.shippingAddress ? toCartAddress(event.shippingAddress) : null;
 	const cart: CartState = {
 		...snapshot.cart,
-		...(event.customer.email ? { customerEmail: event.customer.email } : {}),
+		...(!snapshot.cart.customerEmail && event.customer.email
+			? { customerEmail: event.customer.email }
+			: {}),
 		...(shippingAddr ? { shippingAddress: shippingAddr } : {}),
 		...(billingAddr
 			? { billingAddress: billingAddr }
@@ -665,32 +1247,7 @@ async function handleNormalizedChargeSucceeded(
 		}
 	}
 
-	let amount = event.amount;
-	let currency = event.currency;
-	let paymentReference = event.paymentReference;
-	const provider = requirePaymentProvider(event.providerId);
-	if (provider.getPaymentStatus) {
-		const creds = await loadPaymentProviderCredentials(ctx.kv, provider.id);
-		if (creds) {
-			const live = await provider.getPaymentStatus(ctx, event.paymentReference, creds);
-			if (live.status !== "succeeded") {
-				ctx.log.error("Provider retrieve did not confirm a succeeded payment", {
-					providerId: provider.id,
-					paymentReference: event.paymentReference,
-					status: live.status,
-					reason: live.reason,
-				});
-				return new Response(JSON.stringify({ error: "Payment not succeeded at provider" }), {
-					status: 500,
-					headers: { "Content-Type": "application/json" },
-				});
-			}
-			if (typeof live.amount === "number") amount = live.amount;
-			if (live.currency) currency = live.currency;
-			if (live.paymentReference) paymentReference = live.paymentReference;
-		}
-	}
-
+	assertDraftReference(snapshot, checkoutReference ?? event.paymentReference);
 	const { order, duplicate } = await createOrderFromPaymentIntent(ctx, {
 		paymentIntent: {
 			id: paymentReference,
@@ -702,11 +1259,14 @@ async function handleNormalizedChargeSucceeded(
 			metadata: {
 				orderDraftId: event.orderDraftId,
 				providerId: event.providerId,
-				...(event.checkoutReference ? { checkoutReference: event.checkoutReference } : {}),
+				...(checkoutReference ? { checkoutReference } : {}),
 			},
 		},
 		cartSnapshot: cart,
 		orderDraftId: event.orderDraftId,
+		providerSplitRequested:
+			snapshot.providerSplitRequested ??
+			(provider.capabilities?.splits === true && snapshot.cart.items.some((item) => item.vendorId)),
 	});
 
 	if (!duplicate) {
@@ -719,6 +1279,21 @@ async function handleNormalizedChargeSucceeded(
 				error: err instanceof Error ? err.message : String(err),
 			});
 		}
+		if (event.splitSettlement) {
+			try {
+				await recordProviderSplitSettlement(ctx, order, event);
+			} catch (err) {
+				ctx.log.warn("Could not record the provider split settlement", {
+					orderId: order.id,
+					providerId: event.providerId,
+					error: err instanceof Error ? err.message : String(err),
+				});
+			}
+		}
+	}
+
+	if (subscription || cart.items.some((item) => item.subscriptionConfig)) {
+		await linkProviderOrderSubscription(ctx, order, subscription);
 	}
 
 	return new Response(
@@ -731,10 +1306,12 @@ async function handleNormalizedChargeFailed(
 	ctx: PluginContext,
 	event: Extract<NormalizedPaymentEvent, { type: "charge.failed" }>,
 ): Promise<Response> {
-	if (event.orderDraftId) {
-		const lock = await getLock(ctx, event.orderDraftId);
-		if (lock) await deleteLock(ctx, event.orderDraftId);
-	}
+	await releaseCheckoutLock(
+		ctx,
+		event.orderDraftId,
+		event.providerId,
+		event.checkoutReference ?? event.paymentReference,
+	);
 	return new Response(JSON.stringify({ received: true }), {
 		status: 200,
 		headers: { "Content-Type": "application/json" },
@@ -744,6 +1321,11 @@ async function handleNormalizedChargeFailed(
 export const webhookRoutes = {
 	"checkout/webhook": {
 		public: true,
+		methods: ["POST"],
+		request: {
+			body: "text",
+			maxBytes: 8 * 1024 * 1024,
+		},
 		handler: async (routeCtx: RouteContext, _ctx?: PluginContext) => {
 			const ctx = (_ctx ?? (routeCtx as unknown as PluginContext)) as PluginContext;
 			const req = routeCtx.request;
@@ -783,19 +1365,23 @@ export const webhookRoutes = {
 				});
 			}
 
-			if (req.bodyUsed) {
-				ctx.log.error(EMDASH_BODY_CONSUMED_ERROR);
-				return new Response(JSON.stringify({ error: EMDASH_BODY_CONSUMED_ERROR }), {
+			let payload: string;
+			try {
+				payload = await readWebhookPayload(routeCtx, req);
+			} catch (err) {
+				const message = err instanceof Error ? err.message : EMDASH_BODY_CONSUMED_ERROR;
+				ctx.log.error(message);
+				return new Response(JSON.stringify({ error: message }), {
 					status: 500,
 					headers: { "Content-Type": "application/json" },
 				});
 			}
-
-			const payload = await readRawBody(req);
 			const verified = await provider.verifyWebhook({
 				rawBody: payload,
 				signatureHeader: sigHeader,
 				secret,
+				headers: req.headers,
+				credentials: creds,
 			});
 			if (!verified.ok) {
 				ctx.log.warn("Webhook signature invalid", {
@@ -809,6 +1395,13 @@ export const webhookRoutes = {
 			}
 
 			const normalized = provider.parseWebhookEvent(payload);
+			if ("providerId" in normalized && normalized.providerId !== provider.id) {
+				const kind = normalized.type === "refund.updated" ? "Refund" : "Payment";
+				return new Response(JSON.stringify({ error: `${kind} event from another provider` }), {
+					status: 400,
+					headers: { "Content-Type": "application/json" },
+				});
+			}
 			if (
 				provider.id === "stripe" &&
 				normalized.type === "unhandled" &&
@@ -829,9 +1422,15 @@ export const webhookRoutes = {
 			// (stripePaymentIntentId, stripeRefundId, …) still protects
 			// against out-of-order deliveries for different events against
 			// the same resource. `providerEventId` is Stripe `event.id`.
+			let dedupRowId: string | null = null;
 			if (providerEventId) {
-				const fresh = await recordStripeEvent(ctx, providerEventId, eventTypeForDedup);
-				if (!fresh) {
+				dedupRowId = await recordStripeEvent(
+				ctx,
+				providerEventId,
+				eventTypeForDedup,
+				provider.id,
+			);
+				if (!dedupRowId) {
 					return new Response(JSON.stringify({ received: true, duplicate: true }), {
 						status: 200,
 						headers: { "Content-Type": "application/json" },
@@ -847,6 +1446,70 @@ export const webhookRoutes = {
 					if (normalized.type === "charge.failed") {
 						return await handleNormalizedChargeFailed(ctx, normalized);
 					}
+					if (normalized.type === "subscription.updated") {
+						if (normalized.providerId !== provider.id) {
+							return new Response(
+								JSON.stringify({ error: "Subscription event from another provider" }),
+								{ status: 400, headers: { "Content-Type": "application/json" } },
+							);
+						}
+						const sub = await findProviderSubscription(
+							ctx,
+							provider.id,
+							normalized.providerSubscriptionId,
+						);
+						if (!sub) {
+							return new Response(JSON.stringify({ received: true, orphan: true }), {
+								status: 200,
+								headers: { "Content-Type": "application/json" },
+							});
+						}
+						try {
+							await updateProviderSubscription(ctx, sub.id, (current) => {
+								if (current.status === "canceled") return;
+								return {
+									...current,
+									status: normalized.status,
+									...(normalized.currentPeriodStart
+										? { currentPeriodStart: normalized.currentPeriodStart }
+										: {}),
+									...(normalized.currentPeriodEnd
+										? { currentPeriodEnd: normalized.currentPeriodEnd }
+										: {}),
+									...(normalized.cancelAtPeriodEnd !== undefined
+										? { cancelAtPeriodEnd: normalized.cancelAtPeriodEnd }
+										: {}),
+									...(normalized.status === "canceled"
+										? { canceledAt: normalized.canceledAt ?? new Date().toISOString() }
+										: {}),
+									updatedAt: new Date().toISOString(),
+								};
+							});
+						} catch (err) {
+							throw new RetryableWebhookError(`Could not update subscription ${sub.id}`, {
+								cause: err,
+							});
+						}
+						return new Response(JSON.stringify({ received: true, subscriptionId: sub.id }), {
+							status: 200,
+							headers: { "Content-Type": "application/json" },
+						});
+					}
+					if (normalized.type === "refund.updated") {
+						const outcome = await applyProviderRefundUpdate(ctx, {
+							providerId: provider.id,
+							providerRefundId: normalized.providerRefundId,
+							status: normalized.status,
+						});
+						return new Response(
+							JSON.stringify({
+								received: true,
+								refund: outcome,
+								...(outcome === "unknown" ? { orphan: true } : {}),
+							}),
+							{ status: 200, headers: { "Content-Type": "application/json" } },
+						);
+					}
 					return new Response(
 						JSON.stringify({
 							received: true,
@@ -856,9 +1519,13 @@ export const webhookRoutes = {
 						{ status: 200, headers: { "Content-Type": "application/json" } },
 					);
 				} catch (err) {
+					await releaseEventRecord(ctx, dedupRowId, err);
 					ctx.log.error("Webhook handler error", {
 						providerId: provider.id,
 						error: err instanceof Error ? err.message : String(err),
+						...(err instanceof RetryableWebhookError && err.cause instanceof Error
+							? { cause: err.cause.message }
+							: {}),
 					});
 					return new Response(
 						JSON.stringify({
@@ -910,12 +1577,18 @@ export const webhookRoutes = {
 					case "customer.subscription.created":
 					case "customer.subscription.updated":
 					case "customer.subscription.resumed":
-					case "customer.subscription.paused":
-						await upsertFromStripe(ctx, event.data.object as StripeSubscription);
+					case "customer.subscription.paused": {
+						const stripeSub = event.data.object as StripeSubscription;
+						const local = await upsertFromStripe(ctx, stripeSub);
+						// A first-period order created before this event (see
+						// handlePaidSubscriptionSession) is keyed on the subscription id.
+						const firstOrder = await findOrderByPaymentIntent(ctx, stripeSub.id);
+						if (firstOrder) await linkFirstPeriodOrder(ctx, firstOrder, local);
 						return new Response(JSON.stringify({ received: true }), {
 							status: 200,
 							headers: { "Content-Type": "application/json" },
 						});
+					}
 					case "customer.subscription.deleted": {
 						const sub = event.data.object as StripeSubscription;
 						const local = await findSubscription(ctx, sub.id);
@@ -1006,6 +1679,7 @@ export const webhookRoutes = {
 						);
 				}
 			} catch (err) {
+				await releaseEventRecord(ctx, dedupRowId, err);
 				ctx.log.error("Stripe webhook handler error", {
 					type: event.type,
 					error: err instanceof Error ? err.message : String(err),

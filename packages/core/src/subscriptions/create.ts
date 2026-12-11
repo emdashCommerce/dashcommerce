@@ -14,12 +14,18 @@ import { randomId } from "../util/ids";
 import type {
 	Customer,
 	IsoDateTime,
+	Order,
 	Subscription,
 	SubscriptionInvoice,
 	SubscriptionStatus,
 } from "../types";
 import { money } from "../money";
-import type { StripeInvoice, StripeSubscription } from "../stripe/subscriptions";
+import {
+	type StripeInvoice,
+	type StripeSubscription,
+	invoiceSubscriptionId,
+	invoiceSubscriptionPeriod,
+} from "../stripe/subscriptions";
 
 type SubsStore = StorageCollection<Subscription>;
 type SubsInvoiceStore = StorageCollection<SubscriptionInvoice>;
@@ -39,6 +45,25 @@ function customersStore(ctx: PluginContext): CustomersStore {
 function secsToIso(s?: number | null): IsoDateTime | undefined {
 	if (!s) return undefined;
 	return new Date(s * 1000).toISOString();
+}
+
+/**
+ * The billing period, from the subscription item on current Stripe API
+ * versions or the subscription itself on older ones. With several items
+ * the period that ends first is the one the customer has paid up to.
+ */
+function billingPeriod(sub: StripeSubscription): { start?: number; end?: number } {
+	let period: { start?: number; end?: number } | undefined;
+	for (const item of sub.items?.data ?? []) {
+		if (!item.current_period_end) continue;
+		if (period?.end === undefined || item.current_period_end < period.end) {
+			period = { start: item.current_period_start, end: item.current_period_end };
+		}
+	}
+	return {
+		start: period?.start ?? sub.current_period_start,
+		end: period?.end ?? sub.current_period_end,
+	};
 }
 
 export async function findSubscription(
@@ -70,6 +95,17 @@ async function resolveCustomerId(
 	return row ? row.id : null;
 }
 
+/**
+ * Stripe keeps a subscription "active" while its collection is paused, so
+ * a set `pause_collection` is what tells us it is paused.
+ */
+function localStatus(sub: StripeSubscription): SubscriptionStatus {
+	if (sub.pause_collection && (sub.status === "active" || sub.status === "trialing")) {
+		return "paused";
+	}
+	return sub.status as SubscriptionStatus;
+}
+
 export async function upsertFromStripe(
 	ctx: PluginContext,
 	sub: StripeSubscription,
@@ -81,9 +117,12 @@ export async function upsertFromStripe(
 	const price = item.price;
 	const now = new Date().toISOString();
 	const currency = price.currency.toUpperCase();
+	const period = billingPeriod(sub);
 
+	// `||`, not `??`: a subscription event that beat `checkout.session.completed`
+	// stored "" for an unknown customer, and a later event must fill it in.
 	const customerId =
-		existing?.customerId ?? (await resolveCustomerId(ctx, sub.customer)) ?? "";
+		existing?.customerId || (await resolveCustomerId(ctx, sub.customer)) || "";
 	if (!customerId) {
 		ctx.log.warn("Subscription upsert: no customer row for Stripe customer id", {
 			stripeCustomerId: sub.customer,
@@ -101,10 +140,16 @@ export async function upsertFromStripe(
 		customerId,
 		productId,
 		...(variantId ? { variantId } : {}),
-		status: sub.status as SubscriptionStatus,
+		status: localStatus(sub),
 		currency,
 		unitAmount: money(currency, price.unit_amount),
 		quantity: item.quantity,
+		// Every item recurs: the product, and the tax and shipping lines
+		// checkout adds, so their sum is what each period charges.
+		renewalAmount: money(
+			currency,
+			sub.items.data.reduce((sum, i) => sum + i.price.unit_amount * i.quantity, 0),
+		),
 		interval:
 			(price.recurring?.interval as Subscription["interval"]) ??
 			existing?.interval ??
@@ -114,9 +159,8 @@ export async function upsertFromStripe(
 		...(secsToIso(sub.trial_end)
 			? { trialEndsAt: secsToIso(sub.trial_end) as IsoDateTime }
 			: {}),
-		currentPeriodStart:
-			(secsToIso(sub.current_period_start) as IsoDateTime) ?? now,
-		currentPeriodEnd: (secsToIso(sub.current_period_end) as IsoDateTime) ?? now,
+		currentPeriodStart: secsToIso(period.start) ?? existing?.currentPeriodStart ?? now,
+		currentPeriodEnd: secsToIso(period.end) ?? existing?.currentPeriodEnd ?? now,
 		cancelAtPeriodEnd: sub.cancel_at_period_end,
 		...(secsToIso(sub.canceled_at)
 			? { canceledAt: secsToIso(sub.canceled_at) as IsoDateTime }
@@ -133,12 +177,13 @@ export async function upsertInvoiceFromStripe(
 	ctx: PluginContext,
 	inv: StripeInvoice,
 ): Promise<SubscriptionInvoice | null> {
-	if (!inv.subscription) return null;
-	const sub = await findSubscription(ctx, inv.subscription);
+	const stripeSubscriptionId = invoiceSubscriptionId(inv);
+	if (!stripeSubscriptionId) return null;
+	const sub = await findSubscription(ctx, stripeSubscriptionId);
 	if (!sub) {
 		ctx.log.warn("Invoice for unknown subscription", {
 			invoiceId: inv.id,
-			subscriptionId: inv.subscription,
+			subscriptionId: stripeSubscriptionId,
 		});
 		return null;
 	}
@@ -165,15 +210,42 @@ export async function upsertInvoiceFromStripe(
 	};
 	await invoiceStore(ctx).put(id, record);
 
-	if (inv.status === "paid" && inv.period_start && inv.period_end) {
+	const period = invoiceSubscriptionPeriod(inv);
+	if (inv.status === "paid" && period) {
 		await subsStore(ctx).put(sub.id, {
 			...sub,
-			currentPeriodStart: new Date(inv.period_start * 1000).toISOString(),
-			currentPeriodEnd: new Date(inv.period_end * 1000).toISOString(),
+			currentPeriodStart: new Date(period.start * 1000).toISOString(),
+			currentPeriodEnd: new Date(period.end * 1000).toISOString(),
 			status: "active",
 			updatedAt: new Date().toISOString(),
 		});
 	}
 
 	return record;
+}
+
+/**
+ * Link a Stripe subscription's first-period order and the local
+ * subscription row, whichever webhook arrived first. Fills a blank
+ * subscription customer from the order.
+ */
+export async function linkFirstPeriodOrder(
+	ctx: PluginContext,
+	order: Order,
+	sub: Subscription,
+): Promise<void> {
+	if (!sub.customerId && order.customerId) {
+		await subsStore(ctx).put(sub.id, {
+			...sub,
+			customerId: order.customerId,
+			updatedAt: new Date().toISOString(),
+		});
+	}
+	if (order.subscriptionIds?.includes(sub.id)) return;
+	const orders = (ctx.storage as unknown as { orders: StorageCollection<Order> }).orders;
+	await orders.put(order.id, {
+		...order,
+		subscriptionIds: [...(order.subscriptionIds ?? []), sub.id],
+		updatedAt: new Date().toISOString(),
+	});
 }

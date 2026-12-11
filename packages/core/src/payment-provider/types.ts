@@ -55,6 +55,22 @@ export interface PaymentProviderShippingOption {
 }
 
 /**
+ * One vendor's share of a split payment, computed by core from trusted cart
+ * prices. Providers must not reprice or invent shares; they only route the
+ * amounts to the account reference core supplies.
+ */
+export interface PaymentProviderSplitAllocation {
+	vendorId: string;
+	/**
+	 * The provider's payout account id: a Flutterwave subaccount (`RS_…`) or a
+	 * Paystack subaccount (`ACCT_…`).
+	 */
+	accountReference: string;
+	/** Integer minor units owed to this vendor. */
+	amountMinor: number;
+}
+
+/**
  * Hosted checkout request. Fields cover the Stripe Checkout capabilities
  * current routes actually send (shipping, billing collection, Stripe Tax,
  * subscription mode/trials/metadata, Connect transfer data + application
@@ -65,6 +81,13 @@ export interface InitCheckoutInput {
 	orderDraftId: string;
 	/** Integer minor units, cart total. */
 	amount: number;
+	/**
+	 * Subscription carts only: what each renewal charges, in integer minor
+	 * units. Items at full price, their tax, and the chosen shipping method
+	 * at its own rate (a coupon discounts the first payment only). Differs
+	 * from `amount` when a coupon applies. Absent in payment mode.
+	 */
+	renewalAmount?: number;
 	currency: string;
 	customer: PaymentProviderCustomer;
 	lineItems: PaymentProviderLineItem[];
@@ -94,6 +117,49 @@ export interface InitCheckoutInput {
 	discounts?: Array<{ coupon: string }>;
 	/** Hint for gateways that restrict methods on the hosted page. */
 	preferredChannels?: string[];
+	/**
+	 * Per-vendor shares for a split payment. Present only when the provider
+	 * declares `capabilities.splits` and the cart has vendor-owned items.
+	 * Sums to `total - platformRemainderMinor`.
+	 */
+	allocations?: PaymentProviderSplitAllocation[];
+	/** Amount retained by the platform after every vendor allocation, in minor units. */
+	platformRemainderMinor?: number;
+	/**
+	 * `hosted` (default): return a redirect. `on_page`: return an `on_page`
+	 * result for the storefront to open over the page. Core asks for
+	 * `on_page` only from providers that declare it in `checkoutStyles`.
+	 */
+	checkoutStyle?: CheckoutStyle;
+}
+
+/** How customers pay: on the provider's hosted page, or over the store's page. */
+export type CheckoutStyle = "hosted" | "on_page";
+
+/**
+ * Browser side of on-page checkout. A provider package's client entry
+ * registers one on `window.DashCommerceCheckoutClients[providerId]`, and the
+ * storefront calls `open` with the `client` data from an `on_page` result.
+ * Callbacks only steer the customer: payment is confirmed by the signed
+ * webhook and the provider's live status, never by the browser.
+ */
+export interface OnPageCheckoutClient {
+	open(
+		client: Record<string, string>,
+		callbacks: {
+			/** The customer finished at the provider; go to the return URL. */
+			onFinished(): void;
+			/** The customer closed the provider's window without paying. */
+			onClosed(): void;
+			onError(message: string): void;
+		},
+	): void;
+}
+
+declare global {
+	interface Window {
+		DashCommerceCheckoutClients?: Record<string, OnPageCheckoutClient>;
+	}
 }
 
 export type InitCheckoutResult =
@@ -106,13 +172,38 @@ export type InitCheckoutResult =
 	| {
 			kind: "pending";
 			checkoutReference: string;
+	  }
+	| {
+			/**
+			 * Pay over the store's page. `client` is handed to the provider's
+			 * browser client (see the package's checkout-client entry), e.g.
+			 * Paystack's `{ accessCode }`. Never trusted as proof of payment.
+			 * Public: `create-session` sends it to the browser as JSON, so
+			 * never put a secret key or webhook secret in it.
+			 */
+			kind: "on_page";
+			checkoutReference: string;
+			client: Record<string, string>;
 	  };
 
 export interface VerifyWebhookInput {
 	/** Exact raw body bytes as received — never a re-serialised parse. */
 	rawBody: string;
+	/** The header that routed this webhook to the provider (see `webhookHeaders`). */
 	signatureHeader: string;
 	secret: string;
+	/**
+	 * Every request header, for schemes that sign over more than one
+	 * (Standard Webhooks: `webhook-id`, `webhook-timestamp`,
+	 * `webhook-signature`). Core's webhook route always passes it.
+	 */
+	headers?: Headers;
+	/**
+	 * The provider's saved credentials, for schemes that sign a header with
+	 * the API key rather than the webhook secret (Paystack's
+	 * `x-paystack-signature`). Core's webhook route always passes it.
+	 */
+	credentials?: PaymentProviderCredentials;
 }
 
 export interface VerifyWebhookResult {
@@ -143,6 +234,25 @@ export type NormalizedPaymentEvent =
 			shippingAddress?: PaymentProviderAddress;
 			billingAddress?: PaymentProviderAddress;
 			channel?: string;
+			/**
+			 * Provider-reported settlement of a split payment, when the
+			 * provider returns one. Amounts are integer minor units. Core
+			 * stores it on the order for reconciliation; it never changes the
+			 * vendor shares core computed.
+			 */
+			splitSettlement?: {
+				allocations: Array<{ accountReference: string; amountMinor: number }>;
+				platformRemainderMinor?: number;
+				providerFeeMinor?: number;
+				currency?: string;
+				raw?: unknown;
+			};
+			/**
+			 * Present when this charge belongs to a provider-managed
+			 * subscription. Core records the first payment as an order and
+			 * later charges as subscription invoices.
+			 */
+			subscription?: ProviderSubscriptionInfo;
 			raw: unknown;
 	  }
 	| {
@@ -153,6 +263,37 @@ export type NormalizedPaymentEvent =
 			checkoutReference?: string;
 			paymentReference?: string;
 			reason?: string;
+			raw: unknown;
+	  }
+	| {
+			/**
+			 * A provider-managed subscription changed state outside a charge
+			 * (e.g. Flutterwave's `subscription.cancelled`). Core updates the
+			 * local row; it does not create an order or an invoice.
+			 */
+			type: "subscription.updated";
+			providerId: string;
+			providerEventId: string;
+			providerSubscriptionId: string;
+			status: ProviderSubscriptionInfo["status"];
+			currentPeriodStart?: string;
+			currentPeriodEnd?: string;
+			cancelAtPeriodEnd?: boolean;
+			canceledAt?: string;
+			raw: unknown;
+	  }
+	| {
+			/**
+			 * A refund this store created moved on at the provider (e.g.
+			 * Paystack's `refund.processed`). `providerRefundId` is the id
+			 * `refund()` returned. Settled refunds never move back to pending.
+			 */
+			type: "refund.updated";
+			providerId: string;
+			providerEventId: string;
+			providerRefundId: string;
+			status: "pending" | "succeeded" | "failed";
+			paymentReference?: string;
 			raw: unknown;
 	  }
 	| {
@@ -179,6 +320,8 @@ export interface CreateRefundInput {
 	currency: string;
 	reason?: string;
 	metadata?: Record<string, string>;
+	/** Called immediately before submitting a new refund, after checking provider history. */
+	beforeDispatch?: () => Promise<void>;
 }
 
 export interface RefundResult {
@@ -192,6 +335,12 @@ export interface RefundResult {
 export interface PaymentProviderCredentials {
 	secretKey: string;
 	webhookSecret?: string;
+	/**
+	 * The provider's browser-side public key, when it has one. Used by
+	 * providers whose on-page checkout needs it in the browser (Flutterwave
+	 * Inline). Never a secret, but saved with the same settings plumbing.
+	 */
+	publicKey?: string;
 }
 
 /** Subset of PluginContext a provider may use. */
@@ -213,14 +362,124 @@ export interface PaymentProviderCapabilities {
 	connect?: boolean;
 	/** Recurring `mode: "subscription"` checkout. */
 	subscriptions?: boolean;
+	/**
+	 * Split one payment across vendor payout accounts (Flutterwave
+	 * subaccounts, Paystack splits). Core then sends `allocations` on
+	 * `initCheckout`.
+	 */
+	splits?: boolean;
+	/**
+	 * True when the provider can refund a split payment through core.
+	 * Missing means yes (Stripe Connect refunds work, though vendor shares
+	 * are not clawed back). Declare `false` when the provider's API cannot
+	 * refund a split charge; core then refuses before calling it and tells
+	 * the merchant to use the provider's dashboard.
+	 */
+	splitRefunds?: boolean;
+}
+
+/** How the admin settings form shows and validates one credential. */
+export interface PaymentProviderCredentialField {
+	label?: string;
+	/** Accepted prefixes, e.g. `["sk_test_", "rk_test_"]`. Omit to accept any non-empty value. */
+	prefixes?: readonly string[];
+	help?: string;
+}
+
+/** What a provider's `checkConnection` reports to the Settings button. */
+export interface ConnectionCheckResult {
+	ok: boolean;
+	/** One line for the merchant, e.g. "Connected in test mode." */
+	message: string;
+	/** Which kind of key is saved, when the provider can tell. */
+	mode?: "test" | "live";
+}
+
+/**
+ * Provider-reported subscription state. `providerSubscriptionId` is the id
+ * the provider uses for cancel/resume; for Flutterwave it is the payment
+ * plan id, because DashCommerce creates one plan per subscription.
+ */
+export interface ProviderSubscriptionInfo {
+	providerSubscriptionId: string;
+	status:
+		| "active"
+		| "trialing"
+		| "past_due"
+		| "canceled"
+		| "paused"
+		| "unpaid"
+		| "incomplete"
+		| "incomplete_expired";
+	currentPeriodStart?: string;
+	currentPeriodEnd?: string;
+	cancelAtPeriodEnd?: boolean;
+	canceledAt?: string;
+	trialEndsAt?: string;
+	/** Integer minor units, when the provider reports it. */
+	amount?: number;
+	currency?: string;
+	interval?: "day" | "week" | "month" | "year";
+	intervalCount?: number;
 }
 
 export interface PaymentStatusResult {
 	status: "pending" | "succeeded" | "failed";
 	paymentReference?: string;
+	/** The checkout reference reported by the provider's verification API. */
+	checkoutReference?: string;
 	amount?: number;
 	currency?: string;
 	reason?: string;
+	/** Present when the payment is a subscription charge. */
+	subscription?: ProviderSubscriptionInfo;
+}
+
+/** A bank or mobile-money provider in a country, for payout onboarding. */
+export interface PaymentProviderBank {
+	code: string;
+	name: string;
+}
+
+export interface ResolvePayoutAccountInput {
+	accountNumber: string;
+	bankCode: string;
+}
+
+export interface CreatePayoutAccountInput {
+	accountNumber: string;
+	bankCode: string;
+	/** ISO-2 country of the account. */
+	country: string;
+	businessName: string;
+	businessEmail: string;
+	businessMobile: string;
+	businessContact?: string;
+	businessContactMobile?: string;
+	/**
+	 * Default split type stored on the payout account, when the provider has
+	 * one. Core still sends exact per-vendor allocations on each payment; this
+	 * is only the account's fallback configuration.
+	 */
+	splitType?: "percentage" | "flat";
+	/** Decimal percentage (0.1) or a major-unit flat amount, per `splitType`. */
+	splitValue?: number;
+	metadata?: Record<string, string>;
+}
+
+/** What a provider returns after creating a vendor payout account. */
+export interface CreatedPayoutAccount {
+	accountReference: string;
+	/** Absent when the provider cannot resolve account names. */
+	accountName?: string;
+	/** False when the provider created the account but has not verified it. */
+	verified?: boolean;
+	bankName?: string;
+	bankCode?: string;
+	country?: string;
+	/** Last four digits, never the full account number. */
+	maskedAccountNumber?: string;
+	metadata?: Record<string, string>;
 }
 
 export interface PaymentProvider {
@@ -232,6 +491,50 @@ export interface PaymentProvider {
 	 * coupons, Connect splits, or subscriptions.
 	 */
 	readonly capabilities?: PaymentProviderCapabilities;
+
+	/**
+	 * Request headers that identify this provider's webhooks, in order of
+	 * preference, e.g. `["paystack-signature", "x-paystack-signature"]`.
+	 * `x-<id>-signature` is always recognised as well. The first one present
+	 * is passed as `signatureHeader`. `stripe-signature` is reserved.
+	 */
+	readonly webhookHeaders?: readonly string[];
+
+	/** Checkout styles this provider supports. Defaults to `["hosted"]`. */
+	readonly checkoutStyles?: readonly CheckoutStyle[];
+
+	/** One line for the provider card in Settings, e.g. "Card and M-Pesa in Kenya". */
+	readonly description?: string;
+
+	/**
+	 * The provider's official logo for its card in Settings: an https URL or
+	 * a `data:image/…` URI. Core ships no third-party logos; without one the
+	 * card shows a lettered tile in `brandColour` (#rrggbb).
+	 */
+	readonly logo?: string;
+	readonly brandColour?: string;
+
+	/**
+	 * True when the provider's hosted page collects the customer's email and
+	 * address itself (Stripe Checkout does). Otherwise the storefront must
+	 * collect them, and checkout refuses to start a payment without them.
+	 */
+	readonly collectsCustomerDetails?: boolean;
+
+	/**
+	 * Credentials the merchant enters in admin settings, saved as
+	 * `settings:<id>SecretKey`, `settings:<id>WebhookSecret` and
+	 * `settings:<id>PublicKey`.
+	 */
+	readonly credentialFields?: {
+		secretKey?: PaymentProviderCredentialField;
+		webhookSecret?: PaymentProviderCredentialField;
+		/**
+		 * The browser-side public key, for on-page checkout that needs one
+		 * (Flutterwave Inline). Settings shows the field only when declared.
+		 */
+		publicKey?: PaymentProviderCredentialField;
+	};
 
 	/** True if this provider can charge `currency` (ISO-4217). */
 	supportsCurrency(currency: string): boolean;
@@ -268,4 +571,71 @@ export interface PaymentProvider {
 		paymentReference: string,
 		credentials: PaymentProviderCredentials,
 	): Promise<PaymentStatusResult>;
+
+	/**
+	 * Provider-managed subscription lifecycle. Optional and independent;
+	 * core falls back to its Stripe Billing path for Stripe subscriptions.
+	 * The provider id is the one core stored on the local subscription.
+	 */
+	getSubscription?(
+		ctx: PaymentProviderRuntimeContext,
+		providerSubscriptionId: string,
+		credentials: PaymentProviderCredentials,
+	): Promise<ProviderSubscriptionInfo>;
+
+	cancelSubscription?(
+		ctx: PaymentProviderRuntimeContext,
+		input: { providerSubscriptionId: string; atPeriodEnd?: boolean },
+		credentials: PaymentProviderCredentials,
+	): Promise<ProviderSubscriptionInfo>;
+
+	resumeSubscription?(
+		ctx: PaymentProviderRuntimeContext,
+		input: { providerSubscriptionId: string },
+		credentials: PaymentProviderCredentials,
+	): Promise<ProviderSubscriptionInfo>;
+
+	/**
+	 * Optional check behind the "Test connection" button in Settings: one
+	 * read-only call with the saved credentials. It must not create or change
+	 * anything at the provider. Return `ok: false` with a message the merchant
+	 * can act on (wrong key, missing permission); don't throw for those.
+	 */
+	checkConnection?(
+		ctx: PaymentProviderRuntimeContext,
+		credentials: PaymentProviderCredentials,
+	): Promise<ConnectionCheckResult>;
+
+	/**
+	 * Provider-managed payout onboarding. When a provider implements these,
+	 * Vendors can list banks, resolve an account name and create a vendor
+	 * payout account without sending the merchant to the provider's
+	 * dashboard. All three are optional and independent.
+	 */
+	listPayoutBanks?(
+		ctx: PaymentProviderRuntimeContext,
+		country: string,
+		credentials: PaymentProviderCredentials,
+	): Promise<PaymentProviderBank[]>;
+
+	/**
+	 * ISO 3166-1 alpha-2 countries where `resolvePayoutAccount` can confirm
+	 * an account name, for a provider whose look-up only works in some
+	 * countries. In any other country the Vendors page doesn't ask for a
+	 * look-up and saves the account as unverified. Omit it when the look-up
+	 * works wherever the provider pays out.
+	 */
+	payoutVerificationCountries?: readonly string[];
+
+	resolvePayoutAccount?(
+		ctx: PaymentProviderRuntimeContext,
+		input: ResolvePayoutAccountInput,
+		credentials: PaymentProviderCredentials,
+	): Promise<{ accountName: string }>;
+
+	createPayoutAccount?(
+		ctx: PaymentProviderRuntimeContext,
+		input: CreatePayoutAccountInput,
+		credentials: PaymentProviderCredentials,
+	): Promise<CreatedPayoutAccount>;
 }

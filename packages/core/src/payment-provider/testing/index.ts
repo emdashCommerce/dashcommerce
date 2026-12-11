@@ -1,0 +1,572 @@
+/**
+ * @experimental PaymentProvider conformance helpers.
+ *
+ * Not part of the public API. Do not re-export from package entry points
+ * (`@dashcommerce/core` or `@dashcommerce/core/payment-provider`). Import
+ * from this source path in tests only.
+ *
+ * The suite takes a provider factory plus fixtures and checks the interface
+ * contract with mocked HTTP. It never calls the network.
+ */
+
+import { minorUnitsFactor, parse } from "../../money";
+import type {
+	CreateRefundInput,
+	InitCheckoutInput,
+	InitCheckoutResult,
+	NormalizedPaymentEvent,
+	PaymentProvider,
+	PaymentProviderCredentials,
+	PaymentProviderRuntimeContext,
+	PaymentStatusResult,
+	RefundResult,
+	VerifyWebhookResult,
+} from "../types";
+
+/** Checks the suite can skip or mark as an expected fail without changing provider code. */
+export type PaymentProviderConformanceGap =
+	| "formatAmountZeroDecimal"
+	| "formatAmountTwoDecimal"
+	| "webhookSignatures"
+	| "providerErrors"
+	| "registration";
+
+export interface PaymentProviderConformanceHttpRequest {
+	url: string;
+	method: string;
+	body?: unknown;
+}
+
+export interface PaymentProviderWebhookFixtures {
+	/** Raw body used for signature tests and parseWebhookEvent shape checks. */
+	rawBody: string;
+	/** Secret the provider should accept. */
+	secret: string;
+	/** Build a valid signature header for `rawBody` using `secret`. */
+	sign: (rawBody: string, secret: string) => string | Promise<string>;
+	/**
+	 * Extra request headers for schemes that read more than `signatureHeader`
+	 * (Paystack's `paystack-signature` / `x-paystack-signature`).
+	 */
+	headers?: (signatureHeader: string) => Headers;
+}
+
+export interface PaymentProviderConformanceOptions {
+	createProvider: () => PaymentProvider;
+	/**
+	 * Optional factory used only for refund/status error cases when the
+	 * adapter ignores HTTP (the in-memory mock). Real HTTP adapters omit this
+	 * and fail through the mocked 502 response.
+	 */
+	createProviderForHttpError?: () => PaymentProvider;
+	credentials: PaymentProviderCredentials;
+	webhook: PaymentProviderWebhookFixtures;
+	/**
+	 * Answer provider HTTP for success-path shape checks. Must not call the
+	 * network. Omit when the provider does not use `ctx.http` (the mock).
+	 */
+	respond?: (request: PaymentProviderConformanceHttpRequest) => Response | Promise<Response>;
+	/** Captured payment id used for refund and status calls. */
+	paymentReference: string;
+	checkoutInput?: Partial<InitCheckoutInput>;
+	/** Two-decimal ISO code for formatAmount round-trip. Defaults to KES. */
+	twoDecimalCurrency?: string;
+	/** Zero-decimal ISO code for formatAmount round-trip. Defaults to JPY. */
+	zeroDecimalCurrency?: string;
+	/**
+	 * Registry hooks from the same module instance the adapter registers
+	 * with. The kit does not import the registry itself, so source tests and
+	 * published `@dashcommerce/core/payment-provider` consumers do not split
+	 * state.
+	 */
+	registry: {
+		register: (provider: PaymentProvider) => void;
+		get: (id: string) => PaymentProvider | undefined;
+	};
+	/** Restore registry state after each check. */
+	resetRegistry?: () => void;
+	/**
+	 * Known contract gaps. The bun wrapper marks these as expected-fail and
+	 * still runs the assertion so a later fix surfaces as a passing `it.failing`.
+	 */
+	knownGaps?: Partial<Record<PaymentProviderConformanceGap, string>>;
+}
+
+export interface PaymentProviderConformanceCheck {
+	id: PaymentProviderConformanceGap | "methodsAndShapes";
+	name: string;
+	/** When set, the bun wrapper uses `it.failing` and this reason. */
+	gap?: string;
+	run: () => Promise<void>;
+}
+
+const TWO_DECIMAL_MINOR = 2500;
+const ZERO_DECIMAL_MINOR = 1000;
+
+const REQUIRED_METHODS = [
+	"supportsCurrency",
+	"initCheckout",
+	"verifyWebhook",
+	"parseWebhookEvent",
+	"refund",
+	"formatAmount",
+] as const;
+
+const EVENT_TYPES = new Set([
+	"charge.succeeded",
+	"charge.failed",
+	"subscription.updated",
+	"refund.updated",
+	"unhandled",
+]);
+
+function defaultCheckoutInput(overrides: Partial<InitCheckoutInput> = {}): InitCheckoutInput {
+	const currency = (overrides.currency ?? "KES").toUpperCase();
+	const amount = overrides.amount ?? TWO_DECIMAL_MINOR;
+	const { currency: _ignoredCurrency, amount: _ignoredAmount, ...rest } = overrides;
+	return {
+		orderDraftId: "0123456789abcdef0123456789abcdef",
+		customer: { email: "conformance@example.com" },
+		lineItems: [
+			{
+				name: "Conformance item",
+				amount,
+				currency,
+				quantity: 1,
+			},
+		],
+		successUrl: "https://shop.example/thank-you",
+		cancelUrl: "https://shop.example/checkout",
+		...rest,
+		currency,
+		amount,
+	};
+}
+
+function silentLog(): PaymentProviderRuntimeContext["log"] {
+	return { info() {}, warn() {}, error() {} };
+}
+
+function runtimeFromFetch(
+	fetchImpl: (url: string, init?: RequestInit) => Promise<Response>,
+): PaymentProviderRuntimeContext {
+	return { http: { fetch: fetchImpl }, log: silentLog() };
+}
+
+function successRuntime(
+	respond: PaymentProviderConformanceOptions["respond"],
+): PaymentProviderRuntimeContext {
+	return runtimeFromFetch(async (url, init) => {
+		if (!respond) {
+			throw new Error(
+				"PaymentProvider conformance: this adapter called ctx.http.fetch but no respond fixture was provided",
+			);
+		}
+		let body: unknown;
+		if (typeof init?.body === "string" && init.body.length > 0) {
+			try {
+				body = JSON.parse(init.body);
+			} catch {
+				body = init.body;
+			}
+		}
+		return respond({
+			url,
+			method: (init?.method ?? "GET").toUpperCase(),
+			body,
+		});
+	});
+}
+
+function errorRuntime(): PaymentProviderRuntimeContext {
+	return runtimeFromFetch(async () => {
+		return new Response(JSON.stringify({ status: false, message: "conformance: provider error" }), {
+			status: 502,
+			headers: { "Content-Type": "application/json" },
+		});
+	});
+}
+
+async function withoutNetwork<T>(fn: () => Promise<T>): Promise<T> {
+	const original = globalThis.fetch;
+	globalThis.fetch = (() => {
+		throw new Error(
+			"PaymentProvider conformance forbids network access; providers must use ctx.http.fetch",
+		);
+	}) as typeof fetch;
+	try {
+		return await fn();
+	} finally {
+		globalThis.fetch = original;
+	}
+}
+
+function assert(condition: unknown, message: string): asserts condition {
+	if (!condition) throw new Error(message);
+}
+
+function isNonEmptyString(value: unknown): value is string {
+	return typeof value === "string" && value.trim().length > 0;
+}
+
+function isInitCheckoutResult(value: unknown): value is InitCheckoutResult {
+	if (!value || typeof value !== "object") return false;
+	const result = value as InitCheckoutResult;
+	if (result.kind === "redirect") {
+		return isNonEmptyString(result.checkoutReference) && isNonEmptyString(result.redirectUrl);
+	}
+	if (result.kind === "pending") {
+		return isNonEmptyString(result.checkoutReference);
+	}
+	if (result.kind === "on_page") {
+		return (
+			isNonEmptyString(result.checkoutReference) &&
+			!!result.client &&
+			typeof result.client === "object" &&
+			!Array.isArray(result.client)
+		);
+	}
+	return false;
+}
+
+function isNormalizedPaymentEvent(value: unknown): value is NormalizedPaymentEvent {
+	if (!value || typeof value !== "object") return false;
+	const event = value as NormalizedPaymentEvent;
+	if (!EVENT_TYPES.has(event.type)) return false;
+	if (event.type === "unhandled") {
+		return typeof event.providerEventType === "string";
+	}
+	if (event.type === "charge.succeeded") {
+		return (
+			isNonEmptyString(event.orderDraftId) &&
+			isNonEmptyString(event.providerId) &&
+			isNonEmptyString(event.providerEventId) &&
+			isNonEmptyString(event.paymentReference) &&
+			typeof event.amount === "number" &&
+			Number.isInteger(event.amount) &&
+			isNonEmptyString(event.currency) &&
+			!!event.customer &&
+			typeof event.customer.email === "string"
+		);
+	}
+	if (event.type === "charge.failed") {
+		return isNonEmptyString(event.orderDraftId) && isNonEmptyString(event.providerEventId);
+	}
+	if (event.type === "subscription.updated") {
+		return (
+			isNonEmptyString(event.providerSubscriptionId) && isNonEmptyString(event.providerEventId)
+		);
+	}
+	if (event.type === "refund.updated") {
+		return isNonEmptyString(event.providerRefundId) && isNonEmptyString(event.providerEventId);
+	}
+	return false;
+}
+
+function isVerifyWebhookResult(value: unknown): value is VerifyWebhookResult {
+	if (!value || typeof value !== "object") return false;
+	const result = value as VerifyWebhookResult;
+	if (typeof result.ok !== "boolean") return false;
+	if (result.reason !== undefined && typeof result.reason !== "string") return false;
+	return true;
+}
+
+function isRefundResult(value: unknown): value is RefundResult {
+	if (!value || typeof value !== "object") return false;
+	const result = value as RefundResult;
+	return (
+		isNonEmptyString(result.providerRefundId) &&
+		isNonEmptyString(result.refundRequestId) &&
+		(result.status === "pending" || result.status === "succeeded" || result.status === "failed") &&
+		typeof result.amount === "number" &&
+		Number.isInteger(result.amount) &&
+		isNonEmptyString(result.currency)
+	);
+}
+
+function isPaymentStatusResult(value: unknown): value is PaymentStatusResult {
+	if (!value || typeof value !== "object") return false;
+	const result = value as PaymentStatusResult;
+	return result.status === "pending" || result.status === "succeeded" || result.status === "failed";
+}
+
+function refundInput(
+	options: PaymentProviderConformanceOptions,
+	overrides: Partial<CreateRefundInput> = {},
+): CreateRefundInput {
+	return {
+		paymentReference: options.paymentReference,
+		refundRequestId: "conformance-refund-1",
+		amount: TWO_DECIMAL_MINOR,
+		currency: (options.checkoutInput?.currency ?? "KES").toUpperCase(),
+		...overrides,
+	};
+}
+
+async function assertFormatAmountRoundTrip(
+	provider: PaymentProvider,
+	amount: number,
+	currency: string,
+): Promise<void> {
+	assert(minorUnitsFactor(currency) > 0, `unknown currency ${currency}`);
+	const formatted = provider.formatAmount(amount, currency);
+	assert(
+		typeof formatted === "string" && formatted.length > 0,
+		"formatAmount must return a string",
+	);
+	let parsedAmount: number;
+	try {
+		parsedAmount = parse(formatted, currency).amount;
+	} catch (err) {
+		throw new Error(
+			`formatAmount(${amount}, ${currency}) returned ${JSON.stringify(formatted)} which money.parse cannot read: ${
+				err instanceof Error ? err.message : String(err)
+			}`,
+		);
+	}
+	assert(
+		parsedAmount === amount,
+		`formatAmount(${amount}, ${currency}) round-trip expected ${amount} minor units, got ${parsedAmount} from ${JSON.stringify(formatted)}`,
+	);
+}
+
+async function expectHandledProviderFailure(
+	action: () => Promise<unknown>,
+	kind: "refund" | "status",
+): Promise<void> {
+	let result: unknown;
+	try {
+		result = await action();
+	} catch (err) {
+		if (err instanceof Error && err.message.trim().length > 0) return;
+		throw new Error(
+			`${kind} threw a non-Error value (${String(err)}); provider errors must be Error instances callers can catch`,
+		);
+	}
+	if (kind === "status" && isPaymentStatusResult(result) && result.status === "failed") return;
+	if (kind === "refund" && isRefundResult(result) && result.status === "failed") return;
+	throw new Error(
+		`${kind} returned ${JSON.stringify(result)} despite a provider HTTP error; return status "failed" or throw an Error`,
+	);
+}
+
+async function runMethodsAndShapes(options: PaymentProviderConformanceOptions): Promise<void> {
+	await withoutNetwork(async () => {
+		const provider = options.createProvider();
+		assert(isNonEmptyString(provider.id), "PaymentProvider.id must be a non-empty string");
+		assert(isNonEmptyString(provider.label), "PaymentProvider.label must be a non-empty string");
+		for (const method of REQUIRED_METHODS) {
+			assert(typeof provider[method] === "function", `PaymentProvider.${method} is required`);
+		}
+
+		const currency = (options.checkoutInput?.currency ?? "KES").toUpperCase();
+		const supported = provider.supportsCurrency(currency);
+		assert(typeof supported === "boolean", "supportsCurrency must return a boolean");
+		assert(
+			typeof provider.supportsCurrency("") === "boolean",
+			"supportsCurrency must return a boolean for an empty code",
+		);
+
+		const ctx = successRuntime(options.respond);
+		const checkout = await provider.initCheckout(
+			ctx,
+			defaultCheckoutInput(options.checkoutInput),
+			options.credentials,
+		);
+		assert(
+			isInitCheckoutResult(checkout),
+			`initCheckout must return redirect | pending | on_page, got ${JSON.stringify(checkout)}`,
+		);
+
+		let parsed: NormalizedPaymentEvent;
+		try {
+			parsed = provider.parseWebhookEvent(options.webhook.rawBody);
+		} catch (err) {
+			throw new Error(
+				`parseWebhookEvent threw on a fixture body; it must return unhandled instead (${
+					err instanceof Error ? err.message : String(err)
+				})`,
+			);
+		}
+		assert(
+			isNormalizedPaymentEvent(parsed),
+			`parseWebhookEvent must return a NormalizedPaymentEvent, got ${JSON.stringify(parsed)}`,
+		);
+
+		let malformed: NormalizedPaymentEvent;
+		try {
+			malformed = provider.parseWebhookEvent("{not json");
+		} catch (err) {
+			throw new Error(
+				`parseWebhookEvent must return unhandled on malformed JSON, not throw (${
+					err instanceof Error ? err.message : String(err)
+				})`,
+			);
+		}
+		assert(
+			malformed.type === "unhandled",
+			"parseWebhookEvent must return unhandled on malformed JSON",
+		);
+
+		const refund = await provider.refund(ctx, refundInput(options), options.credentials);
+		assert(
+			isRefundResult(refund),
+			`refund must return a RefundResult, got ${JSON.stringify(refund)}`,
+		);
+		assert(refund.refundRequestId === "conformance-refund-1", "refund must echo refundRequestId");
+
+		if (provider.getPaymentStatus) {
+			const status = await provider.getPaymentStatus(
+				ctx,
+				options.paymentReference,
+				options.credentials,
+			);
+			assert(
+				isPaymentStatusResult(status),
+				`getPaymentStatus must return a PaymentStatusResult, got ${JSON.stringify(status)}`,
+			);
+		}
+
+		const formatted = provider.formatAmount(TWO_DECIMAL_MINOR, currency);
+		assert(
+			typeof formatted === "string" && formatted.length > 0,
+			"formatAmount must return a string",
+		);
+	});
+}
+
+async function runWebhookSignatures(options: PaymentProviderConformanceOptions): Promise<void> {
+	await withoutNetwork(async () => {
+		const provider = options.createProvider();
+		const { rawBody, secret, sign } = options.webhook;
+		const goodHeader = await sign(rawBody, secret);
+		const headersFor = (signatureHeader: string) =>
+			options.webhook.headers?.(signatureHeader) ??
+			new Headers({ "x-webhook-signature": signatureHeader });
+
+		const accepted = await provider.verifyWebhook({
+			rawBody,
+			signatureHeader: goodHeader,
+			secret,
+			headers: headersFor(goodHeader),
+			credentials: options.credentials,
+		});
+		assert(isVerifyWebhookResult(accepted), "verifyWebhook must return { ok, reason? }");
+		assert(
+			accepted.ok === true,
+			`verifyWebhook rejected a good signature: ${accepted.reason ?? ""}`,
+		);
+
+		const badHeader = await sign(rawBody, `${secret}-wrong`);
+		const rejected = await provider.verifyWebhook({
+			rawBody,
+			signatureHeader: badHeader,
+			secret,
+			headers: headersFor(badHeader),
+			credentials: options.credentials,
+		});
+		assert(
+			isVerifyWebhookResult(rejected),
+			"verifyWebhook must return { ok, reason? } for a bad signature",
+		);
+		assert(
+			rejected.ok === false,
+			"verifyWebhook must reject a signature produced with a different secret",
+		);
+		assert(
+			typeof rejected.reason === "string" && rejected.reason.length > 0,
+			"verifyWebhook must explain why a bad signature failed",
+		);
+	});
+}
+
+async function runProviderErrors(options: PaymentProviderConformanceOptions): Promise<void> {
+	await withoutNetwork(async () => {
+		const provider = (options.createProviderForHttpError ?? options.createProvider)();
+		const ctx = errorRuntime();
+		const input = refundInput(options);
+
+		await expectHandledProviderFailure(
+			() => provider.refund(ctx, input, options.credentials),
+			"refund",
+		);
+
+		const getPaymentStatus = provider.getPaymentStatus;
+		if (getPaymentStatus) {
+			await expectHandledProviderFailure(
+				() => getPaymentStatus(ctx, options.paymentReference, options.credentials),
+				"status",
+			);
+		}
+	});
+}
+
+function runRegistration(options: PaymentProviderConformanceOptions): void {
+	const provider = options.createProvider();
+	options.registry.register(provider);
+	const found = options.registry.get(provider.id);
+	assert(found, `register did not add "${provider.id}" to the registry`);
+	assert(found.id === provider.id, `registry returned "${found.id}" instead of "${provider.id}"`);
+	options.registry.register(provider);
+	const again = options.registry.get(provider.id);
+	assert(again?.id === provider.id, "second register must leave the provider in the registry");
+}
+
+/**
+ * Build the conformance checks for a provider. Test files should run these
+ * through `describePaymentProviderConformance` so known gaps become
+ * `it.failing` cases instead of silent skips.
+ */
+export function paymentProviderConformanceChecks(
+	options: PaymentProviderConformanceOptions,
+): PaymentProviderConformanceCheck[] {
+	const twoDecimal = (options.twoDecimalCurrency ?? "KES").toUpperCase();
+	const zeroDecimal = (options.zeroDecimalCurrency ?? "JPY").toUpperCase();
+	const gaps = options.knownGaps ?? {};
+
+	return [
+		{
+			id: "methodsAndShapes",
+			name: "required methods exist and return the documented shapes",
+			run: () => runMethodsAndShapes(options),
+		},
+		{
+			id: "formatAmountTwoDecimal",
+			name: `formatAmount round-trips a two-decimal currency (${twoDecimal})`,
+			gap: gaps.formatAmountTwoDecimal,
+			run: async () => {
+				const provider = options.createProvider();
+				await assertFormatAmountRoundTrip(provider, TWO_DECIMAL_MINOR, twoDecimal);
+			},
+		},
+		{
+			id: "formatAmountZeroDecimal",
+			name: `formatAmount round-trips a zero-decimal currency (${zeroDecimal})`,
+			gap: gaps.formatAmountZeroDecimal,
+			run: async () => {
+				const provider = options.createProvider();
+				await assertFormatAmountRoundTrip(provider, ZERO_DECIMAL_MINOR, zeroDecimal);
+			},
+		},
+		{
+			id: "webhookSignatures",
+			name: "verifyWebhook accepts a good signature and rejects a bad one",
+			gap: gaps.webhookSignatures,
+			run: () => runWebhookSignatures(options),
+		},
+		{
+			id: "providerErrors",
+			name: "refund and getPaymentStatus handle provider errors without unhandled exceptions",
+			gap: gaps.providerErrors,
+			run: () => runProviderErrors(options),
+		},
+		{
+			id: "registration",
+			name: "registration in the registry works and is idempotent",
+			gap: gaps.registration,
+			run: async () => {
+				runRegistration(options);
+			},
+		},
+	];
+}
