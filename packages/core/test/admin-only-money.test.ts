@@ -155,6 +155,45 @@ describe("refunds are admin-only", () => {
 	});
 });
 
+describe("refunded statuses are admin-only", () => {
+	for (const status of ["refunded", "partially-refunded"] as const) {
+		it(`refuses an editor marking an order ${status}, and changes nothing`, async () => {
+			const { ctx, getCol, order } = await paidOrder();
+			const res = await call(ctx, "admin/orders/status", EDITOR_USER, {
+				query: `?id=${order.id}`,
+				input: { status },
+			});
+			expect(res).toEqual({
+				status: 403,
+				body: {
+					error: { code: "ADMIN_ONLY", message: "Only an admin can mark an order refunded." },
+				},
+			});
+			expect((getCol("orders").get(order.id) as Order).status).toBe(order.status);
+		});
+	}
+
+	it("lets an editor put an order on hold", async () => {
+		const { ctx, getCol, order } = await paidOrder();
+		const res = await call(ctx, "admin/orders/status", EDITOR_USER, {
+			query: `?id=${order.id}`,
+			input: { status: "on-hold" },
+		});
+		expect(res.status).toBe(200);
+		expect((getCol("orders").get(order.id) as Order).status).toBe("on-hold");
+	});
+
+	it("lets an admin mark an order refunded", async () => {
+		const { ctx, getCol, order } = await paidOrder();
+		const res = await call(ctx, "admin/orders/status", ADMIN_USER, {
+			query: `?id=${order.id}`,
+			input: { status: "refunded" },
+		});
+		expect(res.status).toBe(200);
+		expect((getCol("orders").get(order.id) as Order).status).toBe("refunded");
+	});
+});
+
 describe("payment settings are admin-only", () => {
 	const paymentWrites: Array<[string, Record<string, unknown>]> = [
 		["the provider choice", { paymentProvider: "acme" }],
@@ -228,6 +267,38 @@ describe("payment settings are admin-only", () => {
 		expect(ping.status).toBe(403);
 		const asAdmin = await call(ctx, "admin/payments/check-connection", ADMIN_USER, { input });
 		expect(asAdmin).toEqual({ status: 200, body: { ok: true, message: "Connected" } });
+	});
+});
+
+describe("vendor payout settings are admin-only", () => {
+	for (const [what, input] of [
+		["the marketplace switch", { connectEnabled: true }],
+		["the platform fee", { connectPlatformFeePercent: 50 }],
+	] as const) {
+		it(`refuses an editor changing ${what}, and saves nothing`, async () => {
+			const { ctx, kvStore } = await paidOrder();
+			const before = new Map(kvStore);
+			const res = await call(ctx, "admin/settings", EDITOR_USER, { input });
+			expect(res).toEqual({
+				status: 403,
+				body: {
+					error: {
+						code: "ADMIN_ONLY",
+						message: "Only an admin can change vendor payout settings.",
+					},
+				},
+			});
+			expect(new Map(kvStore)).toEqual(before);
+		});
+	}
+
+	it("lets an admin change the platform fee", async () => {
+		const { ctx, kvStore } = await paidOrder();
+		const res = await call(ctx, "admin/settings", ADMIN_USER, {
+			input: { connectPlatformFeePercent: 10 },
+		});
+		expect(res).toEqual({ status: 200, body: { ok: true } });
+		expect(kvStore.get("settings:connectPlatformFeePercent")).toBe(10);
 	});
 });
 
