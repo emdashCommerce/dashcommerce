@@ -1624,6 +1624,32 @@ export const webhookRoutes = {
 					case "invoice.payment_succeeded":
 					case "invoice.paid": {
 						const stripeInvoice = event.data.object as StripeInvoice;
+						if (
+							stripeInvoice.status === "paid" &&
+							stripeInvoice.billing_reason === "subscription_cycle" &&
+							!stripeInvoice.payment_intent
+						) {
+							const client = await loadStripeClient(ctx);
+							if (!client)
+								throw new ConfirmationFailure(
+									"Stripe credentials are required to link the renewal invoice payment",
+								);
+							try {
+								stripeInvoice.payment_intent = await invoicePaymentIntentId(
+									ctx,
+									stripeInvoice.id,
+									client,
+								);
+							} catch (error) {
+								throw new ConfirmationFailure(
+									`Could not resolve renewal invoice payment: ${error instanceof Error ? error.message : String(error)}`,
+								);
+							}
+							if (!stripeInvoice.payment_intent)
+								ctx.log.warn("Paid renewal invoice has no PaymentIntent", {
+									invoiceId: stripeInvoice.id,
+								});
+						}
 						const invoiceRecord = await upsertInvoiceFromStripe(ctx, stripeInvoice);
 						// Renewal email on cycle invoices only. The initial
 						// period is covered by the order receipt issued at
