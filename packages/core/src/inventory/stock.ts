@@ -56,6 +56,16 @@ type StockStore = StorageCollection<StockLevel> & {
 
 const WRITE_ATTEMPTS = 8;
 
+function jitterDelayMs(attempt: number): number {
+	const base = Math.min(32, 4 * 2 ** attempt);
+	return Math.floor(base / 2 + Math.random() * base);
+}
+
+async function waitBeforeRetry(attempt: number): Promise<void> {
+	if (attempt >= WRITE_ATTEMPTS - 1) return;
+	await new Promise((resolve) => setTimeout(resolve, jitterDelayMs(attempt)));
+}
+
 export function stockLevelId(productId: string, variantId?: string): string {
 	return variantId ? `v:${variantId}` : `p:${productId}`;
 }
@@ -186,6 +196,7 @@ export async function observePublishedQuantity(
 			updatedAt: now,
 		};
 		if (await commitRow(levels, id, row, next)) return next;
+		await waitBeforeRetry(attempt);
 	}
 	return (await levels.get(id)) ?? null;
 }
@@ -245,6 +256,59 @@ export async function adjustLiveStock(
 			if (err instanceof OversoldError) throw err;
 			lastError = err;
 		}
+		await waitBeforeRetry(attempt);
+	}
+	throw lastError instanceof Error
+		? lastError
+		: new Error(
+				`Stock write did not land after ${WRITE_ATTEMPTS} attempts for ${id}`,
+			);
+}
+
+export interface SetLiveOnHandInput {
+	productId: string;
+	variantId?: string;
+	/** Published content quantity this set is bound to. */
+	baseline: number;
+	baselineAt?: string;
+	onHand: number;
+	lowStockThreshold?: number | null;
+	previousBelowThresholdAt?: string | null;
+}
+
+export interface SetLiveOnHandResult extends AdjustStockResult {
+	previousOnHand: number;
+	delta: number;
+}
+
+/**
+ * Set live on-hand to an absolute quantity, bound to the current
+ * published baseline. Used by the admin restock action so a merchant
+ * can put stock back to the same number as the published field
+ * (EmDash treats an unchanged document as a no-op, so republishing
+ * 10 after selling 3 does not reset the row).
+ */
+export async function setLiveOnHand(
+	ctx: PluginContext,
+	input: SetLiveOnHandInput,
+): Promise<SetLiveOnHandResult> {
+	if (!Number.isInteger(input.onHand) || input.onHand < 0) {
+		throw new Error("onHand must be a non-negative integer");
+	}
+	const levels = store(ctx);
+	if (!levels) {
+		throw new Error("stock_levels storage is not available");
+	}
+	const id = stockLevelId(input.productId, input.variantId);
+	let lastError: unknown;
+	for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt++) {
+		try {
+			const result = await attemptSet(levels, id, input);
+			if (result) return result;
+		} catch (err) {
+			lastError = err;
+		}
+		await waitBeforeRetry(attempt);
 	}
 	throw lastError instanceof Error
 		? lastError
@@ -347,4 +411,61 @@ async function attemptAdjust(
 
 	if (!(await commitRow(levels, id, row, next))) return null;
 	return { onHand, belowThreshold, belowThresholdAt };
+}
+
+function thresholdState(
+	onHand: number,
+	threshold: number | null | undefined,
+	previous: string | null,
+	now: string,
+): { belowThreshold: boolean; belowThresholdAt: string | null } {
+	let belowThresholdAt = previous;
+	let belowThreshold = false;
+	if (threshold != null) {
+		if (onHand < threshold && belowThresholdAt === null) {
+			belowThresholdAt = now;
+			belowThreshold = true;
+		} else if (onHand >= threshold && belowThresholdAt !== null) {
+			belowThresholdAt = null;
+		}
+	}
+	return { belowThreshold, belowThresholdAt };
+}
+
+async function attemptSet(
+	levels: StockStore,
+	id: string,
+	input: SetLiveOnHandInput,
+): Promise<SetLiveOnHandResult | null> {
+	const row = (await levels.get(id)) ?? null;
+	const previousOnHand = availableOnHand(input.baseline, row) ?? input.baseline;
+	const now = new Date().toISOString();
+	const priorBelow =
+		row && row.baseline === input.baseline
+			? (row.belowThresholdAt ?? null)
+			: (input.previousBelowThresholdAt ?? null);
+	const { belowThreshold, belowThresholdAt } = thresholdState(
+		input.onHand,
+		input.lowStockThreshold,
+		priorBelow,
+		now,
+	);
+	const next: StockLevel = {
+		productId: input.productId,
+		...(input.variantId ? { variantId: input.variantId } : {}),
+		onHand: input.onHand,
+		baseline: input.baseline,
+		...(input.baselineAt ? { baselineAt: input.baselineAt } : {}),
+		belowThresholdAt,
+		rev: nextRev(row),
+		updatedAt: now,
+	};
+	if (!(await commitRow(levels, id, row, next))) return null;
+	return {
+		onHand: input.onHand,
+		previousOnHand,
+		delta: input.onHand - previousOnHand,
+		belowThreshold,
+		belowThresholdAt,
+	};
 }

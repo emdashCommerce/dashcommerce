@@ -14,6 +14,7 @@ const EDITOR_ROUTES = [
 	"admin/orders",
 	"admin/orders/item",
 	"admin/orders/status",
+	"admin/stock/set",
 	"admin/customers",
 	"admin/customers/item",
 	"admin/coupons",

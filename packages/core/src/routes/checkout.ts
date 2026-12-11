@@ -36,7 +36,7 @@ import {
 import { normalizeProductFields } from "../products/normalize";
 import { resolvePrice } from "../products/pricing";
 import { isVariantOfProduct } from "../products/variant-guard";
-import { readLiveOnHand } from "../inventory/stock";
+import { readLiveOnHand, recordStamp } from "../inventory/stock";
 import { getVariant } from "../products/variants";
 import { type CheckoutMode, DEFAULT_CHECKOUT_MODE } from "../settings/schema";
 import { requoteShipping } from "../shipping/requote";
@@ -178,10 +178,12 @@ async function repriceAndCheckStock(ctx: PluginContext, cart: CartState): Promis
 					: null;
 		const tracked = contentQuantity !== null;
 		if (tracked) {
+			const baselineAt = variant?.updatedAt ?? recordStamp(record);
 			const onHand =
 				(await readLiveOnHand(ctx, line.productId, {
 					variantId: line.variantId,
 					contentQuantity,
+					...(baselineAt ? { baselineAt } : {}),
 				})) ?? 0;
 			const locked = await sumActiveLocksForProduct(
 				ctx,

@@ -22,7 +22,7 @@
 import type { PluginContext, StorageCollection } from "emdash";
 import { releaseLock } from "../cart/lock";
 import { type IssuedGrant, issueGrantsForOrder } from "../downloads/grant";
-import { decrementForOrderItem } from "../inventory/decrement";
+import { decrementForOrderItem, OversoldError } from "../inventory/decrement";
 import { money, zero } from "../money";
 import type { StripePaymentIntent } from "../stripe/payment-intents";
 import type {
@@ -428,12 +428,8 @@ export async function createOrderFromPaymentIntent(
 		try {
 			await decrementForOrderItem(ctx, item);
 		} catch (err) {
-			const isOversold =
-				err !== null &&
-				typeof err === "object" &&
-				"name" in err &&
-				(err as { name: string }).name === "OversoldError";
-			if (isOversold) stockHold = true;
+			stockHold = true;
+			const isOversold = err instanceof OversoldError;
 			ctx.log.error(
 				isOversold
 					? "OVERSOLD: paid order arrived after stock sold out. Order held for review."
@@ -450,8 +446,10 @@ export async function createOrderFromPaymentIntent(
 			);
 		}
 	}
-	if (stockHold && order.status !== "on-hold") {
-		order.status = "on-hold";
+	if (stockHold) {
+		if (order.status !== "on-hold") {
+			order.status = "on-hold";
+		}
 		order.updatedAt = new Date().toISOString();
 		order.metadata = { ...order.metadata, stockOversold: true };
 		await ordersStore(ctx).put(order.id, order);

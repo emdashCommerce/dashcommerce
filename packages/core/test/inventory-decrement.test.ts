@@ -498,3 +498,69 @@ describe("GET /stock", () => {
 		expect(body.items[0]?.onHand).toBe(24);
 	});
 });
+
+describe("admin set-stock", () => {
+	it("restocks to the published baseline after sales (same-number restock)", async () => {
+		const { ctx, stockLevels, ledger } = makeCtx({
+			product: baseProduct({ stockQuantity: 10 }),
+		});
+		await decrementForOrderItem(ctx, orderItem({ quantity: 3 }));
+		expect(await liveOnHand(ctx, "p1", 10)).toBe(7);
+
+		const { adminApiRoutes } = await import("../src/routes/admin-api");
+		const res = await adminApiRoutes["admin/stock/set"].handler(
+			{
+				request: new Request("http://test/admin/stock/set", { method: "POST" }),
+				input: { productId: "p1", quantity: 10 },
+			} as unknown as import("emdash").RouteContext,
+			ctx,
+		);
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as {
+			productId: string;
+			onHand: number;
+			previousOnHand: number;
+			delta: number;
+		};
+		expect(body.onHand).toBe(10);
+		expect(body.previousOnHand).toBe(7);
+		expect(body.delta).toBe(3);
+		expect(body.productId).toBe("p1");
+		expect(await liveOnHand(ctx, "p1", 10)).toBe(10);
+		const row = await stockLevels.get("p:p1");
+		expect(row?.baseline).toBe(10);
+		expect(row?.onHand).toBe(10);
+		const entries = Array.from(ledger.rows.values()) as Array<{
+			reason: string;
+			delta: number;
+			newStockLevel: number;
+		}>;
+		expect(
+			entries.some(
+				(e) => e.reason === "admin_adjustment" && e.delta === 3 && e.newStockLevel === 10,
+			),
+		).toBe(true);
+	});
+
+	it("sets variant live stock without changing the published variant quantity", async () => {
+		const { ctx, variantStore } = makeCtx({ variantStock: 10 });
+		await decrementForOrderItem(
+			ctx,
+			orderItem({ variantId: "v1", quantity: 3 }),
+		);
+		expect(await liveOnHand(ctx, "p1", 10, "v1")).toBe(7);
+
+		const { adminApiRoutes } = await import("../src/routes/admin-api");
+		const res = await adminApiRoutes["admin/stock/set"].handler(
+			{
+				request: new Request("http://test/admin/stock/set", { method: "POST" }),
+				input: { productId: "p1", variantId: "v1", quantity: 10 },
+			} as unknown as import("emdash").RouteContext,
+			ctx,
+		);
+		expect(res.status).toBe(200);
+		expect(await liveOnHand(ctx, "p1", 10, "v1")).toBe(10);
+		const variant = await variantStore.get("v1");
+		expect(variant?.stockQuantity).toBe(10);
+	});
+});

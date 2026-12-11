@@ -52,7 +52,7 @@ import { resolvePrice } from "../products/pricing";
 import { normalizeProductFields } from "../products/normalize";
 import { getVariant } from "../products/variants";
 import { isVariantOfProduct } from "../products/variant-guard";
-import { readLiveOnHand } from "../inventory/stock";
+import { readLiveOnHand, recordStamp } from "../inventory/stock";
 import { sumActiveLocksForProduct } from "../cart/lock";
 
 // Cart routes must return HTTP 4xx on failure — returning a plain
@@ -161,6 +161,7 @@ async function availableToSell(
 	productId: string,
 	fields: ProductFields,
 	variant: ProductVariant | null,
+	record?: unknown,
 ): Promise<number | null> {
 	if (fields.backorders !== "no") return null;
 	const contentQuantity =
@@ -170,10 +171,12 @@ async function availableToSell(
 				? fields.stockQuantity
 				: null;
 	if (contentQuantity === null) return null;
+	const baselineAt = variant?.updatedAt ?? recordStamp(record);
 	const onHand =
 		(await readLiveOnHand(ctx, productId, {
 			variantId: variant?.id,
 			contentQuantity,
+			...(baselineAt ? { baselineAt } : {}),
 		})) ?? 0;
 	let locked = 0;
 	try {
@@ -312,7 +315,7 @@ export const cartRoutes = {
 				);
 			}
 
-			const available = await availableToSell(ctx, productId, fields, variant);
+			const available = await availableToSell(ctx, productId, fields, variant, product);
 			const existing = cart.items.find(
 				(i) => i.productId === productId && i.variantId === body.variantId,
 			);
@@ -544,6 +547,7 @@ export const cartRoutes = {
 								product.id,
 								fields,
 								variant,
+								product,
 							);
 							if (available !== null && qty > available) {
 								return jsonResponse(

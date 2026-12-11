@@ -164,4 +164,38 @@ describe("paid order after sell-out", () => {
 		expect(again.status).toBe(200);
 		expect(stock.onHand()).toBe(4);
 	});
+
+	it("sets stockOversold when payment already mismatched, then staff can release after restock", async () => {
+		const { ctx, getCol } = makeRouteContext({});
+		const stock = trackStock(ctx, getCol, 0);
+		const { order } = await createOrderFromPaymentIntent(ctx, {
+			paymentIntent: {
+				...pi("pi_mismatch_oversold"),
+				amount_received: 149000,
+			},
+			cartSnapshot: cart(),
+			orderDraftId: "draft_pi_mismatch_oversold",
+		});
+		expect(order.status).toBe("on-hold");
+		expect(order.metadata?.stockOversold).toBe(true);
+		expect(order.metadata?.paymentAmountMismatch).toBe(true);
+		expect(getCol("download_grants").size).toBe(0);
+
+		stock.setOnHand(5);
+		const ok = await adminApiRoutes["admin/orders/status"].handler(
+			{
+				request: new Request(`http://test/admin/orders/status?id=${order.id}`, {
+					method: "POST",
+				}),
+				input: { status: "processing" },
+			} as RouteContext,
+			ctx,
+		);
+		expect(ok.status).toBe(200);
+		const moved = getCol("orders").get(order.id) as unknown as Order;
+		expect(moved.status).toBe("processing");
+		expect(moved.metadata?.stockOversold).toBeUndefined();
+		expect(moved.metadata?.paymentAmountMismatch).toBe(true);
+		expect(stock.onHand()).toBe(4);
+	});
 });
