@@ -1,0 +1,32 @@
+{
+  "$schema": "../schemas/dashcommerce-template.schema.json",
+  "id": "obsidian",
+  "name": "Obsidian",
+  "version": "0.1.0",
+  "core": ">=0.5.0 <0.7.0",
+  "tokenContract": 1,
+  "astro": ">=5.0.0",
+  "emdash": ">=1.1.0 <1.7.0",
+  "description": "The starter's dark storefront, as the reference template.",
+  "author": "DashCommerce",
+  "license": "MIT",
+  "pages": { "blog": true, "account": true },
+  "sections": [
+    { "id": "hero", "name": "Hero" },
+    { "id": "featured", "name": "Featured products" },
+    { "id": "categories", "name": "Category tiles" },
+    { "id": "journal", "name": "Latest posts" }
+  ],
+  "settings": [
+    { "key": "logo", "type": "image", "label": "Logo" },
+    { "key": "accent", "type": "color", "label": "Accent colour", "token": "--accent", "default": "#c8a46e" },
+    { "key": "announcement", "type": "text", "label": "Announcement bar", "default": "" },
+    { "key": "homeSections", "type": "sections", "label": "Homepage sections", "default": ["hero", "featured", "categories", "journal"] }
+  ],
+  "skins": ["default", "calm", "bold", "precision"],
+  "demoContent": "seed/seed.json",
+  "screenshots": {
+    "home": { "1440": "screenshots/home-1440.jpg", "390": "screenshots/home-390.jpg" },
+    "product": { "1440": "screenshots/product-1440.jpg", "390": "screenshots/product-390.jpg" }
+  }
+}
