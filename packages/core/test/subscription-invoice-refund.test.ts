@@ -151,6 +151,78 @@ it("keeps a refund that arrives before a current-API renewal invoice", async () 
 	});
 });
 
+it("records a renewal invoice without its payment link when Stripe denies invoice read access", async () => {
+	const secret = "stripe-invoice-refund-fixture";
+	const requests: string[] = [];
+	const { ctx, getCol, logs } = makeRouteContext(
+		{
+			"settings:stripeSecretKey": "sk_test_invoice_refund",
+			"settings:stripeWebhookSecret": secret,
+		},
+		async (url) => {
+			requests.push(url);
+			return Response.json({ error: { message: "Insufficient permissions" } }, { status: 403 });
+		},
+	);
+	const sentEmails: unknown[] = [];
+	Object.assign(ctx, {
+		email: {
+			async send(message: unknown) {
+				sentEmails.push(message);
+			},
+		},
+	});
+	getCol("customers").set("customer-local", {
+		id: "customer-local",
+		email: "member@example.com",
+	});
+	getCol("subscriptions").set("sub-local", {
+		id: "sub-local",
+		stripeSubscriptionId: "sub_remote",
+		customerId: "customer-local",
+		status: "active",
+		currentPeriodStart: "2025-01-01T00:00:00.000Z",
+		currentPeriodEnd: "2025-02-01T00:00:00.000Z",
+	});
+	const timestamp = Math.floor(Date.now() / 1000);
+	const raw = JSON.stringify({
+		id: "evt_invoice_forbidden",
+		type: "invoice.paid",
+		created: timestamp,
+		data: {
+			object: {
+				id: "in_forbidden",
+				subscription: "sub_remote",
+				status: "paid",
+				currency: "usd",
+				amount_due: 2000,
+				amount_paid: 2000,
+				attempt_count: 1,
+				billing_reason: "subscription_cycle",
+				period_start: 1760000000,
+				period_end: 1762678400,
+			},
+		},
+	});
+	const signature = createHmac("sha256", secret).update(`${timestamp}.${raw}`).digest("hex");
+	const response = await deliverWebhook(ctx, raw, {
+		"stripe-signature": `t=${timestamp},v1=${signature}`,
+	});
+
+	expect(response.status).toBe(200);
+	expect(requests).toHaveLength(1);
+	expect(requests[0]).toContain("/invoice_payments?");
+	const [invoiceId] = getCol("subscription_invoices").keys();
+	expect(getCol("subscription_invoices").get(invoiceId!)?.stripePaymentIntentId).toBeUndefined();
+	expect(getCol("subscriptions").get("sub-local")?.currentPeriodEnd).toBe(
+		new Date(1762678400 * 1000).toISOString(),
+	);
+	expect(sentEmails).toHaveLength(1);
+	expect(logs.some((entry) => entry.msg === "Paid renewal invoice has no PaymentIntent")).toBe(
+		true,
+	);
+});
+
 it("retries an invoice event if resolving its payment fails", async () => {
 	const secret = "stripe-invoice-refund-fixture";
 	let calls = 0;
