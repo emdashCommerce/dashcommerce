@@ -1,5 +1,5 @@
 ---
-"@dashcommerce/core": patch
+"@dashcommerce/core": minor
 ---
 
 Require an available delivery rate after hosted checkout reprices the cart. A physical product bundled with a file still requires delivery and keeps its download grant.
