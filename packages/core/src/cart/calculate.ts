@@ -12,7 +12,15 @@
  */
 
 import { add, money, mul, percent as pct, sub, sum, zero } from "../money";
-import type { Address, AppliedCoupon, CartLineItem, CartState, Money, TaxLine } from "../types";
+import type {
+	Address,
+	AppliedCoupon,
+	CartLineItem,
+	CartState,
+	InclusiveTaxDetails,
+	Money,
+	TaxLine,
+} from "../types";
 
 /** The parts of an address table tax matches on. */
 export type TaxAddress = Pick<Address, "country" | "region" | "postalCode">;
@@ -22,7 +30,7 @@ export interface PricingPolicy {
 	flatTaxPercent?: number;
 	taxAppliesToShipping?: boolean;
 	/** Tax supplied by a trusted integration and already included in cart prices. */
-	inclusiveTax?: { amount: Money; rate: number; label?: string };
+	inclusiveTax?: { amount: Money } & InclusiveTaxDetails;
 	/** Called for "table" mode; returns tax lines given taxable base + context. */
 	taxResolver?: (args: {
 		base: Money;
@@ -52,6 +60,11 @@ export function computeDiscountTotal(coupons: AppliedCoupon[], currency: string)
 
 export function computeShippingTotal(cart: Pick<CartState, "shippingMethod" | "currency">): Money {
 	return cart.shippingMethod?.amount ?? zero(cart.currency);
+}
+
+function taxIncludedInGross(gross: Money, rate: number): Money {
+	if (rate === 0) return zero(gross.currency);
+	return money(gross.currency, Math.round((gross.amount * rate) / (100 + rate)));
 }
 
 export function computeTax(
@@ -120,23 +133,36 @@ export function recalculate(
 	if (policy.inclusiveTax && policy.inclusiveTax.amount.currency !== cc) {
 		throw new Error("Precalculated tax currency must match the cart currency.");
 	}
-	const { lines, total: taxTotal } = policy.inclusiveTax
+	const inclusiveTax = cart.items.length > 0 ? (policy.inclusiveTax ?? cart.inclusiveTax) : undefined;
+	if (inclusiveTax && (!Number.isFinite(inclusiveTax.rate) || inclusiveTax.rate < 0)) {
+		throw new Error("Inclusive tax rate must be a non-negative percentage.");
+	}
+	const grossAmount = money(cc, Math.max(0, beforeTaxTotal.amount));
+	const inclusiveTaxTotal = policy.inclusiveTax
+		? policy.inclusiveTax.amount
+		: inclusiveTax
+			? taxIncludedInGross(grossAmount, inclusiveTax.rate)
+			: undefined;
+	if (inclusiveTaxTotal && inclusiveTaxTotal.amount > grossAmount.amount) {
+		throw new Error("Precalculated tax cannot exceed the discounted gross total.");
+	}
+	const { lines, total: taxTotal } = inclusiveTax && inclusiveTaxTotal
 		? {
 				lines:
-					policy.inclusiveTax.amount.amount > 0
+					inclusiveTaxTotal.amount > 0
 						? [
 								{
-									label: policy.inclusiveTax.label ?? "Inclusive sales tax",
-									amount: policy.inclusiveTax.amount,
-									rate: policy.inclusiveTax.rate,
+									label: inclusiveTax.label ?? "Inclusive sales tax",
+									amount: inclusiveTaxTotal,
+									rate: inclusiveTax.rate,
 								},
 							]
 						: [],
-				total: policy.inclusiveTax.amount,
+				total: inclusiveTaxTotal,
 			}
 		: computeTax(taxable, shippingTotal, policy, taxAddress(cart));
-	const total = policy.inclusiveTax ? beforeTaxTotal : add(beforeTaxTotal, taxTotal);
-	return {
+	const total = inclusiveTax ? beforeTaxTotal : add(beforeTaxTotal, taxTotal);
+	const result: CartState = {
 		...cart,
 		subtotal,
 		discountTotal,
@@ -145,4 +171,7 @@ export function recalculate(
 		shippingTotal,
 		total: money(cc, Math.max(0, total.amount)),
 	};
+	if (inclusiveTax) result.inclusiveTax = { rate: inclusiveTax.rate, label: inclusiveTax.label };
+	else delete result.inclusiveTax;
+	return result;
 }

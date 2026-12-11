@@ -55,7 +55,7 @@ export function composeOrderReceipt(input: ComposeReceiptInput): ComposedEmail {
 	if (order.shippingTotal.amount > 0) {
 		textLines.push(`Shipping: ${formatMoney(order.shippingTotal)}`);
 	}
-	for (const row of taxRows(order.taxLines, order.taxTotal)) {
+	for (const row of taxRows(order.taxLines, order.taxTotal, Boolean(order.inclusiveTax))) {
 		textLines.push(`${row.label}: ${formatMoney(row.amount)}`);
 	}
 	textLines.push(`Total: ${formatMoney(order.total)}`);
@@ -91,7 +91,7 @@ export function composeOrderReceipt(input: ComposeReceiptInput): ComposedEmail {
 			`<tr><td>Shipping</td><td class="amt">${escapeHtml(formatMoney(order.shippingTotal))}</td></tr>`,
 		);
 	}
-	for (const row of taxRows(order.taxLines, order.taxTotal)) {
+	for (const row of taxRows(order.taxLines, order.taxTotal, Boolean(order.inclusiveTax))) {
 		totalRows.push(
 			`<tr><td>${escapeHtml(row.label)}</td><td class="amt">${escapeHtml(formatMoney(row.amount))}</td></tr>`,
 		);

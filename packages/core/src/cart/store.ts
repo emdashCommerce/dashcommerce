@@ -79,7 +79,7 @@ export function switchCurrency(cart: CartState, currency: CurrencyCode): CartSta
 		throw new Error("Cannot switch currency on a non-empty cart. Clear first.");
 	}
 	const cc = currency.toUpperCase();
-	return {
+	const switched: CartState = {
 		...cart,
 		currency: cc,
 		subtotal: money(cc, 0),
@@ -88,4 +88,6 @@ export function switchCurrency(cart: CartState, currency: CurrencyCode): CartSta
 		taxTotal: money(cc, 0),
 		total: money(cc, 0),
 	};
+	delete switched.inclusiveTax;
+	return switched;
 }
