@@ -41,7 +41,7 @@ export interface SplitPlan {
 		items: CartLineItem[];
 	};
 	vendorGroups: VendorGroup[];
-	/** Tax + shipping go to platform in this model. */
+	/** Exclusive tax + shipping go to platform in this model. */
 	nonSplitTotal: Money;
 	/** Grand total (equal to cart.total; restated here for assertion). */
 	grandTotal: Money;
@@ -119,7 +119,7 @@ export async function computeSplit(
 	);
 	const nonSplit = money(
 		currency,
-		cart.shippingTotal.amount + cart.taxTotal.amount,
+		cart.shippingTotal.amount + (cart.inclusiveTax ? 0 : cart.taxTotal.amount),
 	);
 
 	const mode: SplitPlan["mode"] =

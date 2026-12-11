@@ -136,7 +136,7 @@ export function makeRouteContext(
 					title: "Matchday ticket",
 					type: "simple",
 					prices: { KES: { amount: 150000 } },
-					is_virtual: true,
+					virtual: true,
 					manage_stock: false,
 				},
 			},

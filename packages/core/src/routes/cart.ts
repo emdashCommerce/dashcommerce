@@ -178,7 +178,10 @@ export const cartRoutes = {
 				repriced.taxTotal.amount !== cart.taxTotal.amount ||
 				repriced.total.amount !== cart.total.amount ||
 				repriced.subtotal.amount !== cart.subtotal.amount ||
-				repriced.shippingTotal.amount !== cart.shippingTotal.amount;
+				repriced.shippingTotal.amount !== cart.shippingTotal.amount ||
+				repriced.inclusiveTax?.rate !== cart.inclusiveTax?.rate ||
+				repriced.inclusiveTax?.label !== cart.inclusiveTax?.label ||
+				JSON.stringify(repriced.taxLines) !== JSON.stringify(cart.taxLines);
 			const out = changed ? await save(ctx, repriced) : cart;
 			return cartResponse(out, setCookie);
 		},

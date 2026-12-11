@@ -205,7 +205,10 @@ async function finalizeCheckoutCart(
 	let next: CartState = { ...cart, items: repricedItems };
 	next = await refreshAppliedCoupons(ctx, next);
 	next = await requoteShipping(ctx, next);
-	return recalculate(next, policy);
+	const renewalPolicy = cart.inclusiveTax && policy.inclusiveTax
+		? { ...policy, inclusiveTax: undefined }
+		: policy;
+	return recalculate(next, renewalPolicy);
 }
 
 /**
@@ -550,7 +553,7 @@ export const checkoutRoutes = {
 			// returns zero tax for this mode. A provider that does not implement
 			// Stripe's automatic_tax would charge the pre-tax total, so fail
 			// loudly instead of silently undercharging.
-			if (policy.taxMode === "stripe_tax" && provider.id !== "stripe") {
+			if (policy.taxMode === "stripe_tax" && !cart.inclusiveTax && provider.id !== "stripe") {
 				return new Response(
 					JSON.stringify({
 						error:
@@ -711,7 +714,7 @@ export const checkoutRoutes = {
 			// knows whether the price is pre- or post-tax. We default to
 			// "exclusive" (add tax on top), which is the common online
 			// store shape.
-			const stripeTaxEnabled = policy.taxMode === "stripe_tax";
+			const stripeTaxEnabled = policy.taxMode === "stripe_tax" && !recalculated.inclusiveTax;
 
 			// Build Checkout Session line items from the re-priced cart.
 			// Product lines use unit prices (pre-discount). Shipping is passed
@@ -756,7 +759,7 @@ export const checkoutRoutes = {
 				...(stripeTaxEnabled ? { taxBehavior: "exclusive" as const } : {}),
 			}));
 
-			if (!stripeTaxEnabled && !policy.inclusiveTax && linesSource.taxTotal.amount > 0) {
+			if (!stripeTaxEnabled && !linesSource.inclusiveTax && linesSource.taxTotal.amount > 0) {
 				const taxLabel =
 					linesSource.taxLines
 						.map((l) => l.label)

@@ -107,4 +107,69 @@ describe("cart recalculate", () => {
 		expect(result.taxTotal.amount).toBe(800);
 		expect(result.total.amount).toBe(10_800);
 	});
+
+	it("rejects inclusive tax that exceeds the discounted gross total", () => {
+		const cart = {
+			...baseCart([
+				{
+					...line("ticket", 1, 150_000),
+					unitPrice: money("KES", 150_000),
+					lineSubtotal: money("KES", 150_000),
+				},
+			]),
+			coupons: [
+				{ code: "LARGE", discountAmount: money("KES", 140_000), freeShipping: false },
+			],
+			currency: "KES",
+			subtotal: money("KES", 150_000),
+			discountTotal: money("KES", 140_000),
+			taxTotal: zero("KES"),
+			total: money("KES", 10_000),
+		};
+
+		expect(() =>
+			recalculate(cart, {
+				taxMode: "flat",
+				inclusiveTax: { amount: money("KES", 15_000), rate: 10, label: "VAT" },
+			}),
+		).toThrow(/cannot exceed the discounted gross total/i);
+	});
+
+	it("preserves inclusive tax mode and recalculates tax after a discount", () => {
+		const cart = {
+			...baseCart([
+				{
+					...line("ticket", 1, 150_000),
+					unitPrice: money("KES", 150_000),
+					lineSubtotal: money("KES", 150_000),
+				},
+			]),
+			currency: "KES",
+			subtotal: money("KES", 150_000),
+			discountTotal: zero("KES"),
+			shippingTotal: zero("KES"),
+			taxTotal: money("KES", 13_636),
+			total: money("KES", 150_000),
+			inclusiveTax: { rate: 10, label: "VAT" },
+		};
+
+		const current = recalculate(cart, { taxMode: "flat", flatTaxPercent: 10 });
+		expect(current.taxTotal.amount).toBe(13_636);
+		expect(current.total.amount).toBe(150_000);
+		expect(current.taxLines).toEqual([
+			{ label: "VAT", amount: money("KES", 13_636), rate: 10 },
+		]);
+
+		const discounted = recalculate(
+			{
+				...current,
+				coupons: [
+					{ code: "LARGE", discountAmount: money("KES", 140_000), freeShipping: false },
+				],
+			},
+			{ taxMode: "flat", flatTaxPercent: 10 },
+		);
+		expect(discounted.taxTotal.amount).toBe(909);
+		expect(discounted.total.amount).toBe(10_000);
+	});
 });

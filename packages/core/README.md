@@ -150,9 +150,9 @@ GET    /config-check                      Read-only health check (Stripe keys pr
 A trusted integration that has already calculated tax can import
 `withPrecalculatedTax` and the `PrecalculatedTax` type from
 `@dashcommerce/core/sandbox`. After verifying the cart belongs to the
-integration, wrap the route context before calling each cart mutation and
-checkout handler, passing the quote's inclusive tax amount, rate, and optional
-label:
+integration, wrap the route context when it establishes the inclusive-tax mode
+or refreshes the quote, passing the quote's inclusive tax amount, rate, and
+optional label:
 
 ```ts
 withPrecalculatedTax(ctx, {
@@ -163,12 +163,17 @@ withPrecalculatedTax(ctx, {
 ```
 
 The amount is in the currency's minor units and must match the cart currency;
-`rate` is a percentage (for example, `10` for 10%).
+`rate` is a percentage (for example, `10` for 10%). The first trusted call
+stores the inclusive-tax mode and rate with the cart. Later storefront reads,
+mutations, and checkout calls retain that mode even when they do not use this
+wrapper; DashCommerce recalculates the included amount from the stored rate as
+the gross cart total changes. Pass a fresh amount when the integration has
+recalculated the quote.
 DashCommerce records it in the cart's `taxTotal` and `taxLines`, and carries
 those fields to the order. Because the tax is already included in the supplied
-prices, it is reported but not added again to the cart or payment total. Pass
-the current quote's tax breakdown on every relevant cart read, write, and
-checkout request so it stays in sync with changes to the cart.
+prices, it is reported but not added again to the cart or payment total. Cart,
+checkout, and receipt summaries label it as included.
+The supplied tax amount must not exceed the discounted gross cart total.
 
 For compatibility, calling the wrapper without a tax breakdown still
 suppresses store tax without recording an inclusive tax amount.

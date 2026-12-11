@@ -31,8 +31,11 @@ export function taxLineLabel(line: TaxLineLike): string {
 	return `${label} ${rate}%`;
 }
 
-export function taxRows(lines: TaxLineLike[] | undefined, total: Money): TaxRow[] {
+export function taxRows(lines: TaxLineLike[] | undefined, total: Money, included = false): TaxRow[] {
 	const shown = (lines ?? []).filter((l) => l.amount.amount !== 0);
-	if (shown.length > 0) return shown.map((l) => ({ label: taxLineLabel(l), amount: l.amount }));
-	return total.amount > 0 ? [{ label: "Tax", amount: total }] : [];
+	const label = (value: string) => (included ? `${value} (included)` : value);
+	if (shown.length > 0) {
+		return shown.map((l) => ({ label: label(taxLineLabel(l)), amount: l.amount }));
+	}
+	return total.amount > 0 ? [{ label: label("Tax"), amount: total }] : [];
 }
