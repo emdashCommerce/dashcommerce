@@ -207,6 +207,8 @@ See [CHANGELOG.md](/CHANGELOG.md) for full release notes.
 |---|---|
 | [`@dashcommerce/core`](./packages/core) | The plugin — hooks, routes, admin UI, storefront islands |
 | [`@dashcommerce/starter`](./packages/starter) | Reference EmDash storefront that exercises every feature |
+| [`@dashcommerce/newsletter`](./packages/newsletter) | Optional: footer / form subscriptions. GudLetter by default, plus a generic webhook |
+| [`@dashcommerce/mailer`](./packages/mailer) | Optional: Resend, Postmark, Amazon SES, SMTP, or console for transactional email |
 
 The marketing / docs site source also lives in this monorepo under [`site/`](./site) and serves <https://dashcommerce.dev>.
 

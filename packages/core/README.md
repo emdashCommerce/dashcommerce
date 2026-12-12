@@ -297,7 +297,7 @@ Portable Text blocks (for any rich-text field):
 
 ## Events & emails
 
-The plugin sends these transactional emails via `ctx.email.send` (HTML + plain text):
+The plugin sends these transactional emails via `ctx.email.send` (HTML + plain text). Each module also exports a pure `compose*()` helper returning `{ subject, text, html }` if the host sends mail itself (see [`@dashcommerce/mailer`](../mailer)).
 
 | Event | Template | Triggered by |
 |---|---|---|

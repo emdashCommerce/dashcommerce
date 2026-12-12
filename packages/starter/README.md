@@ -69,7 +69,7 @@ Mounts alongside at `/_emdash/admin` with the full EmDash surface plus DashComme
 3. Stripe test card: `4242 4242 4242 4242`, any future expiry, any CVC.
 4. Redirect lands on `/thank-you/…`. The page polls `/orders/by-draft?id=…` every 800ms until the webhook fires.
 5. Check `/_emdash/admin/plugins/dashcommerce/orders` — order is listed with a green **Paid** badge.
-6. Receipt email fires (check terminal for the console transport, or an inbox if SMTP is wired).
+6. Receipt email fires (check terminal for the console transport, or an inbox if SMTP / Resend / Postmark / SES is wired — see [Transactional email](#transactional-email)).
 
 ### Refund path
 
@@ -78,6 +78,42 @@ Open the order in admin → **Refund** → full or partial → confirm. Order fl
 ### Subscriptions
 
 Add `SUB-001` (Monthly Box) to cart → checkout. Stripe creates a Subscription with a 7-day trial. The `/subscriptions/[token]` page gives the customer self-service controls. `invoice.payment_succeeded` on cycle invoices triggers the renewal email; `invoice.payment_failed` starts the dunning flow.
+
+## Newsletter
+
+The footer form posts to `/api/newsletter/subscribe` (`@dashcommerce/newsletter`). JavaScript sends JSON and shows the result in place; without JavaScript the form POSTs and redirects back with `?newsletter=subscribed` (or `pending` / `already` / `error`).
+
+Copy `packages/starter/.env.example` and set **one** of:
+
+| Variable | Adapter |
+|---|---|
+| `GUDLETTER_FORM_ENDPOINT` | GudLetter public form (`https://gudletter.com/f/<id>` or `…/f/<id>/json`) or `https://gudletter.com/api/v1/publications/<id>/contacts`. Optional `GUDLETTER_API_KEY` (`gl_live_…`). `GUDLETTER_PUBLICATION_ID` + the API key call `POST /api/v1/subscriptions` |
+| `NEWSLETTER_WEBHOOK_URL` | POST `{ email, name?, source?, metadata? }` to Buttondown, ConvertKit, Mailchimp, or your own endpoint. Optional `NEWSLETTER_WEBHOOK_BEARER` or `NEWSLETTER_WEBHOOK_HEADER` + `NEWSLETTER_WEBHOOK_HEADER_VALUE` |
+
+If neither is set, the store still boots. The form stays on the page and the API answers **503** with a setup message instead of a 500. In `astro dev` a short hint is shown under the form.
+
+## Transactional email
+
+Order receipts, refunds, dunning, abandoned-cart reminders and the rest still go through EmDash's `ctx.email.send` from `@dashcommerce/core`. `@dashcommerce/mailer` is the host-side transport when you want Resend, Postmark, Amazon SES, SMTP, or a console logger:
+
+```ts
+import { createMailerFromEnv, asEmDashEmail, sendComposed } from "@dashcommerce/mailer";
+import { composeOrderReceipt } from "@dashcommerce/core";
+
+const mailer = createMailerFromEnv(process.env);
+await sendComposed(mailer, order.customerEmail, composeOrderReceipt({ order, items, siteName }));
+```
+
+| Variable | Provider |
+|---|---|
+| `MAILER_PROVIDER` | `resend` \| `postmark` \| `ses` \| `smtp` \| `console` (inferred from keys if unset) |
+| `MAIL_FROM` / `EMAIL_FROM` | From address |
+| `RESEND_API_KEY` | Resend |
+| `POSTMARK_SERVER_TOKEN` | Postmark |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` | Amazon SES v2 (SigV4, no AWS SDK) |
+| `SMTP_URL` | Node only; install `nodemailer`. Not for Cloudflare Workers |
+
+Empty env in development prints the message to the terminal (`createConsoleMailer`). See [`packages/mailer/README.md`](../mailer/README.md).
 
 ## Demo seed catalog
 

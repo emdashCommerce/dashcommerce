@@ -1,0 +1,54 @@
+{
+	"name": "@dashcommerce/mailer",
+	"version": "0.1.0",
+	"description": "Transport-agnostic transactional email for DashCommerce. Resend, Postmark, Amazon SES, SMTP, and a console transport for local development.",
+	"type": "module",
+	"main": "dist/index.js",
+	"module": "dist/index.js",
+	"types": "dist/index.d.ts",
+	"exports": {
+		".": {
+			"import": "./dist/index.js",
+			"types": "./dist/index.d.ts"
+		}
+	},
+	"files": ["dist", "README.md"],
+	"engines": {
+		"node": ">=20"
+	},
+	"keywords": ["dashcommerce", "email", "resend", "postmark", "ses", "smtp", "transactional"],
+	"author": "DashCommerce contributors",
+	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/emdashCommerce/dashcommerce.git",
+		"directory": "packages/mailer"
+	},
+	"homepage": "https://dashcommerce.dev",
+	"bugs": {
+		"url": "https://github.com/emdashCommerce/dashcommerce/issues"
+	},
+	"publishConfig": {
+		"access": "public"
+	},
+	"scripts": {
+		"build": "tsdown",
+		"dev": "tsdown --watch",
+		"typecheck": "tsc --noEmit",
+		"test": "bun test"
+	},
+	"peerDependencies": {
+		"nodemailer": "^6.9.0 || ^7.0.0"
+	},
+	"peerDependenciesMeta": {
+		"nodemailer": {
+			"optional": true
+		}
+	},
+	"devDependencies": {
+		"@types/nodemailer": "^6.4.17",
+		"nodemailer": "^7.0.0",
+		"tsdown": "^0.20.0",
+		"typescript": "^5.9.3"
+	}
+}

@@ -13,17 +13,17 @@
     },
     "packages/core": {
       "name": "@dashcommerce/core",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "bin": {
         "dashcommerce-merge-seed": "dist/cli/merge-seed.js",
       },
       "devDependencies": {
-        "@emdash-cms/admin": "1.7.1",
+        "@emdash-cms/admin": "^1.7.1",
         "@stripe/react-stripe-js": "^3.0.0",
         "@stripe/stripe-js": "^5.0.0",
         "@types/react": "^19.0.0",
         "@types/react-dom": "^19.0.0",
-        "emdash": "1.7.1",
+        "emdash": "^1.7.1",
         "react": "^19.0.0",
         "react-dom": "^19.0.0",
         "tsdown": "^0.20.0",
@@ -59,7 +59,7 @@
     },
     "packages/flutterwave": {
       "name": "@dashcommerce/flutterwave",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "devDependencies": {
         "@dashcommerce/core": "workspace:*",
         "tsdown": "^0.20.0",
@@ -85,9 +85,33 @@
         "emdash": ">=1.3.0 <2.0.0",
       },
     },
+    "packages/mailer": {
+      "name": "@dashcommerce/mailer",
+      "version": "0.1.0",
+      "devDependencies": {
+        "@types/nodemailer": "^6.4.17",
+        "nodemailer": "^7.0.0",
+        "tsdown": "^0.20.0",
+        "typescript": "^5.9.3",
+      },
+      "peerDependencies": {
+        "nodemailer": "^6.9.0 || ^7.0.0",
+      },
+      "optionalPeers": [
+        "nodemailer",
+      ],
+    },
+    "packages/newsletter": {
+      "name": "@dashcommerce/newsletter",
+      "version": "0.1.0",
+      "devDependencies": {
+        "tsdown": "^0.20.0",
+        "typescript": "^5.9.3",
+      },
+    },
     "packages/paystack": {
       "name": "@dashcommerce/paystack",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "devDependencies": {
         "@dashcommerce/core": "workspace:*",
         "tsdown": "^0.20.0",
@@ -99,7 +123,7 @@
     },
     "packages/registry-setup": {
       "name": "@dashcommerce/registry-setup",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "devDependencies": {
         "@emdash-cms/blocks": "1.3.1",
         "@emdash-cms/plugin-cli": "0.13.4",
@@ -112,18 +136,19 @@
     },
     "packages/starter": {
       "name": "@dashcommerce/starter",
-      "version": "0.3.13",
+      "version": "0.3.14",
       "dependencies": {
         "@astrojs/cloudflare": "^13.1.10",
         "@astrojs/node": "^10.0.0",
         "@astrojs/react": "^5.0.0",
         "@astrojs/sitemap": "^3.4.0",
         "@dashcommerce/core": "workspace:*",
-        "@emdash-cms/cloudflare": "1.7.1",
+        "@dashcommerce/newsletter": "workspace:*",
+        "@emdash-cms/cloudflare": "^1.7.1",
         "@stripe/react-stripe-js": "^6.0.0",
         "@stripe/stripe-js": "^9.0.0",
         "astro": "^6.0.0",
-        "emdash": "1.7.1",
+        "emdash": "^1.7.1",
         "react": "^19.0.0",
         "react-dom": "^19.0.0",
       },
@@ -366,6 +391,10 @@
     "@dashcommerce/flutterwave": ["@dashcommerce/flutterwave@workspace:packages/flutterwave"],
 
     "@dashcommerce/lite": ["@dashcommerce/lite@workspace:packages/lite"],
+
+    "@dashcommerce/mailer": ["@dashcommerce/mailer@workspace:packages/mailer"],
+
+    "@dashcommerce/newsletter": ["@dashcommerce/newsletter@workspace:packages/newsletter"],
 
     "@dashcommerce/paystack": ["@dashcommerce/paystack@workspace:packages/paystack"],
 
@@ -906,6 +935,8 @@
     "@types/nlcst": ["@types/nlcst@2.0.3", "", { "dependencies": { "@types/unist": "*" } }, "sha512-vSYNSDe6Ix3q+6Z7ri9lyWqgGhJTmzRjZRqyq15N0Z/1/UnVsno9G/N40NBijoYx2seFDIl0+B2mgAb9mezUCA=="],
 
     "@types/node": ["@types/node@22.20.2", "", { "dependencies": { "undici-types": "~6.21.0" } }, "sha512-xlvWf4Vs9n1PEVYwP1n4vvG07M6y8WgvJ2t0vbrWTmijsIHp1cS+uJ2kMIRdY3nHZK0nCYKrPeD171+SzF4/zw=="],
+
+    "@types/nodemailer": ["@types/nodemailer@6.4.24", "", { "dependencies": { "@types/node": "*" } }, "sha512-Ww4u0rT9wQNXh4JiQaIwx3QWdcOFXzOjQA2zc+jtFYNmQiT4mIUqcDin51bDFdkzKubFnQCZNK7FIHlPKQ/q9w=="],
 
     "@types/prompts": ["@types/prompts@2.4.9", "", { "dependencies": { "@types/node": "*", "kleur": "^3.0.3" } }, "sha512-qTxFi6Buiu8+50/+3DGIWLHM6QuWsEKugJnnP6iv2Mc4ncxE4A/OJkjuVOA+5X0X1S/nq5VJRa8Lu+nwcvbrKA=="],
 
@@ -1601,6 +1632,8 @@
 
     "node-releases": ["node-releases@2.0.55", "", {}, "sha512-mIrE/Cw9y+9Au6dS5vDKDhQza9YvG6w+ZrS6X+ZzA7yFW/soAeaups4Qzn1bL6g5FVy8WtP79+0j82oPIbqRjQ=="],
 
+    "nodemailer": ["nodemailer@7.0.13", "", {}, "sha512-PNDFSJdP+KFgdsG3ZzMXCgquO7I6McjY2vlqILjtJd0hy8wEvtugS9xKRF2NWlPNGxvLCXlTNIae4serI7dinw=="],
+
     "normalize-path": ["normalize-path@3.0.0", "", {}, "sha512-6eZs5Ls3WtCisHWp9S2GUy8dqkpGi4BVSz3GaqiE6ezub0512ESztXUwUB6C6IKbQkY2Pnb/mD4WYojCRwcwLA=="],
 
     "nth-check": ["nth-check@2.1.1", "", { "dependencies": { "boolbase": "^1.0.0" } }, "sha512-lqjrjmaOoAnWfMmBPL+XNnynZh2+swxiX3WUE0s4yEHI6m+AwrK2UZOimIRl3X/4QctVqS8AiZjFqyOGrMXb/w=="],
@@ -2255,6 +2288,8 @@
 
     "@types/babel__traverse/@babel/types": ["@babel/types@7.29.8", "", { "dependencies": { "@babel/helper-string-parser": "^7.29.7", "@babel/helper-validator-identifier": "^7.29.7" } }, "sha512-Vj1jF3cPfxg7OAfoI7QnVKLoILlm2JF9pnVHrX8qx7AHMiYWT+NDAA7jChlNgRS4WTLc/fD1lXLmPixluj+3Gg=="],
 
+    "@types/nodemailer/@types/node": ["@types/node@26.5.1", "", { "dependencies": { "undici-types": "~8.9.0" } }, "sha512-CzNm2FezW4VR/LjG6yUdiEgLE/rAQ9Slj5gCu/C2VrdcW7I0ahNZ8DRbHT7zOZ6r3ONgd/bsQIeSaoDGrd1C6g=="],
+
     "@types/prompts/@types/node": ["@types/node@26.5.1", "", { "dependencies": { "undici-types": "~8.9.0" } }, "sha512-CzNm2FezW4VR/LjG6yUdiEgLE/rAQ9Slj5gCu/C2VrdcW7I0ahNZ8DRbHT7zOZ6r3ONgd/bsQIeSaoDGrd1C6g=="],
 
     "@types/sax/@types/node": ["@types/node@26.5.1", "", { "dependencies": { "undici-types": "~8.9.0" } }, "sha512-CzNm2FezW4VR/LjG6yUdiEgLE/rAQ9Slj5gCu/C2VrdcW7I0ahNZ8DRbHT7zOZ6r3ONgd/bsQIeSaoDGrd1C6g=="],
@@ -2656,6 +2691,8 @@
     "@types/babel__traverse/@babel/types/@babel/helper-string-parser": ["@babel/helper-string-parser@7.29.7", "", {}, "sha512-Pb5ijPrZ89GDH8223L4UP8i6QApWxs04RbPQJTeWDV0/keR2E36MeKnyr6LYmUUvqRRI+Iv87SuF1W6ErINzYw=="],
 
     "@types/babel__traverse/@babel/types/@babel/helper-validator-identifier": ["@babel/helper-validator-identifier@7.29.7", "", {}, "sha512-qehxGkRj55h/ff8EMaJ+cYhyaKlHIxqYDn682wQD7RNp9UujOQsHog2uS0r2vzr4pW+sXf90NeeayjcNaX3fFg=="],
+
+    "@types/nodemailer/@types/node/undici-types": ["undici-types@8.9.0", "", {}, "sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg=="],
 
     "@types/prompts/@types/node/undici-types": ["undici-types@8.9.0", "", {}, "sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg=="],
 

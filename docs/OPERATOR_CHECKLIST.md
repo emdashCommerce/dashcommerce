@@ -24,9 +24,17 @@ S3_ACCESS_KEY_ID=...
 S3_SECRET_ACCESS_KEY=...
 S3_ENDPOINT=https://...  # For R2/Cloudflare
 
-# Optional: Email provider
+# Optional: Transactional email (@dashcommerce/mailer)
+# MAILER_PROVIDER=resend|postmark|ses|smtp|console
 RESEND_API_KEY=re_...
 EMAIL_FROM=noreply@your-domain.com
+# MAIL_FROM is accepted as an alias of EMAIL_FROM
+# POSTMARK_SERVER_TOKEN=  AWS_ACCESS_KEY_ID=  AWS_SECRET_ACCESS_KEY=  AWS_REGION=  SMTP_URL=
+
+# Optional: Footer newsletter (@dashcommerce/newsletter)
+# GUDLETTER_FORM_ENDPOINT=https://gudletter.com/f/<id>
+# GUDLETTER_API_KEY=gl_live_...
+# NEWSLETTER_WEBHOOK_URL=https://...
 ```
 
 ## Post-Deployment Database Check
