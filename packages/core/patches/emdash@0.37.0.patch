@@ -1,5 +1,4 @@
 diff --git a/dist/astro/routes/api/plugins/_pluginId_/_...path_.mjs b/dist/astro/routes/api/plugins/_pluginId_/_...path_.mjs
-index e372dc4ca8aeb158e5273a1eee40d3f80dbbf97e..5f0287326f9a1bbd00cb2c94c0ff9d816b221c38 100644
 --- a/dist/astro/routes/api/plugins/_pluginId_/_...path_.mjs
 +++ b/dist/astro/routes/api/plugins/_pluginId_/_...path_.mjs
 @@ -44,6 +44,10 @@ const handleRequest = async ({ params, request, locals }) => {
@@ -13,8 +12,37 @@ index e372dc4ca8aeb158e5273a1eee40d3f80dbbf97e..5f0287326f9a1bbd00cb2c94c0ff9d81
  	const response = apiSuccess(result.data);
  	if (routeMeta.cacheControl && (method === "GET" || method === "HEAD")) response.headers.set("Cache-Control", routeMeta.cacheControl);
  	return response;
+diff --git a/dist/context-CX6gxOLW.mjs b/dist/context-CX6gxOLW.mjs
+--- a/dist/context-CX6gxOLW.mjs
++++ b/dist/context-CX6gxOLW.mjs
+@@ -221,7 +221,7 @@ var PluginStorageRepository = class {
+ 	async get(id) {
+ 		const row = await this.db.selectFrom("_plugin_storage").select("data").where("plugin_id", "=", this.pluginId).where("collection", "=", this.collection).where("id", "=", id).executeTakeFirst();
+ 		if (!row) return null;
+-		return JSON.parse(row.data);
++		return typeof row.data === "string" ? JSON.parse(row.data) : row.data;
+ 	}
+ 	/**
+ 	* Store a document
+@@ -264,7 +264,7 @@ var PluginStorageRepository = class {
+ 		if (ids.length === 0) return /* @__PURE__ */ new Map();
+ 		const rows = await this.db.selectFrom("_plugin_storage").select(["id", "data"]).where("plugin_id", "=", this.pluginId).where("collection", "=", this.collection).where("id", "in", ids).execute();
+ 		const result = /* @__PURE__ */ new Map();
+-		for (const row of rows) result.set(row.id, JSON.parse(row.data));
++		for (const row of rows) result.set(row.id, typeof row.data === "string" ? JSON.parse(row.data) : row.data);
+ 		return result;
+ 	}
+ 	/**
+@@ -355,7 +355,7 @@ var PluginStorageRepository = class {
+ 		const hasMore = rows.length > limit;
+ 		const items = rows.slice(0, limit).map((row) => ({
+ 			id: row.id,
+-			data: JSON.parse(row.data)
++			data: typeof row.data === "string" ? JSON.parse(row.data) : row.data
+ 		}));
+ 		let nextCursor;
+ 		if (hasMore) {
 diff --git a/dist/menus-6qSwTNxG.mjs b/dist/menus-6qSwTNxG.mjs
-index a9ed9e58cdc0f8c4514b17da01628d94c9382463..ffbed57db79b7c014ad77e492e97505e80d572a2 100644
 --- a/dist/menus-6qSwTNxG.mjs
 +++ b/dist/menus-6qSwTNxG.mjs
 @@ -2696,7 +2696,7 @@ const BODY_METHODS = new Set([
@@ -26,3 +54,33 @@ index a9ed9e58cdc0f8c4514b17da01628d94c9382463..ffbed57db79b7c014ad77e492e97505e
  	} catch {
  		return;
  	}
+diff --git a/src/database/repositories/plugin-storage.ts b/src/database/repositories/plugin-storage.ts
+--- a/src/database/repositories/plugin-storage.ts
++++ b/src/database/repositories/plugin-storage.ts
+@@ -92,7 +92,7 @@ export class PluginStorageRepository<T = unknown> implements StorageCollection<T
+ 
+ 		if (!row) return null;
+ 		// eslint-disable-next-line typescript/no-unsafe-type-assertion -- JSON.parse returns any; generic callers provide T
+-		return JSON.parse(row.data) as T;
++		return (typeof row.data === "string" ? JSON.parse(row.data) : row.data) as T;
+ 	}
+ 
+ 	/**
+@@ -167,7 +167,7 @@ export class PluginStorageRepository<T = unknown> implements StorageCollection<T
+ 		const result = new Map<string, T>();
+ 		for (const row of rows) {
+ 			// eslint-disable-next-line typescript/no-unsafe-type-assertion -- JSON.parse returns any; generic callers provide T
+-			result.set(row.id, JSON.parse(row.data) as T);
++			result.set(row.id, (typeof row.data === "string" ? JSON.parse(row.data) : row.data) as T);
+ 		}
+ 		return result;
+ 	}
+@@ -331,7 +331,7 @@ export class PluginStorageRepository<T = unknown> implements StorageCollection<T
+ 		const items = rows.slice(0, limit).map((row) => ({
+ 			id: row.id,
+ 			// eslint-disable-next-line typescript/no-unsafe-type-assertion -- JSON.parse returns any; generic callers provide T
+-			data: JSON.parse(row.data) as T,
++			data: (typeof row.data === "string" ? JSON.parse(row.data) : row.data) as T,
+ 		}));
+ 
+ 		// Generate cursor for next page if there are more results

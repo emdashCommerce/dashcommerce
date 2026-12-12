@@ -136,6 +136,7 @@ describe("unpatched EmDash version warns loudly", () => {
 		expect(message).toContain("Shipped patches: 0.37.0, 1.1.0, 1.2.0, 1.3.0, 1.3.1, 1.4.0, 1.5.0, 1.6.0, 1.7.0, 1.7.1.");
 		expect(message).toMatch(/webhooks fail/);
 		expect(message).toMatch(/Set-Cookie is dropped/);
+		expect(message).toMatch(/"\[object Object\]" is not valid JSON/);
 	});
 
 	test.each(["1.3.0", "1.3.1", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.7.1"])("stays quiet for shipped %s", (version) => {

@@ -1,6 +1,7 @@
 ---
 import { getPluginSetting } from "emdash";
 import { getPaymentProvider } from "@dashcommerce/core/payment-provider";
+import { COUNTRY_TABLE } from "@dashcommerce/core/astro";
 import Shop from "../layouts/Shop.astro";
 import CheckoutForm from "@dashcommerce/core/astro/components/CheckoutForm.astro";
 import CheckoutSidebar from "@dashcommerce/core/astro/components/CheckoutSidebar.astro";
@@ -26,6 +27,7 @@ const checkoutModeSetting = (await getPluginSetting("dashcommerce", "checkoutMod
 const checkoutMode: "hosted" | "embedded" = checkoutModeSetting ?? "hosted";
 // Where the shop is based (Settings → Store). Checkout starts on it.
 const storeCountry = ((await getPluginSetting("dashcommerce", "storeCountry")) as string | null | undefined) ?? undefined;
+const selectedCountry = (storeCountry ?? "US").toUpperCase();
 
 // The active payment provider: Stripe unless another one is chosen in
 // DashCommerce settings. Gateway packages register themselves at runtime
@@ -161,8 +163,12 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
               </label>
             </div>
             <label class="co-label">
-              <span>Country <small>(ISO-2 code)</small></span>
-              <input required id="country" value={storeCountry ?? "US"} maxlength="2" autocomplete="shipping country" />
+              <span>Country</span>
+              <select required id="country" autocomplete="shipping country">
+                {COUNTRY_TABLE.map((c) => (
+                  <option value={c.code} selected={c.code === selectedCountry}>{c.name}</option>
+                ))}
+              </select>
             </label>
           </fieldset>
 
@@ -203,8 +209,12 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
               </label>
             </div>
             <label class="co-label">
-              <span>Country <small>(ISO-2 code)</small></span>
-              <input id="bCountry" value={storeCountry ?? "US"} maxlength="2" autocomplete="billing country" />
+              <span>Country</span>
+              <select id="bCountry" autocomplete="billing country">
+                {COUNTRY_TABLE.map((c) => (
+                  <option value={c.code} selected={c.code === selectedCountry}>{c.name}</option>
+                ))}
+              </select>
             </label>
           </fieldset>
 
@@ -335,15 +345,18 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
     font-size: .82rem; font-weight: 500; color: var(--text-muted);
   }
   .co-label small { font-weight: 400; opacity: .7; }
-  .co-label input {
+  .co-label input,
+  .co-label select {
     padding: .7rem .9rem;
     background: var(--bg-3); color: var(--text);
     border: 1px solid var(--border-mid); border-radius: var(--radius);
     font-family: var(--font-sans); font-size: .9rem;
     transition: border-color .2s, box-shadow .2s;
   }
+  .co-label select { min-block-size: 2.6rem; }
   .co-label input::placeholder { color: var(--text-subtle); }
-  .co-label input:focus {
+  .co-label input:focus,
+  .co-label select:focus {
     outline: none;
     border-color: var(--gold);
     box-shadow: 0 0 0 3px var(--gold-dim);
@@ -433,7 +446,7 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
   };
   const setVal = (id: string, val: string | undefined) => {
     if (!val) return;
-    const el = document.getElementById(id) as HTMLInputElement | null;
+    const el = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null;
     if (el && !el.value) el.value = val;
   };
   try {
@@ -475,7 +488,7 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
     billingFieldset.hidden = !different;
     const required = ["bFirstName", "bLastName", "bLine1", "bCity", "bRegion", "bCountry"];
     for (const id of required) {
-      const el = document.getElementById(id) as HTMLInputElement | null;
+      const el = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null;
       if (el) el.required = different;
     }
   }
@@ -491,7 +504,7 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
       submitBtn.textContent = "Saving…";
 
       const v = (id: string) => {
-        const el = document.getElementById(id) as HTMLInputElement | null;
+        const el = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null;
         return el ? el.value.trim() : "";
       };
       const shippingAddress = {

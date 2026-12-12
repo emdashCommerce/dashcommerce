@@ -173,7 +173,7 @@ The 0.1.x line remains on npm and will continue working with EmDash 0.28.x. Howe
 ### Breaking Changes in 0.2.0
 
 - **Minimum EmDash version**: Now `0.37.0` (was `0.28.0`). Current peer also admits EmDash `>=1.1.0 <1.8.0`.
-- **Patch required**: Apply the patch that matches your resolved EmDash version (`emdash@0.37.0`, `emdash@1.1.0`, `emdash@1.2.0`, `emdash@1.3.0`, `emdash@1.3.1`, `emdash@1.4.0`, `emdash@1.5.0`, `emdash@1.6.0`, `emdash@1.7.0`, or `emdash@1.7.1`) for webhooks and raw Response passthrough. `patchedDependencies` only applies in the consumer's root, so npm/yarn installs must copy the matching file from `@dashcommerce/core/patches`.
+- **Patch required**: Apply the patch that matches your resolved EmDash version (`emdash@0.37.0`, `emdash@1.1.0`, `emdash@1.2.0`, `emdash@1.3.0`, `emdash@1.3.1`, `emdash@1.4.0`, `emdash@1.5.0`, `emdash@1.6.0`, `emdash@1.7.0`, or `emdash@1.7.1`) for webhooks, raw Response passthrough, and Postgres jsonb plugin-storage reads. `patchedDependencies` only applies in the consumer's root, so npm/yarn installs must copy the matching file from `@dashcommerce/core/patches`.
 - **Node.js builds**: Must externalize `cloudflare:*` modules in Vite config
 - **Runtime version check**: Plugin will throw on incompatible EmDash versions (fail-closed for safety)
 

@@ -17,6 +17,8 @@
  * Digital-only carts skip the shipping step and go straight to the
  * Pay button.
  */
+import { COUNTRY_TABLE } from "../countries";
+
 export interface Props {
   /** When true, the customer's cart is all digital — skip the ship-to step. */
   digitalOnly?: boolean;
@@ -38,8 +40,7 @@ export interface Props {
   onPage?: boolean;
   /**
    * ISO-2 country the form starts on, usually the shop's own. Without it
-   * the ship-to country starts on "US", as before, and a digital order's
-   * country starts empty.
+   * both country dropdowns start on "US".
    */
   defaultCountry?: string;
 }
@@ -52,6 +53,7 @@ const {
   onPage = false,
   defaultCountry,
 } = Astro.props;
+const selectedCountry = (defaultCountry ?? "US").toUpperCase();
 const isStripe = providerId === "stripe";
 const hasProviderChoice = providerChoices.length > 1;
 const payAction = hasProviderChoice ? "Continue to payment →" : `Pay with ${providerLabel} →`;
@@ -84,8 +86,12 @@ const payHint = hasProviderChoice
       <form id="hc-location-form" class="hc-form">
         <div class="hc-row-2">
           <label class="hc-label">
-            <span>Country <small>(ISO-2)</small></span>
-            <input required id="hc-country" value={defaultCountry ?? "US"} maxlength="2" autocomplete="shipping country" />
+            <span>Country</span>
+            <select required id="hc-country" autocomplete="shipping country">
+              {COUNTRY_TABLE.map((c) => (
+                <option value={c.code} selected={c.code === selectedCountry}>{c.name}</option>
+              ))}
+            </select>
           </label>
           <label class="hc-label">
             <span>Postal code <small>(optional)</small></span>
@@ -155,8 +161,12 @@ const payHint = hasProviderChoice
           </div>
           <div class="hc-digital-only">
             <label class="hc-label">
-              <span>Country <small>(ISO-2)</small></span>
-              <input required id="hc-details-country" value={defaultCountry} maxlength="2" autocomplete="country" placeholder="KE" />
+              <span>Country</span>
+              <select required id="hc-details-country" autocomplete="country">
+                {COUNTRY_TABLE.map((c) => (
+                  <option value={c.code} selected={c.code === selectedCountry}>{c.name}</option>
+                ))}
+              </select>
             </label>
           </div>
         </fieldset>
@@ -237,14 +247,17 @@ const payHint = hasProviderChoice
     font-size: .82rem; font-weight: 500; color: var(--text-muted);
   }
   .hc-label small { font-weight: 400; opacity: .7; }
-  .hc-label input {
+  .hc-label input,
+  .hc-label select {
     padding: .7rem .9rem;
     background: var(--bg-3); color: var(--text);
     border: 1px solid var(--border-mid); border-radius: var(--radius);
     font-family: var(--font-sans); font-size: .9rem;
     transition: border-color .2s, box-shadow .2s;
   }
-  .hc-label input:focus {
+  .hc-label select { min-block-size: 2.6rem; }
+  .hc-label input:focus,
+  .hc-label select:focus {
     outline: none;
     border-color: var(--gold);
     box-shadow: 0 0 0 3px var(--gold-dim);
@@ -343,18 +356,23 @@ const payHint = hasProviderChoice
     if (!detailsForm) return;
     for (const el of detailsForm.querySelectorAll<HTMLElement>(".hc-ship-only")) {
       el.hidden = digitalOnly;
-      for (const input of el.querySelectorAll("input")) input.required = !digitalOnly;
+      for (const input of el.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input, select")) {
+        input.required = !digitalOnly;
+      }
     }
     for (const el of detailsForm.querySelectorAll<HTMLElement>(".hc-digital-only")) {
       el.hidden = !digitalOnly;
-      for (const input of el.querySelectorAll("input")) input.required = digitalOnly;
+      for (const input of el.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input, select")) {
+        input.required = digitalOnly;
+      }
     }
   }
 
   applyDetailsLayout();
 
   function fieldValue(id: string): string {
-    return (document.getElementById(id) as HTMLInputElement | null)?.value.trim() ?? "";
+    const el = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null;
+    return el?.value.trim() ?? "";
   }
 
   /**
@@ -466,9 +484,9 @@ const payHint = hasProviderChoice
       setError(locErr, null);
       if (locBtn) { locBtn.disabled = true; locBtn.textContent = "Looking up rates…"; }
 
-      const country = (document.getElementById("hc-country") as HTMLInputElement).value.trim().toUpperCase();
-      const postalCode = (document.getElementById("hc-postal") as HTMLInputElement).value.trim();
-      const region = (document.getElementById("hc-region") as HTMLInputElement).value.trim();
+      const country = fieldValue("hc-country").toUpperCase();
+      const postalCode = fieldValue("hc-postal");
+      const region = fieldValue("hc-region");
 
       try {
         const locRes = await fetch(`${API}/cart/shipping-location`, {
