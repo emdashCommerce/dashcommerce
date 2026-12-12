@@ -117,6 +117,7 @@ const EVENT_TYPES = new Set([
 	"charge.failed",
 	"subscription.updated",
 	"refund.updated",
+	"dispute.updated",
 	"unhandled",
 ]);
 
@@ -259,6 +260,19 @@ function isNormalizedPaymentEvent(value: unknown): value is NormalizedPaymentEve
 	}
 	if (event.type === "refund.updated") {
 		return isNonEmptyString(event.providerRefundId) && isNonEmptyString(event.providerEventId);
+	}
+	if (event.type === "dispute.updated") {
+		return (
+			isNonEmptyString(event.providerId) &&
+			isNonEmptyString(event.providerEventId) &&
+			isNonEmptyString(event.providerDisputeId) &&
+			isNonEmptyString(event.paymentReference) &&
+			(event.status === "open" || event.status === "won" || event.status === "lost") &&
+			typeof event.amount === "number" &&
+			Number.isInteger(event.amount) &&
+			event.amount >= 0 &&
+			isNonEmptyString(event.currency)
+		);
 	}
 	return false;
 }

@@ -17,6 +17,7 @@
  *   payment_intent.payment_failed / canceled → release stock lock
  *   charge.refunded           → recordRefundFromWebhook (idempotent dedup)
  *   refund.updated            → status update on refund row
+ *   charge.dispute.*          → applyDisputeUpdate (record, alert, count a loss)
  *   customer.subscription.*   → phase 7 (no-op here)
  *   invoice.*                 → phase 7 (no-op here)
  *
@@ -35,6 +36,12 @@ import {
 	findOrderByPaymentIntent,
 	loadOrderItems,
 } from "../orders/create";
+import {
+	type DisputeEvent,
+	type SubscriptionPaymentResolver,
+	applyDisputeUpdate,
+	applyPendingDisputes,
+} from "../orders/dispute";
 import { applyProviderRefundUpdate, recordRefundFromWebhook } from "../orders/refund";
 import {
 	type NormalizedPaymentEvent,
@@ -55,6 +62,7 @@ import {
 	type StripeInvoice,
 	type StripeSubscription,
 	invoicePaymentIntentId,
+	subscriptionPaymentForIntent,
 } from "../stripe/subscriptions";
 import {
 	findSubscription,
@@ -269,6 +277,7 @@ async function handlePaymentIntentSucceeded(
 		cartSnapshot: cart,
 		orderDraftId,
 	});
+	await applyPendingDisputes(ctx, order);
 
 	if (!duplicate) {
 		await ctx.kv.delete(draftKey(orderDraftId));
@@ -592,6 +601,8 @@ async function handlePaidSubscriptionSession(
 
 	if (!trial && session.amount_total !== 0) {
 		order = await recordFirstInvoicePayment(ctx, order, session, stripeSubscriptionId);
+		// A dispute on the first payment may have arrived before the order.
+		await applyPendingDisputes(ctx, order);
 	}
 
 	// `customer.subscription.created` may have landed first. A failure here
@@ -836,6 +847,7 @@ async function handleCheckoutSessionCompleted(
 		}
 		throw err;
 	}
+	await applyPendingDisputes(ctx, order);
 
 	if (!duplicate) {
 		await ctx.kv.delete(draftKey(orderDraftId));
@@ -1268,6 +1280,7 @@ async function handleNormalizedChargeSucceeded(
 			snapshot.providerSplitRequested ??
 			(provider.capabilities?.splits === true && snapshot.cart.items.some((item) => item.vendorId)),
 	});
+	await applyPendingDisputes(ctx, order);
 
 	if (!duplicate) {
 		await ctx.kv.delete(draftKey(event.orderDraftId));
@@ -1316,6 +1329,52 @@ async function handleNormalizedChargeFailed(
 		status: 200,
 		headers: { "Content-Type": "application/json" },
 	});
+}
+
+/**
+ * Stripe stores renewals under the invoice id, not the PaymentIntent a
+ * dispute names, so ask Stripe which renewal the payment paid.
+ */
+function stripeSubscriptionPaymentResolver(ctx: PluginContext): SubscriptionPaymentResolver {
+	return async (paymentIntentId) => {
+		const client = await loadStripeClient(ctx);
+		if (!client) return undefined;
+		const paid = await subscriptionPaymentForIntent(ctx, paymentIntentId, client);
+		if (paid?.kind !== "first-payment") return paid;
+		// A subscription's checkout order is stored under the subscription id.
+		return { kind: "first-payment", orderReference: paid.subscriptionId };
+	};
+}
+
+async function handleDisputeEvent(
+	ctx: PluginContext,
+	provider: PaymentProvider,
+	event: DisputeEvent,
+): Promise<Response> {
+	if (event.providerId !== provider.id) {
+		return new Response(JSON.stringify({ error: "Dispute event from another provider" }), {
+			status: 400,
+			headers: { "Content-Type": "application/json" },
+		});
+	}
+	const { outcome, alertFailed } = await applyDisputeUpdate(
+		ctx,
+		event,
+		provider.id === "stripe" ? stripeSubscriptionPaymentResolver(ctx) : undefined,
+	);
+	// The dispute is recorded; only the admins' email failed. Ask the
+	// provider to deliver the event again, which sends the alert.
+	if (alertFailed) {
+		throw new RetryableWebhookError("Dispute recorded, but the admins' alert email failed");
+	}
+	return new Response(
+		JSON.stringify({
+			received: true,
+			dispute: outcome,
+			...(outcome === "unknown" ? { orphan: true } : {}),
+		}),
+		{ status: 200, headers: { "Content-Type": "application/json" } },
+	);
 }
 
 export const webhookRoutes = {
@@ -1510,6 +1569,9 @@ export const webhookRoutes = {
 							{ status: 200, headers: { "Content-Type": "application/json" } },
 						);
 					}
+					if (normalized.type === "dispute.updated") {
+						return await handleDisputeEvent(ctx, provider, normalized);
+					}
 					return new Response(
 						JSON.stringify({
 							received: true,
@@ -1574,6 +1636,16 @@ export const webhookRoutes = {
 						);
 					case "charge.refunded":
 						return await handleChargeRefunded(ctx, event.data.object as StripeCharge);
+					case "charge.dispute.created":
+					case "charge.dispute.updated":
+					case "charge.dispute.closed":
+						if (normalized.type === "dispute.updated") {
+							return await handleDisputeEvent(ctx, provider, normalized);
+						}
+						return new Response(
+							JSON.stringify({ received: true, type: event.type, skipped: true }),
+							{ status: 200, headers: { "Content-Type": "application/json" } },
+						);
 					case "customer.subscription.created":
 					case "customer.subscription.updated":
 					case "customer.subscription.resumed":
