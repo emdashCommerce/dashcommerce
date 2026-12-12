@@ -29,6 +29,37 @@ const WEBHOOK_BODY = JSON.stringify({
 	},
 });
 
+const PLAN_CODE = "PLN_conformance";
+const SUB_CODE = "SUB_conformance";
+
+const SUBSCRIPTION_BODIES = [
+	// subscription.create names the plan (core's id) and the SUB_ code.
+	JSON.stringify({
+		event: "subscription.create",
+		data: {
+			subscription_code: SUB_CODE,
+			email_token: "tok_conformance",
+			status: "active",
+			next_payment_date: "2027-01-12T09:00:00.000Z",
+			plan: { plan_code: PLAN_CODE, interval: "monthly" },
+		},
+	}),
+	// invoice.payment_failed names only the subscription, not the plan.
+	JSON.stringify({
+		event: "invoice.payment_failed",
+		data: {
+			invoice_code: "INV_conformance",
+			paid: false,
+			subscription: {
+				subscription_code: SUB_CODE,
+				email_token: "tok_conformance",
+				status: "attention",
+				next_payment_date: "2027-01-12T09:00:00.000Z",
+			},
+		},
+	}),
+];
+
 function paystackOk(data: unknown, meta?: Record<string, unknown>): Response {
 	return new Response(
 		JSON.stringify({ status: true, message: "ok", data, ...(meta ? { meta } : {}) }),
@@ -76,6 +107,9 @@ describePaymentProviderConformance("PaymentProvider conformance (Paystack)", () 
 				status: "success",
 			});
 		}
+		if (parsed.pathname === "/subscription/disable") {
+			return paystackOk({});
+		}
 		if (parsed.pathname === "/refund" && method === "GET") {
 			return paystackOk([], { pageCount: 1 });
 		}
@@ -98,6 +132,34 @@ describePaymentProviderConformance("PaymentProvider conformance (Paystack)", () 
 	resetRegistry: () => {
 		resetPaymentProviders();
 		registerPaystackProvider();
+	},
+	subscriptions: {
+		action: {
+			providerSubscriptionId: PLAN_CODE,
+			providerSubscriptionRef: SUB_CODE,
+			providerSubscriptionToken: "tok_conformance",
+		},
+		webhookBodies: SUBSCRIPTION_BODIES,
+		// Paystack takes one subscription per order.
+		refusedCheckoutInput: {
+			mode: "subscription",
+			lineItems: [
+				{
+					name: "Monthly box",
+					amount: 2500,
+					currency: "KES",
+					quantity: 1,
+					recurring: { interval: "month", intervalCount: 1 },
+				},
+				{
+					name: "Weekly box",
+					amount: 1000,
+					currency: "KES",
+					quantity: 1,
+					recurring: { interval: "week", intervalCount: 1 },
+				},
+			],
+		},
 	},
 	knownGaps: {
 		// formatAmount always divides by 100, including for zero-decimal
