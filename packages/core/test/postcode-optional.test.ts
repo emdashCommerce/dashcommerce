@@ -61,7 +61,21 @@ function shippedCart(sessionId: string, shippingAddress: Record<string, string>)
 }
 
 async function createSession(cart: CartState) {
-	const { ctx } = makeRouteContext(settings);
+	const { ctx, getCol } = makeRouteContext(settings);
+	const getProduct = ctx.content!.get.bind(ctx.content);
+	ctx.content!.get = async (...args) => {
+		const product = await getProduct(...args);
+		return product && { ...product, data: { ...product.data, is_virtual: false } };
+	};
+	getCol("shipping_zones").set("kenya", {
+		order: 0,
+		locations: [{ country: "KE" }],
+	});
+	getCol("shipping_methods").set("flat", {
+		enabled: true,
+		zoneId: "kenya",
+		config: { type: "flat_rate", amount: { amount: 0, currency: "KES" } },
+	});
 	await ctx.kv.set(`cart:${cart.sessionId}`, cart);
 	const res = (await sandbox.routes["checkout/create-session"].handler(
 		routeContext(ctx, "checkout/create-session", cart.sessionId, {}),
