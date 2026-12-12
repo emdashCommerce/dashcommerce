@@ -87,7 +87,7 @@
     },
     "packages/mailer": {
       "name": "@dashcommerce/mailer",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "devDependencies": {
         "@emdash-cms/admin": "^1.7.1",
         "@types/nodemailer": "^6.4.17",
@@ -115,7 +115,7 @@
     },
     "packages/newsletter": {
       "name": "@dashcommerce/newsletter",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "devDependencies": {
         "@emdash-cms/admin": "^1.7.1",
         "@types/react": "^19.0.0",

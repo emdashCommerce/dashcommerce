@@ -1,6 +1,6 @@
 {
 	"name": "@dashcommerce/newsletter",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"description": "Transport-agnostic newsletter subscription for DashCommerce. GudLetter by default, plus a generic webhook for Buttondown, ConvertKit, Mailchimp, or a custom endpoint.",
 	"type": "module",
 	"main": "dist/index.js",
@@ -24,11 +24,21 @@
 			"types": "./dist/admin/entry.d.ts"
 		}
 	},
-	"files": ["dist", "README.md"],
+	"files": [
+		"dist",
+		"README.md"
+	],
 	"engines": {
 		"node": ">=20"
 	},
-	"keywords": ["dashcommerce", "newsletter", "gudletter", "email", "subscribe", "emdash"],
+	"keywords": [
+		"dashcommerce",
+		"newsletter",
+		"gudletter",
+		"email",
+		"subscribe",
+		"emdash"
+	],
 	"author": "DashCommerce contributors",
 	"license": "MIT",
 	"repository": {
