@@ -193,6 +193,8 @@ export const STOREFRONT_TEXT_TABS: readonly StorefrontTextTab[] = [
 					"postal",
 					"optional",
 					"region",
+					"regionChoose",
+					"regionElsewhere",
 					"getRates",
 					"lookingUpRates",
 					"chooseShipping",

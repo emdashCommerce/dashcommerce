@@ -11,6 +11,7 @@
  */
 
 import type { PricingPolicy } from "../cart/calculate";
+import { regionCode } from "../data/regions";
 import { percent as pct, type Money } from "../money";
 import type { CountryCode, TaxLine, TaxRate } from "../types";
 
@@ -30,7 +31,12 @@ export function selectApplicableRates(
 ): TaxRate[] {
 	const matches = rates.filter((r) => {
 		if (normaliseCode(r.country) !== normaliseCode(lookup.country)) return false;
-		if (r.region && normaliseCode(r.region) !== normaliseCode(lookup.region)) return false;
+		if (
+			r.region &&
+			normaliseRegion(lookup.country, r.region) !== normaliseRegion(lookup.country, lookup.region)
+		) {
+			return false;
+		}
 		// A rate limited to a postcode needs one: with none given, skip it
 		// rather than apply every postcode's rate.
 		if (r.postalCode) {
@@ -46,6 +52,15 @@ export function selectApplicableRates(
 /** Country and region codes compare without case: "gb" matches a "GB" rate. */
 function normaliseCode(value: string | undefined): string {
 	return (value ?? "").trim().toUpperCase();
+}
+
+/**
+ * Regions compare as the cart stores them (see `regionCode`): a rate saved
+ * as "Nairobi", "KE-30" or "30" matches an address whose region is `30`,
+ * without case or surrounding spaces.
+ */
+function normaliseRegion(country: string, value: string | undefined): string {
+	return normaliseCode(regionCode(country, value ?? ""));
 }
 
 /** Postcodes compare without case or spaces: "sw1a 1aa" matches a "SW1A" rate. */
