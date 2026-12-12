@@ -64,6 +64,7 @@ export const SETTINGS_KEYS = [
 	"defaultCurrency",
 	"storeCountry",
 	"enabledCurrencies",
+	"currencyByCountry",
 	"taxMode",
 	"flatTaxRatePercent",
 	"taxAppliesToShipping",
@@ -167,6 +168,28 @@ export function validateSettingsKey(
 			}
 			if (codes.length === 0) return bad("enabledCurrencies cannot be empty");
 			return ok(codes);
+		}
+		case "currencyByCountry": {
+			// Starting currency for visitors from each country: { KE: "KES" }.
+			// Null clears it. Currencies are checked against the enabled ones
+			// in validateSettings.
+			if (value === null) return ok({});
+			if (typeof value !== "object" || Array.isArray(value)) {
+				return bad("currencyByCountry must be an object of country → currency");
+			}
+			const map: Record<string, string> = {};
+			for (const [rawCountry, rawCurrency] of Object.entries(value as Record<string, unknown>)) {
+				const country = rawCountry.trim().toUpperCase();
+				if (!isValidCountryCode(country)) {
+					return bad("Use a two-letter country code, such as KE.");
+				}
+				const currency = typeof rawCurrency === "string" ? rawCurrency.trim().toUpperCase() : "";
+				if (!isValidCurrencyCode(currency)) {
+					return bad(`${country}: choose one of the shop's enabled currencies.`);
+				}
+				map[country] = currency;
+			}
+			return ok(map);
 		}
 		case "taxMode": {
 			if (typeof value !== "string" || !TAX_MODES.includes(value as TaxMode)) {
@@ -335,6 +358,14 @@ export function validateSettings(
 		const id = values.storefrontSkin;
 		if (context.skinExists && !context.skinExists(id)) {
 			errors.storefrontSkin = `storefrontSkin "${id}" is not a built-in or uploaded skin`;
+		}
+	}
+
+	if ("currencyByCountry" in values && nextCurrencies) {
+		const map = values.currencyByCountry as Record<string, string>;
+		const notEnabled = Object.values(map).find((c) => !nextCurrencies.includes(c));
+		if (notEnabled) {
+			errors.currencyByCountry = `Enable ${notEnabled} under Enabled currencies before using it for a country.`;
 		}
 	}
 

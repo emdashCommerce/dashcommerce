@@ -68,6 +68,7 @@ describe("Settings tabs", () => {
 		expect(tabForKey("storeCountry")).toBe("general");
 		expect(tabForKey("enabledCurrencies")).toBe("general");
 		expect(tabForKey("defaultCurrency")).toBe("general");
+		expect(tabForKey("currencyByCountry")).toBe("general");
 		expect(tabForKey("paymentProvider")).toBe("payments");
 		expect(tabForKey("checkoutMode")).toBe("payments");
 		expect(tabForKey("stripeWebhookSecret")).toBe("payments");

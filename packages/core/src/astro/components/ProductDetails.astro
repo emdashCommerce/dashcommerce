@@ -62,7 +62,7 @@ interface Props {
 }
 
 const { product, variants = [], locale, reviewsSummary } = Astro.props;
-const currency = Astro.props.currency ?? (await shopperCurrency(Astro.cookies));
+const currency = Astro.props.currency ?? (await shopperCurrency(Astro.cookies, Astro.request));
 const text = await loadStorefrontTextOverrides();
 const d = product.data;
 const prices = d.prices ?? {};
