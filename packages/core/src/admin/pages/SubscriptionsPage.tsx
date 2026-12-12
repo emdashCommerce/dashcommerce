@@ -82,6 +82,11 @@ function isProviderManaged(sub: Subscription): boolean {
 }
 
 /** The cancel buttons to offer. Rows from an older API: Stripe both, others now only. */
+/** "Cancel at trial end" while a trial runs: its current period ends with the trial. */
+function cancelAtEndLabel(sub: SubscriptionRow): string {
+	return sub.status === "trialing" ? "Cancel at trial end" : "Cancel at period end";
+}
+
 function cancelOptions(sub: SubscriptionRow): Array<"at_period_end" | "immediate"> {
 	if (sub.cancelOptions) return sub.cancelOptions;
 	return isProviderManaged(sub) ? ["immediate"] : ["at_period_end", "immediate"];
@@ -126,11 +131,11 @@ export function SubscriptionsPage() {
 			if (action === "cancel-now" || action === "cancel-eop") {
 				const immediate = action === "cancel-now";
 				const ok = await confirm({
-					title: immediate ? "Cancel subscription now?" : "Cancel at period end?",
+					title: immediate ? "Cancel subscription now?" : `${cancelAtEndLabel(sub)}?`,
 					description: immediate
 						? "The customer loses access immediately. Any remaining time in the current period is not refunded automatically."
 						: `The customer isn't charged again. Access continues until ${new Date(sub.currentPeriodEnd).toLocaleDateString()}, then ${sub.providerLabel ?? "the payment provider"} ends the subscription.`,
-					confirmLabel: immediate ? "Cancel now" : "Cancel at period end",
+					confirmLabel: immediate ? "Cancel now" : cancelAtEndLabel(sub),
 					destructive: true,
 				});
 				if (!ok) return;
@@ -391,7 +396,7 @@ function SubscriptionActions({
 					disabled={isPendingHere}
 					onClick={() => onAct("cancel-eop")}
 				>
-					{label("cancel-eop", "Cancel at period end")}
+					{label("cancel-eop", cancelAtEndLabel(sub))}
 				</Button>
 			)}
 			{isCancellable(sub) && cancelOptions(sub).includes("immediate") && (
