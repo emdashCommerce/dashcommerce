@@ -48,7 +48,7 @@ import { sendReviewRequest } from "../emails";
 import { normalizeProductFields } from "../products/normalize";
 import { recomputeSummary } from "../reviews/moderate";
 import { moderateReview } from "../reviews/moderate";
-import { cancel, pause, resume } from "../subscriptions/lifecycle";
+import { cancel, pause, providerCanResume, resume } from "../subscriptions/lifecycle";
 import type { StripeClientOptions } from "../stripe/client";
 import { call as stripeCall } from "../stripe/client";
 import { startOnboarding } from "../vendors/onboarding";
@@ -1205,12 +1205,14 @@ async function deleteShippingClass(ctx: PluginContext, id: string): Promise<Resp
 type SubscriptionCancelOption = "at_period_end" | "immediate";
 
 /**
- * A subscription as the admin sees it: the provider's label and how it can
- * be cancelled. The provider's token stays on the server.
+ * A subscription as the admin sees it: the provider's label, how it can be
+ * cancelled and whether a cancelled one can be resumed. The provider's
+ * token stays on the server.
  */
 type AdminSubscriptionRow = Omit<Subscription, "providerSubscriptionToken"> & {
 	providerLabel: string;
 	cancelOptions: SubscriptionCancelOption[];
+	canResume: boolean;
 };
 
 function adminSubscriptionRow(sub: Subscription): AdminSubscriptionRow {
@@ -1222,6 +1224,7 @@ function adminSubscriptionRow(sub: Subscription): AdminSubscriptionRow {
 			...row,
 			providerLabel: provider?.label ?? "Stripe",
 			cancelOptions: ["at_period_end", "immediate"],
+			canResume: true,
 		};
 	}
 	return {
@@ -1231,6 +1234,7 @@ function adminSubscriptionRow(sub: Subscription): AdminSubscriptionRow {
 			provider?.capabilities?.subscriptionCancel === "period_end"
 				? ["at_period_end"]
 				: ["immediate"],
+		canResume: providerCanResume(sub),
 	};
 }
 

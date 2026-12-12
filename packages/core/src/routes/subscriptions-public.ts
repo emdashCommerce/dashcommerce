@@ -29,7 +29,7 @@ import { isSubscriptionActionRefusedError } from "../payment-provider";
 import { createBillingPortalSession } from "../stripe/checkout-sessions";
 import type { StripeClientOptions } from "../stripe/client";
 import { findSubscription } from "../subscriptions/create";
-import { cancel, pause, resume } from "../subscriptions/lifecycle";
+import { cancel, pause, providerCanResume, resume } from "../subscriptions/lifecycle";
 import { renewalAmountOf } from "../subscriptions/renewal-amount";
 import { verifyToken } from "../subscriptions/tokens";
 import type { Customer, Subscription } from "../types";
@@ -66,6 +66,8 @@ export interface PublicSubscription {
 	cancelAtPeriodEnd: boolean;
 	/** Gateway that owns the subscription. Unset means Stripe. */
 	providerId?: string;
+	/** Whether the provider can resume it once cancelled or paused. */
+	canResume: boolean;
 }
 
 export function toPublicSubscription(sub: Subscription): PublicSubscription {
@@ -80,6 +82,7 @@ export function toPublicSubscription(sub: Subscription): PublicSubscription {
 		currentPeriodEnd: sub.currentPeriodEnd,
 		cancelAtPeriodEnd: sub.cancelAtPeriodEnd,
 		...(sub.providerId ? { providerId: sub.providerId } : {}),
+		canResume: providerCanResume(sub),
 	};
 }
 

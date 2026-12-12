@@ -365,6 +365,31 @@ describe("customer portal actions", () => {
 		return { status: res.status, body: (await res.json()) as Record<string, unknown> };
 	}
 
+	it("tells the customer's page whether Resume is possible", async () => {
+		registerPaymentProvider(acme());
+		const { ctx } = makeRouteContext(SETTINGS);
+		const sub = await localSubscription(ctx);
+		const token = await issueToken(ctx, {
+			subscriptionId: sub.stripeSubscriptionId,
+			ttlMs: 60_000,
+		});
+		const res = (await (
+			subscriptionsPublicRoutes["subscriptions/state"].handler as (
+				r: RouteContext,
+				c: PluginContext,
+			) => Promise<unknown>
+		)(
+			{
+				request: new Request(`http://test/subscriptions/state?token=${encodeURIComponent(token)}`),
+				input: {},
+			} as unknown as RouteContext,
+			ctx,
+		)) as Response;
+		const body = (await res.json()) as { subscription: Record<string, unknown> };
+		expect(body.subscription.canResume).toBe(false);
+		expect(body.subscription).not.toHaveProperty("providerSubscriptionToken");
+	});
+
 	it("answers 409 with the provider's reason when it refuses a cancel or resume", async () => {
 		registerPaymentProvider(
 			acme({
@@ -419,6 +444,28 @@ describe("admin subscription list", () => {
 		const res = await callAdmin(ctx, "admin/subscriptions");
 		const [row] = res.body.items as Array<Record<string, unknown>>;
 		expect(row?.cancelOptions).toEqual(["immediate"]);
+	});
+
+	it("says whether the provider can resume a subscription", async () => {
+		registerPaymentProvider(acme());
+		const { ctx } = makeRouteContext(SETTINGS);
+		await localSubscription(ctx);
+		const listed = async () =>
+			(
+				(await callAdmin(ctx, "admin/subscriptions")).body.items as Array<Record<string, unknown>>
+			)[0];
+
+		expect((await listed())?.canResume).toBe(false);
+
+		registerPaymentProvider(
+			acme({
+				async resumeSubscription(_ctx, input) {
+					return { providerSubscriptionId: input.providerSubscriptionId, status: "active" };
+				},
+			}),
+			{ override: true },
+		);
+		expect((await listed())?.canResume).toBe(true);
 	});
 });
 
