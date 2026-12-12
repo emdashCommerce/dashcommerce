@@ -13,7 +13,7 @@
     },
     "packages/core": {
       "name": "@dashcommerce/core",
-      "version": "0.6.0",
+      "version": "0.7.0",
       "bin": {
         "dashcommerce-merge-seed": "dist/cli/merge-seed.js",
       },
@@ -87,7 +87,7 @@
     },
     "packages/mailer": {
       "name": "@dashcommerce/mailer",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "devDependencies": {
         "@emdash-cms/admin": "^1.7.1",
         "@types/nodemailer": "^6.4.17",
@@ -115,7 +115,7 @@
     },
     "packages/newsletter": {
       "name": "@dashcommerce/newsletter",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "devDependencies": {
         "@emdash-cms/admin": "^1.7.1",
         "@types/react": "^19.0.0",
@@ -164,7 +164,7 @@
     },
     "packages/starter": {
       "name": "@dashcommerce/starter",
-      "version": "0.3.14",
+      "version": "0.3.15",
       "dependencies": {
         "@astrojs/cloudflare": "^13.1.10",
         "@astrojs/node": "^10.0.0",

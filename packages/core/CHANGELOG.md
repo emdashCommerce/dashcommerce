@@ -1,5 +1,58 @@
 # Changelog — @dashcommerce/core
 
+## 0.7.0
+
+### Minor Changes
+
+- [#151](https://github.com/emdashCommerce/dashcommerce/pull/151) [`21a5ee9`](https://github.com/emdashCommerce/dashcommerce/commit/21a5ee98bef9d7c24f4bc39888279201c8ea9c94) Thanks [@cavewebs](https://github.com/cavewebs)! - Live stock now lives in a `stock_levels` plugin collection, with a public `GET /stock` lookup and an admin `POST /admin/stock/set` action to restock to any quantity.
+
+  Paid orders no longer write `stock_quantity` on the product. Plugin `content.update` on EmDash 1.6 stages a draft and leaves the published row unchanged, so those writes never moved what checkout reads.
+
+  The product's published `stock_quantity` (and a variant's `stockQuantity`) is the merchant-set baseline. Publishing a different number resets live on-hand. Publishing the same number is a no-op in EmDash, so restocking back to the baseline (sold 3 of 10, restock to 10) uses `POST /admin/stock/set`.
+
+  Existing shops on EmDash 1.6+: sales that ran on 0.5.0 only staged drafts. Live published stock is still the original number. Recount from orders, then either publish a new quantity or call the admin set-stock action. Discard any leftover stock-only drafts so publishing them does not reset the count.
+
+  A full refund with Restock puts the order's units back. A partial refund without line quantities leaves stock alone. A paid order after a sell-out stays on hold (including when payment already mismatched) until stock is replenished.
+
+### Patch Changes
+
+- [#174](https://github.com/emdashCommerce/dashcommerce/pull/174) [`be4c4ab`](https://github.com/emdashCommerce/dashcommerce/commit/be4c4ab6f425c0fe972c657e5139db1e45ac104e) Thanks [@cavewebs](https://github.com/cavewebs)! - Storefront islands show a readable string when an API answers `{ error: { code, message } }` (for example EmDash 1.7 `STORAGE_INDEXES_NOT_READY`) instead of crashing with React error [#31](https://github.com/emdashCommerce/dashcommerce/issues/31).
+
+  Upgrading from pre-0.6.0: `stripe_events` unique-indexes `stripeEventId`. If Stripe webhooks were retried before 0.6.0, duplicate rows in `_plugin_storage` make EmDash 1.7.1 fail that unique index and then refuse every non-GET plugin route (including add-to-cart) with HTTP 503. EmDash materializes indexes before plugin routes, and `plugin:activate` does not run again for an already-installed plugin, so DashCommerce cannot delete those rows itself. Deduplicate, then retry a write (or wait for the next scheduled index sync). Substitute a custom plugin `id` if you did not use `dashcommerce`.
+
+  Postgres:
+
+  ```sql
+  DELETE FROM _plugin_storage AS dup
+  WHERE plugin_id = 'dashcommerce'
+    AND collection = 'stripe_events'
+    AND EXISTS (
+      SELECT 1 FROM _plugin_storage AS keep
+      WHERE keep.plugin_id = dup.plugin_id
+        AND keep.collection = dup.collection
+        AND (keep.data)::jsonb->>'stripeEventId' = (dup.data)::jsonb->>'stripeEventId'
+        AND (keep.created_at, keep.id) < (dup.created_at, dup.id)
+    );
+  ```
+
+  SQLite / D1:
+
+  ```sql
+  DELETE FROM _plugin_storage
+  WHERE plugin_id = 'dashcommerce'
+    AND collection = 'stripe_events'
+    AND rowid NOT IN (
+      SELECT MIN(rowid)
+      FROM _plugin_storage
+      WHERE plugin_id = 'dashcommerce' AND collection = 'stripe_events'
+      GROUP BY json_extract(data, '$.stripeEventId')
+    );
+  ```
+
+- [#176](https://github.com/emdashCommerce/dashcommerce/pull/176) [`0359ffb`](https://github.com/emdashCommerce/dashcommerce/commit/0359ffb53fc50bfda3c950d6a8e08d7eb0bcf519) Thanks [@cavewebs](https://github.com/cavewebs)! - Fix Postgres jsonb plugin-storage reads that crashed with `JSON.parse("[object Object]")`, and replace checkout country text fields with ISO country dropdowns.
+
+- [#171](https://github.com/emdashCommerce/dashcommerce/pull/171) [`66e5aff`](https://github.com/emdashCommerce/dashcommerce/commit/66e5aff0253f053a27a8e0a0cb686647b765dd37) Thanks [@cavewebs](https://github.com/cavewebs)! - Ship `intervalLabel` with the storefront source so `SubscriptionPortalIsland` resolves when `@dashcommerce/core` is installed from npm.
+
 ## 0.6.0
 
 ### Minor Changes
