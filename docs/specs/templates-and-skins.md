@@ -93,13 +93,14 @@ Published as an npm package named `@<scope>/dashcommerce-skin-<id>` or `dashcomm
 
 ### 4.2 Rules for `skin.css`
 
-- Every selector starts with `html[data-skin="<id>"]`. The validator rejects anything else (no `:root`, no bare element selectors). The `html` element is part of the scope on purpose: templates built with Astro add a scoping attribute to their own rules, and `[data-skin]` alone loses specificity ties against them (found when porting the demo designs; see `docs/specs/skins/README.md`).
+- Every selector starts with `html[data-skin="<id>"]`. The validator rejects anything else (no `:root`, no bare element selectors). The `html` element is part of the scope on purpose: templates built with Astro add a scoping attribute to their own rules, and `[data-skin]` alone loses specificity ties against them (found when porting the demo designs; see `docs/specs/skins/README.md`). Sibling combinators (`+`, `~`) immediately after the skin root are rejected; they would style siblings of `<html>` rather than descendants. Native CSS nesting inside a style rule is rejected.
 - It must set every **required** token in §3 on `html[data-skin="<id>"]` itself.
-- Beyond tokens it may style elements inside the scope (borders, shadows, button shape, card treatment) and may hide or rearrange the **template's** decorative elements (the validator warns), but must not hide, reorder or change the content of **core** components (`display: none`, `content:`, `order`, `visibility` on core component classes are rejected).
+- Beyond tokens it may style elements inside the scope (borders, shadows, button shape, card treatment) and may hide or rearrange the **template's** decorative elements (the validator warns), but must not hide, reorder or change the content of **core** components (`display: none`, `visibility: hidden`, `content:`, `order`, `opacity: 0`, `height: 0`, `pointer-events: none` on core component classes are rejected).
 - `!important` is allowed in v1 (the validator warns). Templates built on the token contract should not need it.
-- No `@import` except Google Fonts css2 URLs; fonts are declared in the manifest so the store loads only the active skin's fonts. At most three families.
-- No JavaScript, no external images except `data:` URIs under 8 KB each. Total size ≤ 40 KB uncompressed.
+- No `@import`, `@font-face`, `@namespace`, or `@charset`. Fonts are declared in the manifest (`fonts`: an anchored Google Fonts css2 `family=` query, at most three families) so the store loads only the active skin's fonts.
+- No JavaScript. No `url()` or `image-set()` except `data:` URIs under 8 KB each (rejected case-insensitively and through CSS hex escapes). Total size ≤ 40 KB uncompressed. `css` in the manifest is a file name in the skin directory, not a path.
 - Animations only on `transform` and `opacity`, and every `@keyframes` use is disabled under `prefers-reduced-motion: reduce`.
+- The draft checker (`docs/specs/tools/check-skin.mjs`) is a no-dependency linter for CI and authors. **Upload validation** (if stores accept skins as uploads, Q5) must parse and re-serialise CSS with an AST parser (`postcss`) and serve the file as `text/css` with `X-Content-Type-Options: nosniff`. Do not inline uploaded CSS into a `<style>` element (`</style>` breakout).
 
 ### 4.3 Activation
 
@@ -197,9 +198,9 @@ The schemas live in `docs/specs/schemas/` and are the source of truth; this tabl
 | `core` | semver range | e.g. `">=0.5.0 <0.7.0"` |
 | `tokenContract` | `1` | The §3 version it targets |
 | `colorScheme` | `light` / `dark` | |
-| `fonts` | string | Google Fonts css2 `family=` query, optional |
+| `fonts` | string | Anchored Google Fonts css2 `family=` query, optional, at most three families |
 | `swatch` | `[bg, text, accent]` | Hex colours for pickers |
-| `css` | path | Default `skin.css` |
+| `css` | file name | Default `skin.css`; must stay in the skin directory |
 | `preview` | path | 1440×900 image |
 | `description`, `author`, `license`, `homepage` | | |
 
@@ -263,4 +264,4 @@ Phases:
 - **Q2.** Astro's behaviour when an injected route and a project file route share a path: confirm that the project file wins, or have `defineTemplate` skip injecting routes the project defines.
 - **Q3.** Token contract v2: introduce `--dc-*` names (`--dc-accent`, `--dc-bg`…) with v1 names as aliases, and retire `--gold`/`--ember` as names.
 - **Q4.** Paid licences: licence keys checked at install, or a private npm registry? Phase 2 decision.
-- **Q5.** Should stores take skins as an **upload** in the admin (manifest plus CSS, validated, kept in storage) as well as npm packages? Skins are data, not code, so an upload needs no rebuild. This decides whether the loader reads skin records at request time or imports skin modules at build time. See `docs/specs/skins/README.md`.
+- **Q5.** Should stores take skins as an **upload** in the admin (manifest plus CSS, validated, kept in storage) as well as npm packages? Skins are data, not code, so an upload needs no rebuild. This decides whether the loader reads skin records at request time or imports skin modules at build time. See `docs/specs/skins/README.md`. If uploads are allowed, validation must parse/re-serialise CSS via `postcss` and the file must be served as `text/css` with `X-Content-Type-Options: nosniff`, never inlined into `<style>`.

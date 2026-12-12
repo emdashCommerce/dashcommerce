@@ -19,7 +19,7 @@ Each folder has `dashcommerce-skin.json` (validates against `../schemas/dashcomm
 ## How they were checked
 
 - `node docs/specs/tools/check-skin.mjs docs/specs/skins/*`: the draft §4.2 validator (no dependencies). All three pass with no errors.
-- `node docs/specs/tools/compare-with-demo.cjs`: renders the demo's own HTML twice, once with the demo's template layer and once with the ported skin, and diffs full-page screenshots after every image loads. Home, shop, a collection, a product and the cart, at 1440px and 390px: every one of the 30 comparisons is 0.00% to 0.03% different.
+- Visual check against the live demo: home, shop, a collection, a product and the cart, at 1440px and 390px, for all three skins. 30 comparisons; every one was within 0.06% of the demo (most 0.00% to 0.03%).
 
 ## What the port taught us
 

@@ -1,73 +1,86 @@
 {
-	"$schema": "https://json-schema.org/draft/2020-12/schema",
-	"$id": "https://dashcommerce.dev/schemas/dashcommerce-skin.schema.json",
-	"title": "DashCommerce skin manifest",
-	"type": "object",
-	"additionalProperties": false,
-	"required": ["id", "name", "version", "core", "tokenContract", "colorScheme", "swatch"],
-	"properties": {
-		"$schema": {
-			"type": "string"
-		},
-		"id": {
-			"type": "string",
-			"pattern": "^[a-z][a-z0-9-]{1,39}$"
-		},
-		"name": {
-			"type": "string",
-			"minLength": 1,
-			"maxLength": 60
-		},
-		"version": {
-			"type": "string",
-			"pattern": "^\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]+)?$"
-		},
-		"core": {
-			"type": "string",
-			"minLength": 1,
-			"description": "npm semver range, e.g. \">=0.5.0 <0.7.0\""
-		},
-		"tokenContract": {
-			"const": 1
-		},
-		"description": {
-			"type": "string",
-			"maxLength": 280
-		},
-		"author": {
-			"type": "string"
-		},
-		"license": {
-			"type": "string"
-		},
-		"homepage": {
-			"type": "string",
-			"format": "uri"
-		},
-		"colorScheme": {
-			"enum": ["light", "dark"]
-		},
-		"fonts": {
-			"type": "string",
-			"pattern": "^family=",
-			"description": "Google Fonts css2 query, families only, at most three families"
-		},
-		"swatch": {
-			"type": "array",
-			"items": {
-				"type": "string",
-				"pattern": "^#[0-9a-fA-F]{6}$"
-			},
-			"minItems": 3,
-			"maxItems": 3,
-			"description": "[background, text, accent]"
-		},
-		"css": {
-			"type": "string",
-			"default": "skin.css"
-		},
-		"preview": {
-			"type": "string"
-		}
-	}
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dashcommerce.dev/schemas/dashcommerce-skin.schema.json",
+  "title": "DashCommerce skin manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "name",
+    "version",
+    "core",
+    "tokenContract",
+    "colorScheme",
+    "swatch"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{1,39}$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]+)?$"
+    },
+    "core": {
+      "type": "string",
+      "minLength": 1,
+      "description": "npm semver range, e.g. \">=0.5.0 <0.7.0\""
+    },
+    "tokenContract": {
+      "const": 1
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 280
+    },
+    "author": {
+      "type": "string"
+    },
+    "license": {
+      "type": "string"
+    },
+    "homepage": {
+      "type": "string",
+      "format": "uri"
+    },
+    "colorScheme": {
+      "enum": [
+        "light",
+        "dark"
+      ]
+    },
+    "fonts": {
+      "type": "string",
+      "pattern": "^family=[A-Za-z][A-Za-z0-9]*(?:\\+[A-Za-z][A-Za-z0-9]*)*(?::[a-z]{3,5}(?:,[a-z]{3,5})*@\\d+(?:\\.\\d+)?(?:\\.\\.\\d+(?:\\.\\d+)?)?(?:,\\d+(?:\\.\\d+)?(?:\\.\\.\\d+(?:\\.\\d+)?)?)*(?:;\\d+(?:\\.\\d+)?(?:\\.\\.\\d+(?:\\.\\d+)?)?(?:,\\d+(?:\\.\\d+)?(?:\\.\\.\\d+(?:\\.\\d+)?)?)*)*)?(?:&family=[A-Za-z][A-Za-z0-9]*(?:\\+[A-Za-z][A-Za-z0-9]*)*(?::[a-z]{3,5}(?:,[a-z]{3,5})*@\\d+(?:\\.\\d+)?(?:\\.\\.\\d+(?:\\.\\d+)?)?(?:,\\d+(?:\\.\\d+)?(?:\\.\\.\\d+(?:\\.\\d+)?)?)*(?:;\\d+(?:\\.\\d+)?(?:\\.\\.\\d+(?:\\.\\d+)?)?(?:,\\d+(?:\\.\\d+)?(?:\\.\\.\\d+(?:\\.\\d+)?)?)*)*)?){0,2}$",
+      "description": "Google Fonts css2 family= query only (anchored, at most three families). No extra query parameters."
+    },
+    "swatch": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^#[0-9a-fA-F]{6}$"
+      },
+      "minItems": 3,
+      "maxItems": 3,
+      "description": "[background, text, accent]"
+    },
+    "css": {
+      "type": "string",
+      "default": "skin.css",
+      "pattern": "^[A-Za-z0-9._-]+\\.css$",
+      "description": "CSS file name in the skin directory. No path separators, .., or absolute paths."
+    },
+    "preview": {
+      "type": "string"
+    }
+  }
 }

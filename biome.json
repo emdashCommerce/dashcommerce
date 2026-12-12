@@ -1,7 +1,15 @@
 {
   "$schema": "https://biomejs.dev/schemas/1.9.4/schema.json",
   "files": {
-    "ignore": ["dist", "node_modules", ".astro", "coverage", "*.md"]
+    "ignore": [
+      "dist",
+      "node_modules",
+      ".astro",
+      "coverage",
+      "*.md",
+      "docs/specs/schemas",
+      "docs/specs/examples"
+    ]
   },
   "formatter": {
     "enabled": true,
