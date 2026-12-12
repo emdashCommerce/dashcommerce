@@ -3,7 +3,8 @@
  * Hosted checkout form — redirects to Stripe Checkout.
  *
  * Flow, server-side of Stripe:
- *   1. Customer picks ship-to country (+ postal code, if they have one).
+ *   1. Customer picks ship-to country (+ postal code, if they have one,
+ *      and the region, when a shipping zone names regions in that country).
  *   2. Storefront fetches `cart/shipping-methods` and shows radio options.
  *   3. Customer picks a method; storefront calls `cart/shipping-method`.
  *   4. Customer clicks "Pay with Stripe" → `checkout/create-session`
@@ -105,9 +106,13 @@ const payHint = hasProviderChoice
             <input id="hc-postal" autocomplete="shipping postal-code" />
           </label>
         </div>
-        <label class="hc-label">
+        <label class="hc-label" id="hc-region-text-field">
           <span>State or region <small>(optional)</small></span>
-          <input id="hc-region" autocomplete="shipping address-level1" />
+          <input id="hc-region-text" autocomplete="shipping address-level1" />
+        </label>
+        <label class="hc-label" id="hc-region-field" hidden>
+          <span id="hc-region-label">Region</span>
+          <select id="hc-region" autocomplete="shipping address-level1"></select>
         </label>
         <p id="hc-location-error" class="hc-error" role="alert"></p>
         <button id="hc-location-submit" type="submit" class="btn-secondary hc-submit">
@@ -255,6 +260,7 @@ const payHint = hasProviderChoice
     display: flex; flex-direction: column; gap: .4rem;
     font-size: .82rem; font-weight: 500; color: var(--text-muted);
   }
+  .hc-label[hidden] { display: none; }
   .hc-label small { font-weight: 400; opacity: .7; }
   .hc-label input,
   .hc-label select {
@@ -398,7 +404,7 @@ const payHint = hasProviderChoice
       lastName: fieldValue("hc-last"),
       line1: digitalOnly ? "" : fieldValue("hc-line1"),
       city: digitalOnly ? "" : fieldValue("hc-city"),
-      region: digitalOnly ? "" : fieldValue("hc-region"),
+      region: digitalOnly ? "" : chosenRegion(),
       postalCode: digitalOnly ? "" : fieldValue("hc-postal"),
       country,
       ...(fieldValue("hc-phone") ? { phone: fieldValue("hc-phone") } : {}),
@@ -533,6 +539,73 @@ const payHint = hasProviderChoice
 
   // --- 1. Ship-to location form -------------------------------------------
   //
+  // When a shipping zone names regions in the chosen country (Nairobi City
+  // in Kenya, say), ask which one, with "Elsewhere" for the rest of the
+  // country. `cart/shipping-regions` lists them; shops without regional
+  // zones list none, and the region field stays hidden.
+  type RegionChoices = Record<string, { label: string; regions: Array<{ code: string; name: string }> }>;
+  const ELSEWHERE = "elsewhere";
+  const countryInput = document.getElementById("hc-country") as HTMLInputElement | HTMLSelectElement | null;
+  const regionTextField = document.getElementById("hc-region-text-field");
+  const regionField = document.getElementById("hc-region-field");
+  const regionLabel = document.getElementById("hc-region-label");
+  const regionSelect = document.getElementById("hc-region") as HTMLSelectElement | null;
+  let regionChoices: RegionChoices = {};
+
+  function showRegions() {
+    if (!regionField || !regionSelect) return;
+    const country = countryInput?.value.trim().toUpperCase() ?? "";
+    const choice = regionChoices[country];
+    regionField.hidden = !choice;
+    regionSelect.required = Boolean(choice);
+    // Elsewhere the free-text state or region stays, for region tax rates.
+    if (regionTextField) regionTextField.hidden = Boolean(choice);
+    // Rebuild only when the country's options change. A country with no
+    // options yet (the regions list may still be loading) is not remembered,
+    // so the options are built once the list arrives.
+    if (choice && regionSelect.dataset.country === country) return;
+    regionSelect.replaceChildren();
+    if (!choice) {
+      delete regionSelect.dataset.country;
+      return;
+    }
+    regionSelect.dataset.country = country;
+    if (regionLabel) regionLabel.textContent = choice.label;
+    const prompt = new Option(`Choose your ${choice.label.toLowerCase()}`, "", true, true);
+    prompt.disabled = true;
+    regionSelect.add(prompt);
+    for (const r of choice.regions) regionSelect.add(new Option(r.name, r.code));
+    regionSelect.add(new Option("Elsewhere", ELSEWHERE));
+  }
+
+  /**
+   * The region to send: the chosen region code ("" for elsewhere) where a
+   * zone names regions, otherwise the typed state or region, if any.
+   */
+  function chosenRegion(): string {
+    if (regionSelect && regionField && !regionField.hidden) {
+      return regionSelect.value === ELSEWHERE ? "" : regionSelect.value;
+    }
+    return fieldValue("hc-region-text");
+  }
+
+  if (!digitalOnly && locForm) {
+    // The country field may be a select or a text box: listen for both.
+    countryInput?.addEventListener("change", showRegions);
+    countryInput?.addEventListener("input", showRegions);
+    (async () => {
+      try {
+        const res = await fetch(`${API}/cart/shipping-regions`, { credentials: "include" });
+        if (!res.ok) return;
+        const body = (await res.json()) as { countries?: RegionChoices };
+        regionChoices = body.countries ?? {};
+        showRegions();
+      } catch {
+        /* network error → no region field; rates match on the country */
+      }
+    })();
+  }
+
   // Sends a minimal `{country, region, postalCode}` to `cart/shipping-location`;
   // the region and postcode may be empty.
   // That writes a placeholder shipping address on the server cart so
@@ -546,7 +619,7 @@ const payHint = hasProviderChoice
 
       const country = fieldValue("hc-country").toUpperCase();
       const postalCode = fieldValue("hc-postal");
-      const region = fieldValue("hc-region");
+      const region = chosenRegion();
 
       try {
         const locRes = await fetch(`${API}/cart/shipping-location`, {

@@ -7,7 +7,8 @@
  *   DELETE /cart/item?lineId={id}        — remove
  *   POST   /cart/coupon                  — apply { code }
  *   DELETE /cart/coupon/remove?code={code} — remove
- *   POST   /cart/shipping-location       — minimal ship-to {country, postalCode?} (hosted checkout)
+ *   POST   /cart/shipping-location       — minimal ship-to {country, region?, postalCode?} (hosted checkout)
+ *   GET    /cart/shipping-regions        — regions the shipping zones name, by country (hosted checkout)
  *   POST   /cart/shipping-address        — full address → recalc tax (embedded checkout)
  *   POST   /cart/shipping-methods        — list available rates for current ship-to
  *   POST   /cart/shipping-method         — set method id
@@ -37,7 +38,8 @@ import { verifyRestoreToken } from "../abandoned-cart/recover";
 import { resolveDiscount, validateCoupon } from "../coupons/validate";
 import { refreshAppliedCoupons } from "../coupons/refresh";
 import { calculateRates } from "../shipping/calculate";
-import { pickZone } from "../shipping/calculate";
+import { checkedRegion, pickZone, zoneRegions } from "../shipping/calculate";
+import { regionLabel, regionName } from "../data/regions";
 import type {
 	CartLineItem,
 	CartState,
@@ -85,6 +87,26 @@ function withSessionCookie(
 			"Set-Cookie": setCookie,
 		},
 	};
+}
+
+async function readZones(ctx: PluginContext): Promise<ShippingZone[]> {
+	const zonesStore = (
+		ctx.storage as unknown as {
+			shipping_zones: {
+				query(opts: { limit: number }): Promise<{ items: Array<{ id: string; data: ShippingZone }> }>;
+			};
+		}
+	).shipping_zones;
+	return (await zonesStore.query({ limit: 200 })).items.map((r) => ({ ...r.data, id: r.id }));
+}
+
+/** The address with its region checked against the zones (see `checkedRegion`). */
+function withCheckedRegion<A extends { country?: string; region?: unknown }>(
+	address: A,
+	zones: ShippingZone[],
+): A {
+	const region = typeof address.region === "string" ? address.region : "";
+	return { ...address, region: checkedRegion(address.country ?? "", region, zones) };
 }
 
 function errorResponse(message: string, status = 400, setCookie?: string): Response {
@@ -453,7 +475,7 @@ export const cartRoutes = {
 			const { sessionId, setCookie } = resolveSessionId(routeCtx.request);
 			const cart = await getOrCreate(ctx, sessionId, await defaultCurrency(ctx));
 			const updated = recalculate(
-				{ ...cart, shippingAddress: body.address },
+				{ ...cart, shippingAddress: withCheckedRegion(body.address, await readZones(ctx)) },
 				await readPricingPolicy(ctx),
 			);
 			const saved = await save(ctx, updated);
@@ -481,7 +503,9 @@ export const cartRoutes = {
 			const next: CartState = { ...cart };
 			if (body.email) next.customerEmail = body.email;
 			if (body.billingAddress) next.billingAddress = body.billingAddress;
-			if (body.shippingAddress) next.shippingAddress = body.shippingAddress;
+			if (body.shippingAddress) {
+				next.shippingAddress = withCheckedRegion(body.shippingAddress, await readZones(ctx));
+			}
 			if (body.notes !== undefined) next.notes = body.notes;
 			const updated = recalculate(next, await readPricingPolicy(ctx));
 			const saved = await save(ctx, updated);
@@ -678,7 +702,7 @@ export const cartRoutes = {
 
 	/**
 	 * Lightweight "where does this ship to?" endpoint used by the
-	 * hosted-checkout pre-flight form. Accepts just `{country,
+	 * hosted-checkout pre-flight form. Accepts just `{country, region?,
 	 * postalCode?}`, writes a placeholder `shippingAddress` on the cart
 	 * so that zone-picking + rate calc can run before we redirect the
 	 * customer to Stripe's page. The remaining address fields
@@ -689,6 +713,15 @@ export const cartRoutes = {
 	 * region only, and many addresses have no postcode. It is kept when
 	 * given, for tax rates that match on postcode prefixes.
 	 *
+	 * The region is the ISO 3166-2 subdivision part (`30` for Nairobi City,
+	 * `KE-30`), asked for only when a zone names regions in the country
+	 * (see `cart/shipping-regions`). An empty region means "elsewhere": the
+	 * address then matches only zones that cover the whole country. Without
+	 * a `region` field the cart keeps its region if the country is
+	 * unchanged, and drops it if not. `KE-30` is taken as `30`, and a region
+	 * no zone names is stored as no region (see `checkedRegion`);
+	 * `cart/contact` and `cart/shipping-address` check theirs the same way.
+	 *
 	 * Contrast with `cart/contact`, which requires the full address
 	 * because the embedded-Elements flow has nowhere else to collect
 	 * it.
@@ -698,19 +731,29 @@ export const cartRoutes = {
 		handler: async (routeCtx: RouteContext, ctx: PluginContext) => {
 			const body = (routeCtx.input ?? {}) as {
 				country?: string;
-				region?: string;
+				region?: unknown;
 				postalCode?: string;
 			};
 			const country = body.country?.trim().toUpperCase();
 			const postalCode = body.postalCode?.trim() ?? "";
-			// A state or region, when given, so region tax rates (US states, say) apply.
-			const region = body.region?.trim();
 			if (!country || country.length !== 2) {
 				return errorResponse("country (ISO-2) required", 400);
+			}
+			if (
+				body.region !== undefined &&
+				(typeof body.region !== "string" || body.region.trim().length > 64)
+			) {
+				return errorResponse("region must be a short text code", 400);
 			}
 			const { sessionId, setCookie } = resolveSessionId(routeCtx.request);
 			const cart = await getOrCreate(ctx, sessionId, await defaultCurrency(ctx));
 			const prior = cart.shippingAddress;
+			const region =
+				typeof body.region === "string"
+					? checkedRegion(country, body.region, await readZones(ctx))
+					: prior?.country === country
+						? (prior.region ?? "")
+						: "";
 			const nextCart: CartState = {
 				...cart,
 				shippingAddress: {
@@ -719,7 +762,7 @@ export const cartRoutes = {
 					line1: prior?.line1 ?? "",
 					...(prior?.line2 ? { line2: prior.line2 } : {}),
 					city: prior?.city ?? "",
-					region: region ?? prior?.region ?? "",
+					region,
 					postalCode,
 					country,
 				},
@@ -730,6 +773,42 @@ export const cartRoutes = {
 			const updated = recalculate(nextCart, await readPricingPolicy(ctx));
 			const saved = await save(ctx, updated);
 			return cartResponse(saved, setCookie);
+		},
+	},
+
+	/**
+	 * The regions the shipping zones name, by country, with their names:
+	 * `{ countries: { KE: { label: "County", regions: [{ code: "30",
+	 * name: "Nairobi City" }] } } }`. Hosted checkout asks for a region only
+	 * for a country listed here, so shops without regional zones see no
+	 * change.
+	 */
+	"cart/shipping-regions": {
+		public: true,
+		handler: async (_routeCtx: RouteContext, ctx: PluginContext) => {
+			const zonesStore = (
+				ctx.storage as unknown as {
+					shipping_zones: {
+						query(opts: {
+							limit: number;
+						}): Promise<{ items: Array<{ id: string; data: ShippingZone }> }>;
+					};
+				}
+			).shipping_zones;
+			const zones = (await zonesStore.query({ limit: 200 })).items.map((r) => r.data);
+			const countries: Record<
+				string,
+				{ label: string; regions: Array<{ code: string; name: string }> }
+			> = {};
+			for (const [country, codes] of Object.entries(zoneRegions(zones))) {
+				countries[country] = {
+					label: regionLabel(country),
+					regions: codes
+						.map((code) => ({ code, name: regionName(country, code) }))
+						.sort((a, b) => a.name.localeCompare(b.name)),
+				};
+			}
+			return jsonResponse({ countries });
 		},
 	},
 

@@ -930,7 +930,12 @@ function validateShippingZone(
 				if (!Array.isArray(l.regions) || l.regions.some((r) => typeof r !== "string")) {
 					return { ok: false, error: "regions must be an array of strings" };
 				}
-				locations.push({ country: l.country, regions: l.regions as string[] });
+				const regions = [
+					...new Set((l.regions as string[]).map((r) => r.trim()).filter(Boolean)),
+				];
+				locations.push(
+					regions.length > 0 ? { country: l.country, regions } : { country: l.country },
+				);
 			} else {
 				locations.push({ country: l.country });
 			}
