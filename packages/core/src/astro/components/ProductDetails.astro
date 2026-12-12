@@ -53,7 +53,7 @@ interface Props {
 }
 
 const { product, variants = [], locale, reviewsSummary } = Astro.props;
-const currency = Astro.props.currency ?? (await shopperCurrency(Astro.cookies));
+const currency = Astro.props.currency ?? (await shopperCurrency(Astro.cookies, Astro.request));
 const d = product.data;
 const prices = d.prices ?? {};
 const cc = (currency ?? Object.keys(prices)[0] ?? "USD").toUpperCase();

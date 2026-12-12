@@ -93,6 +93,7 @@ interface SettingsShape {
 	defaultCurrency: string | null;
 	storeCountry: string | null;
 	enabledCurrencies: string[] | null;
+	currencyByCountry: Record<string, string> | null;
 	taxMode: TaxMode | null;
 	flatTaxRatePercent: number | null;
 	taxAppliesToShipping: boolean | null;
@@ -173,6 +174,14 @@ function isEqual(a: unknown, b: unknown): boolean {
 	if (Array.isArray(a) && Array.isArray(b)) {
 		if (a.length !== b.length) return false;
 		return a.every((v, i) => isEqual(v, b[i]));
+	}
+	if (a && b && typeof a === "object" && typeof b === "object") {
+		const ka = Object.keys(a);
+		const kb = Object.keys(b);
+		return (
+			ka.length === kb.length &&
+			ka.every((k) => isEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]))
+		);
 	}
 	return false;
 }
@@ -432,6 +441,94 @@ export function SettingsPage() {
 }
 
 /** Cards holding the payment provider choice and keys: admin-only. */
+/**
+ * Countries and the currency their visitors start in. Adding a country
+ * replaces nothing: a country already listed can't be picked again.
+ */
+function StartingCurrencyList({
+	value,
+	enabledCurrencies,
+	onChange,
+	disabled,
+}: {
+	value: Record<string, string>;
+	enabledCurrencies: string[];
+	onChange: (next: Record<string, string>) => void;
+	disabled?: boolean;
+}) {
+	const [country, setCountry] = useState<string | null>(null);
+	const [currency, setCurrency] = useState<string | null>(null);
+	const countries = useMemo(() => countryOptions(), []);
+	const names = useMemo(() => new Map(countries.map((o) => [o.value, o.label])), [countries]);
+	const available = countries.map((o) => (o.value in value ? { ...o, disabled: true } : o));
+	const row = { display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" } as const;
+
+	function add(): void {
+		if (!country || !currency) return;
+		onChange({ ...value, [country]: currency });
+		setCountry(null);
+		setCurrency(null);
+	}
+
+	function remove(code: string): void {
+		const next = { ...value };
+		delete next[code];
+		onChange(next);
+	}
+
+	return (
+		<div style={{ display: "grid", gap: 8 }}>
+			{Object.entries(value).map(([code, cur]) => (
+				<div key={code} style={row}>
+					<span style={{ minWidth: 160 }}>
+						{names.get(code) ?? code} ({code}) → {cur}
+					</span>
+					{enabledCurrencies.includes(cur) ? null : (
+						<span style={{ color: T.warning }}>{cur} is not enabled, so this is ignored</span>
+					)}
+					<Button
+						size="sm"
+						variant="secondary"
+						onClick={() => remove(code)}
+						disabled={disabled}
+						aria-label={`Remove ${names.get(code) ?? code}`}
+					>
+						Remove
+					</Button>
+				</div>
+			))}
+			<div style={row}>
+				<div style={{ flex: "1 1 180px", minWidth: 0 }}>
+					<Combobox
+						value={country}
+						onChange={setCountry}
+						options={available}
+						placeholder="Country"
+						disabled={disabled}
+					/>
+				</div>
+				<div style={{ flex: "1 1 140px", minWidth: 0 }}>
+					<Combobox
+						value={currency}
+						onChange={setCurrency}
+						options={currencyOptions(enabledCurrencies)}
+						placeholder="Currency"
+						disabled={disabled}
+					/>
+				</div>
+				<Button
+					size="sm"
+					variant="secondary"
+					onClick={add}
+					disabled={disabled || !country || !currency}
+				>
+					Add country
+				</Button>
+			</div>
+		</div>
+	);
+}
+
 function isPaymentGroup(group: Group): boolean {
 	return group === "provider" || group === "stripe";
 }
@@ -532,6 +629,22 @@ function GroupBody({
 						{...(errors.defaultCurrency ? { invalid: true } : {})}
 					/>
 				</FormField>
+				{enabledCurrencies.length > 1 ? (
+					<FormField
+						label="Starting currency by country"
+						description="Visitors from these countries start in the currency you choose here; everyone else starts in the default currency. Their cart then keeps that currency, and they can still switch while it's empty."
+						error={errors.currencyByCountry}
+					>
+						<StartingCurrencyList
+							value={
+								(eff("currencyByCountry", saved, draft) as Record<string, string> | null) ?? {}
+							}
+							enabledCurrencies={enabledCurrencies}
+							onChange={(next) => setField("currencyByCountry", next)}
+							disabled={disabled}
+						/>
+					</FormField>
+				) : null}
 			</>
 		);
 	}
