@@ -166,6 +166,8 @@ export function CounterSalePage() {
 	const [counterOff, setCounterOff] = useState(false);
 
 	const [query, setQuery] = useState("");
+	// Bumped by New sale, so the list shows stock after the last sale.
+	const [listVersion, setListVersion] = useState(0);
 	const [results, setResults] = useState<ProductRow[]>([]);
 	const [searching, setSearching] = useState(false);
 
@@ -206,7 +208,8 @@ export function CounterSalePage() {
 			});
 	}, [api, wantedCurrency]);
 
-	// Debounced product search.
+	// Debounced product search, run again by New sale (listVersion).
+	// biome-ignore lint/correctness/useExhaustiveDependencies: listVersion reloads the list after a sale
 	useEffect(() => {
 		if (!setup?.available) return;
 		const controller = new AbortController();
@@ -226,7 +229,7 @@ export function CounterSalePage() {
 			clearTimeout(timer);
 			controller.abort();
 		};
-	}, [api, query, setup]);
+	}, [api, query, setup, listVersion]);
 
 	const stopPolling = useCallback(() => {
 		if (pollTimer.current) clearTimeout(pollTimer.current);
@@ -375,6 +378,7 @@ export function CounterSalePage() {
 		setEmail("");
 		setCustomerPhone("");
 		setSaleError(null);
+		setListVersion((v) => v + 1);
 	}
 
 	if (counterOff) {
