@@ -253,7 +253,7 @@ React pages served at `/_emdash/admin/plugins/dashcommerce/*`:
 - Customers (list, detail, order history)
 - Coupons (CRUD + usage reports)
 - Shipping (zones + methods + classes)
-- Tax (mode + flat rate + rate table + Stripe Tax status)
+- Tax (mode + flat rate + rate table + Stripe Tax status). In the rate table, rates at different priorities add up; at the same priority only the most specific match applies (postcode, then region, then country)
 - Subscriptions (list, detail, pause/resume, invoice history)
 - Reviews (moderation queue, bulk approve/reject)
 - Vendors (invite, onboarding status, payout history)
