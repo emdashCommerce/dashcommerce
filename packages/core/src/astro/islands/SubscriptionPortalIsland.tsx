@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { intervalLabel } from "../../subscriptions/interval-label";
+import { intervalLabel } from "../interval-label";
 
 /**
  * Subscription self-service island.
