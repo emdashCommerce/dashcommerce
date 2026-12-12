@@ -33,10 +33,12 @@ import { money } from "../money";
 import {
 	createOrderFromPaymentIntent,
 	findOrderByPaymentIntent,
+	isOrderCreationInProgress,
 	loadOrderItems,
 } from "../orders/create";
 import { applyProviderRefundUpdate, recordRefundFromWebhook } from "../orders/refund";
 import {
+	type HostedCheckoutPaymentEvidence,
 	type NormalizedPaymentEvent,
 	type PaymentProvider,
 	type PaymentProviderAddress,
@@ -66,9 +68,12 @@ import {
 import { handleInvoicePaymentFailed } from "../subscriptions/dunning";
 import {
 	addSubscriptionInterval,
+	applyPendingProviderSubscriptionEvents,
+	applyProviderSubscriptionEvent,
 	findProviderSubscription,
+	findSubscriptionForEvent,
+	holdProviderSubscriptionEvent,
 	recordProviderSubscriptionInvoice,
-	updateProviderSubscription,
 	upsertProviderSubscription,
 } from "../subscriptions/provider";
 import type { CartState, StripeEventRecord } from "../types";
@@ -991,6 +996,28 @@ async function recordProviderSplitSettlement(
 	});
 }
 
+/**
+ * An order the return check created has no provider split yet (the status
+ * lookup doesn't report one). The webhook that follows does, so record it
+ * there; a duplicate is still answered as one.
+ */
+async function recordLateSplitSettlement(
+	ctx: PluginContext,
+	order: Order,
+	event: Extract<NormalizedPaymentEvent, { type: "charge.succeeded" }>,
+): Promise<void> {
+	if (!event.splitSettlement || order.providerSplits || order.providerId !== event.providerId) return;
+	try {
+		await recordProviderSplitSettlement(ctx, order, event);
+	} catch (err) {
+		ctx.log.warn("Could not record the provider split settlement", {
+			orderId: order.id,
+			providerId: event.providerId,
+			error: err instanceof Error ? err.message : String(err),
+		});
+	}
+}
+
 async function linkProviderOrderSubscription(
 	ctx: PluginContext,
 	order: Order,
@@ -1035,6 +1062,8 @@ async function linkProviderOrderSubscription(
 				// The provider's plan amount; the first payment otherwise.
 				renewalAmount: subscription.amount ?? order.total.amount,
 			}));
+		// Subscription events that came before this first payment.
+		await applyPendingProviderSubscriptionEvents(ctx, local);
 		const store = ordersStore(ctx);
 		const latest = await store.get(order.id);
 		if (!latest) throw new Error(`Order ${order.id} is missing`);
@@ -1055,6 +1084,38 @@ function duplicateChargeResponse(): Response {
 	return Response.json({ received: true, duplicate: true });
 }
 
+/**
+ * Settle a hosted payment that the thank-you page confirmed with the
+ * provider through {@link verifyHostedCheckoutPayment}. It runs the
+ * webhook's own charge handler, so the order, stock, emails and
+ * subscription link match a webhook delivery. A webhook that arrives
+ * later is answered as a duplicate.
+ */
+export async function settleVerifiedHostedPayment(
+	ctx: PluginContext,
+	payment: HostedCheckoutPaymentEvidence & { paymentReference: string },
+	customerEmail: string | undefined,
+): Promise<Response> {
+	try {
+		return await handleNormalizedChargeSucceeded(ctx, {
+			type: "charge.succeeded",
+			orderDraftId: payment.draftId,
+			providerId: payment.providerId,
+			providerEventId: `return:${payment.paymentReference}`,
+			checkoutReference: payment.checkoutReference,
+			paymentReference: payment.paymentReference,
+			amount: payment.amountMinor,
+			currency: payment.currency,
+			customer: { email: customerEmail ?? "" },
+			raw: { source: "hosted-return" },
+		});
+	} catch (err) {
+		// The webhook is creating this order right now; the next poll finds it.
+		if (isOrderCreationInProgress(err)) return duplicateChargeResponse();
+		throw err;
+	}
+}
+
 async function handleNormalizedChargeSucceeded(
 	ctx: PluginContext,
 	event: Extract<NormalizedPaymentEvent, { type: "charge.succeeded" }>,
@@ -1066,6 +1127,7 @@ async function handleNormalizedChargeSucceeded(
 			existing.subscriptionIds?.length ||
 			!(await loadOrderItems(ctx, existing.id)).some((item) => item.subscriptionConfig))
 	) {
+		await recordLateSplitSettlement(ctx, existing, event);
 		return duplicateChargeResponse();
 	}
 
@@ -1264,6 +1326,9 @@ async function handleNormalizedChargeSucceeded(
 		},
 		cartSnapshot: cart,
 		orderDraftId: event.orderDraftId,
+		...(snapshot.channel ? { channel: snapshot.channel } : {}),
+		...(snapshot.soldBy ? { soldBy: snapshot.soldBy } : {}),
+		...(snapshot.soldByName ? { soldByName: snapshot.soldByName } : {}),
 		providerSplitRequested:
 			snapshot.providerSplitRequested ??
 			(provider.capabilities?.splits === true && snapshot.cart.items.some((item) => item.vendorId)),
@@ -1453,38 +1518,18 @@ export const webhookRoutes = {
 								{ status: 400, headers: { "Content-Type": "application/json" } },
 							);
 						}
-						const sub = await findProviderSubscription(
-							ctx,
-							provider.id,
-							normalized.providerSubscriptionId,
-						);
+						const sub = await findSubscriptionForEvent(ctx, normalized);
 						if (!sub) {
-							return new Response(JSON.stringify({ received: true, orphan: true }), {
-								status: 200,
-								headers: { "Content-Type": "application/json" },
-							});
+							// Kept for when the first payment creates it; still 200,
+							// as the subscription may be another app's.
+							const held = await holdProviderSubscriptionEvent(ctx, normalized);
+							return new Response(
+								JSON.stringify({ received: true, orphan: true, ...(held ? { held } : {}) }),
+								{ status: 200, headers: { "Content-Type": "application/json" } },
+							);
 						}
 						try {
-							await updateProviderSubscription(ctx, sub.id, (current) => {
-								if (current.status === "canceled") return;
-								return {
-									...current,
-									status: normalized.status,
-									...(normalized.currentPeriodStart
-										? { currentPeriodStart: normalized.currentPeriodStart }
-										: {}),
-									...(normalized.currentPeriodEnd
-										? { currentPeriodEnd: normalized.currentPeriodEnd }
-										: {}),
-									...(normalized.cancelAtPeriodEnd !== undefined
-										? { cancelAtPeriodEnd: normalized.cancelAtPeriodEnd }
-										: {}),
-									...(normalized.status === "canceled"
-										? { canceledAt: normalized.canceledAt ?? new Date().toISOString() }
-										: {}),
-									updatedAt: new Date().toISOString(),
-								};
-							});
+							await applyProviderSubscriptionEvent(ctx, sub, normalized);
 						} catch (err) {
 							throw new RetryableWebhookError(`Could not update subscription ${sub.id}`, {
 								cause: err,
@@ -1519,6 +1564,21 @@ export const webhookRoutes = {
 						{ status: 200, headers: { "Content-Type": "application/json" } },
 					);
 				} catch (err) {
+					if (isOrderCreationInProgress(err)) {
+						// The thank-you page's return check is creating this order right
+						// now. Ask the provider to retry: by then the order exists and the
+						// retry is answered as a duplicate. If that check fails, the retry
+						// creates the order.
+						await releaseEventRecord(ctx, dedupRowId, new RetryableWebhookError(err.message));
+						ctx.log.info("Another caller is creating this order; asking the provider to retry", {
+							providerId: provider.id,
+							paymentReference: err.paymentReference,
+						});
+						return new Response(JSON.stringify({ error: err.message, retry: true }), {
+							status: 409,
+							headers: { "Content-Type": "application/json" },
+						});
+					}
 					await releaseEventRecord(ctx, dedupRowId, err);
 					ctx.log.error("Webhook handler error", {
 						providerId: provider.id,

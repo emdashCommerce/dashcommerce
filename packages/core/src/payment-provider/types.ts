@@ -274,7 +274,25 @@ export type NormalizedPaymentEvent =
 			type: "subscription.updated";
 			providerId: string;
 			providerEventId: string;
-			providerSubscriptionId: string;
+			/**
+			 * The id core stores (`ProviderSubscriptionInfo.providerSubscriptionId`).
+			 * May be missing when the event only names the provider's own
+			 * subscription id; then `providerSubscriptionRef` must be set.
+			 */
+			providerSubscriptionId?: string;
+			/**
+			 * The provider's own id for the subscription, when it differs from
+			 * `providerSubscriptionId` (Paystack: the `SUB_…` code, where core
+			 * stores the plan code). Core remembers it whenever an event carries
+			 * both, and matches later events that carry only this one.
+			 */
+			providerSubscriptionRef?: string;
+			/**
+			 * A token the provider needs, with the ref, to change the
+			 * subscription later (Paystack: `email_token`). Core keeps it on
+			 * the local row and passes it back to the subscription methods.
+			 */
+			providerSubscriptionToken?: string;
 			status: ProviderSubscriptionInfo["status"];
 			currentPeriodStart?: string;
 			currentPeriodEnd?: string;
@@ -363,6 +381,14 @@ export interface PaymentProviderCapabilities {
 	/** Recurring `mode: "subscription"` checkout. */
 	subscriptions?: boolean;
 	/**
+	 * When `cancelSubscription` ends a subscription. `period_end`: the
+	 * customer keeps what they paid for and the subscription ends when the
+	 * period does (Paystack's disable), so the admin offers "Cancel at
+	 * period end" only. Missing means `immediate` (the admin offers "Cancel
+	 * now" only). Stripe offers both.
+	 */
+	subscriptionCancel?: "immediate" | "period_end";
+	/**
 	 * Split one payment across vendor payout accounts (Flutterwave
 	 * subaccounts, Paystack splits). Core then sends `allocations` on
 	 * `initCheckout`.
@@ -421,6 +447,20 @@ export interface ProviderSubscriptionInfo {
 	currency?: string;
 	interval?: "day" | "week" | "month" | "year";
 	intervalCount?: number;
+	/** The provider's own subscription id and token, when it reports them (see `Subscription`). */
+	providerSubscriptionRef?: string;
+	providerSubscriptionToken?: string;
+}
+
+/**
+ * Which subscription a lifecycle method acts on. Core passes the ref and
+ * token it has stored for the subscription, when it has them, so a provider
+ * that needs them need not look them up again.
+ */
+export interface ProviderSubscriptionActionInput {
+	providerSubscriptionId: string;
+	providerSubscriptionRef?: string;
+	providerSubscriptionToken?: string;
 }
 
 export interface PaymentStatusResult {
@@ -480,6 +520,70 @@ export interface CreatedPayoutAccount {
 	/** Last four digits, never the full account number. */
 	maskedAccountNumber?: string;
 	metadata?: Record<string, string>;
+}
+
+/**
+ * How staff take payment at a counter: a prompt on the customer's phone
+ * (M-PESA and other mobile money), a card terminal, or a payment link the
+ * customer opens on their own phone (shown as a QR code, or shared by
+ * WhatsApp, SMS or email).
+ */
+export type InPersonMethodType = "phone" | "terminal" | "link";
+
+/** A provider's card terminal the merchant can push a payment to. */
+export interface PaymentProviderTerminal {
+	id: string;
+	name: string;
+}
+
+/**
+ * An in-person (counter) payment. Core has already priced the sale, held the
+ * stock and stored the order draft; the provider only asks for the money.
+ */
+export interface StartInPersonPaymentInput {
+	orderDraftId: string;
+	/** Integer minor units. */
+	amount: number;
+	currency: string;
+	/**
+	 * `email` is always set: the customer's, else the shop's email from
+	 * Settings, else the signed-in staff member's (some providers refuse a
+	 * charge without one).
+	 */
+	customer: { email: string; phone?: string };
+	method:
+		| { type: "phone"; phone: string }
+		| { type: "terminal"; terminalId: string }
+		| { type: "link" };
+	/**
+	 * Per-vendor shares, as for online checkout. Present only for a sale
+	 * with vendor-owned items, and only for a method the provider lists in
+	 * `inPersonSplitMethods`. Sums to `amount - platformRemainderMinor`.
+	 */
+	allocations?: PaymentProviderSplitAllocation[];
+	platformRemainderMinor?: number;
+	/** The same draft metadata online checkout sends (`orderDraftId`, `sessionId`, …). */
+	metadata?: Record<string, string>;
+	/** Where the provider's page sends the customer after paying (`link` only). */
+	returnUrl?: string;
+}
+
+export interface StartInPersonPaymentResult {
+	/**
+	 * What core passes to `getPaymentStatus` while it waits, and stores on
+	 * the order. A `charge.succeeded` webhook for the payment must carry the
+	 * same `paymentReference`.
+	 */
+	paymentReference: string;
+	/** Usually `pending`: the customer still has to approve. */
+	status: "pending" | "succeeded" | "failed";
+	/** The provider's reason, when it refused at once. */
+	reason?: string;
+	/**
+	 * `link` only: the provider's own payment page for this sale. Core shows
+	 * it as a QR code and offers it to share; it must be an https URL.
+	 */
+	paymentUrl?: string;
 }
 
 export interface PaymentProvider {
@@ -585,13 +689,13 @@ export interface PaymentProvider {
 
 	cancelSubscription?(
 		ctx: PaymentProviderRuntimeContext,
-		input: { providerSubscriptionId: string; atPeriodEnd?: boolean },
+		input: ProviderSubscriptionActionInput & { atPeriodEnd?: boolean },
 		credentials: PaymentProviderCredentials,
 	): Promise<ProviderSubscriptionInfo>;
 
 	resumeSubscription?(
 		ctx: PaymentProviderRuntimeContext,
-		input: { providerSubscriptionId: string },
+		input: ProviderSubscriptionActionInput,
 		credentials: PaymentProviderCredentials,
 	): Promise<ProviderSubscriptionInfo>;
 
@@ -605,6 +709,41 @@ export interface PaymentProvider {
 		ctx: PaymentProviderRuntimeContext,
 		credentials: PaymentProviderCredentials,
 	): Promise<ConnectionCheckResult>;
+
+	/**
+	 * In-person (counter) payments. Declare the methods the provider can take
+	 * and implement `startInPersonPayment`; core polls `getPaymentStatus`
+	 * (required for counter sales) until the payment is settled. The order is
+	 * created through the same path as an online one, from the webhook or
+	 * from that status check, whichever comes first.
+	 */
+	readonly inPersonMethods?: readonly InPersonMethodType[];
+
+	/**
+	 * The in-person methods that can carry a vendor split (`allocations`).
+	 * A counter sale with vendor-owned items is offered only these; with
+	 * none, such a sale is refused and has to be sold online.
+	 */
+	readonly inPersonSplitMethods?: readonly InPersonMethodType[];
+
+	/**
+	 * Currencies a method is limited to, e.g. `{ phone: ["KES"] }` for an
+	 * M-PESA prompt. A method not listed takes every currency the provider
+	 * supports. Core offers only the methods that fit the sale's currency.
+	 */
+	readonly inPersonCurrencies?: Readonly<Partial<Record<InPersonMethodType, readonly string[]>>>;
+
+	/** The merchant's card terminals, for the `terminal` method. */
+	listTerminals?(
+		ctx: PaymentProviderRuntimeContext,
+		credentials: PaymentProviderCredentials,
+	): Promise<PaymentProviderTerminal[]>;
+
+	startInPersonPayment?(
+		ctx: PaymentProviderRuntimeContext,
+		input: StartInPersonPaymentInput,
+		credentials: PaymentProviderCredentials,
+	): Promise<StartInPersonPaymentResult>;
 
 	/**
 	 * Provider-managed payout onboarding. When a provider implements these,

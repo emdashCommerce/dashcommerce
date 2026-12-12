@@ -240,6 +240,8 @@ function OrderHeader({
 		alignItems: "center",
 	};
 
+	const shipTo = shipToLine(order.shippingAddress);
+
 	return (
 		<Card title={`Order ${order.orderNumber}`}>
 			<div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -254,6 +256,11 @@ function OrderHeader({
 					<span>
 						<strong>Customer:</strong> {order.customerEmail}
 					</span>
+					{order.channel === "in_person" && (
+						<span>
+							<strong>Counter sale</strong> by {soldByLabel(order)}
+						</span>
+					)}
 					<span>
 						<strong>Total:</strong> <MoneyDisplay value={order.total} />
 					</span>
@@ -265,10 +272,11 @@ function OrderHeader({
 						<MoneyDisplay value={order.refundedTotal} />
 					</span>
 				</div>
-				<div style={{ fontSize: 13, color: T.text }}>
-					<strong>Ship to:</strong>{" "}
-					{`${order.shippingAddress.line1}, ${order.shippingAddress.city}, ${order.shippingAddress.country}`}
-				</div>
+				{shipTo && (
+					<div style={{ fontSize: 13, color: T.text }}>
+						<strong>Ship to:</strong> {shipTo}
+					</div>
+				)}
 				{targets.length > 0 && (
 					<div style={{ ...rowStyle, marginTop: 4 }}>
 						<span style={{ fontSize: 13, color: T.text }}>Move to:</span>
@@ -632,4 +640,23 @@ function RefundHistoryCard({ refunds }: { refunds: Refund[] }) {
 			)}
 		</Card>
 	);
+}
+
+/** Who made a counter sale: their stored name or email, never a raw user id. */
+export function soldByLabel(order: Pick<Order, "soldByName">): string {
+	return order.soldByName?.trim() || "a staff member";
+}
+
+/**
+ * The "Ship to" line, or null when the order has no street or town (a
+ * counter sale stores only the shop's country).
+ */
+export function shipToLine(
+	address: Pick<Order["shippingAddress"], "line1" | "city" | "country"> | undefined,
+): string | null {
+	if (!address) return null;
+	const line1 = address.line1?.trim() ?? "";
+	const city = address.city?.trim() ?? "";
+	if (!line1 && !city) return null;
+	return [line1, city, address.country].filter((part) => part && part.trim() !== "").join(", ");
 }

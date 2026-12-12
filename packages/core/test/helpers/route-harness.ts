@@ -4,6 +4,8 @@
  */
 
 import type { PluginContext, RouteContext } from "emdash";
+import { isTrackedProduct, readLiveOnHand, recordStamp } from "../../src/inventory/stock";
+import { normalizeProductFields } from "../../src/products/normalize";
 import sandbox from "../../src/sandbox-entry";
 import { DASHCOMMERCE_STORAGE } from "../../src/storage-collections";
 import type { CartState } from "../../src/types";
@@ -147,7 +149,7 @@ export function makeRouteContext(
 		},
 	);
 
-	const products = new Map([
+	const products = new Map<string, { id: string; status: string; data: Row }>([
 		[
 			"prod_ticket",
 			{
@@ -159,6 +161,21 @@ export function makeRouteContext(
 					prices: { KES: { amount: 150000 } },
 					virtual: true,
 					manage_stock: false,
+				},
+			},
+		],
+		[
+			// A counter product whose stock is tracked.
+			"prod_mug",
+			{
+				id: "prod_mug",
+				status: "published",
+				data: {
+					title: "Club mug",
+					type: "simple",
+					prices: { KES: { amount: 80000 } },
+					manage_stock: true,
+					stock_quantity: 5,
 				},
 			},
 		],
@@ -182,11 +199,19 @@ export function makeRouteContext(
 			async delete(key: string) {
 				kvStore.delete(key);
 			},
+			async list(prefix = "") {
+				return [...kvStore.entries()]
+					.filter(([key]) => key.startsWith(prefix))
+					.map(([key, value]) => ({ key, value }));
+			},
 		},
 		storage,
 		content: {
 			async get(collection: string, id: string) {
 				return collection === "products" ? (products.get(id) ?? null) : null;
+			},
+			async list(collection: string) {
+				return { items: collection === "products" ? [...products.values()] : [], hasMore: false };
 			},
 		},
 		http: { fetch: fetchImpl },
@@ -195,7 +220,7 @@ export function makeRouteContext(
 		log: { debug: log("debug"), info: log("info"), warn: log("warn"), error: log("error") },
 	} as unknown as PluginContext;
 
-	return { ctx, getCol, kvStore, logs };
+	return { ctx, getCol, kvStore, logs, products };
 }
 
 export function ticketCart(sessionId: string): CartState {
@@ -277,3 +302,16 @@ export const ADMIN_USER = {
 	createdAt: "2026-01-01T00:00:00.000Z",
 };
 export const EDITOR_USER = { ...ADMIN_USER, id: "user_editor", email: "editor@example.com", name: "Editor", role: 40 };
+
+/** DashCommerce's live stock for a product, as checkout sees it. */
+export async function liveStock(ctx: PluginContext, productId: string): Promise<number | null> {
+	const record = await ctx.content?.get("products", productId);
+	if (!record) return null;
+	const fields = normalizeProductFields(record.data as Record<string, unknown>);
+	if (!isTrackedProduct(fields)) return null;
+	const stamp = recordStamp(record);
+	return readLiveOnHand(ctx, productId, {
+		contentQuantity: fields.stockQuantity,
+		...(stamp ? { baselineAt: stamp } : {}),
+	});
+}

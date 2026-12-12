@@ -108,8 +108,11 @@ export function dashcommerce(options: DashCommerceOptions = {}): PluginDescripto
 		componentsEntry: "@dashcommerce/core/astro",
 		// Only list routes that make sense in the EmDash sidebar. Detail screens
 		// (/orders/:id, etc.) stay in admin/entry.tsx for in-app navigation only.
+		// Counter sale is always in the sidebar; while counter sales are off the
+		// page says so and points to Settings.
 		adminPages: [
 			{ path: "/orders", label: "Orders", icon: "shopping-bag" },
+			{ path: "/counter", label: "Counter sale", icon: "credit-card" },
 			{ path: "/customers", label: "Customers", icon: "users" },
 			{ path: "/coupons", label: "Coupons", icon: "tag" },
 			{ path: "/shipping", label: "Shipping", icon: "truck" },
