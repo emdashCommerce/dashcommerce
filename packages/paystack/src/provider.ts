@@ -22,6 +22,8 @@ import type {
 	PaymentProviderRuntimeContext,
 	PaymentProviderTerminal,
 	PaymentStatusResult,
+	ProviderSubscriptionActionInput,
+	ProviderSubscriptionInfo,
 	RefundResult,
 	ResolvePayoutAccountInput,
 	StartInPersonPaymentInput,
@@ -29,7 +31,11 @@ import type {
 	VerifyWebhookInput,
 	VerifyWebhookResult,
 } from "@dashcommerce/core/payment-provider";
-import { CurrencyNotSupportedError } from "@dashcommerce/core/payment-provider";
+import {
+	CheckoutRefusedError,
+	CurrencyNotSupportedError,
+	SubscriptionActionRefusedError,
+} from "@dashcommerce/core/payment-provider";
 import { PaystackApiError, type PaystackClientOptions, call, callEnvelope } from "./client";
 import { PAYSTACK_LOGO } from "./logo";
 import { verifyPaystackSignature } from "./webhook-verify";
@@ -132,6 +138,11 @@ interface PaystackWebhookEvent {
 			[key: string]: unknown;
 		};
 		gateway_response?: string;
+		/**
+		 * The plan this charge belongs to. An object with `plan_code` on a
+		 * subscription charge; an empty object on other charges.
+		 */
+		plan?: unknown;
 		/** Present when the payment was split: what each party was paid. */
 		split?: {
 			shares?: {
@@ -151,6 +162,9 @@ interface PaystackVerifyData {
 	status: string;
 	gateway_response?: string;
 	channel?: string;
+	/** A plan code, or a plan object, when the charge belongs to a plan. */
+	plan?: unknown;
+	plan_object?: unknown;
 }
 
 interface PaystackRefundData {
@@ -645,6 +659,338 @@ function lastFour(accountNumber: string): string {
 	return `****${accountNumber.slice(-4)}`;
 }
 
+// ── Subscriptions ─────────────────────────────────────────────────────────
+//
+// One Paystack plan per subscription: checkout creates a plan for the cart
+// and initialises the first payment with it. Paystack then charges each
+// renewal itself. The plan code is the provider subscription id core keeps.
+
+type CoreInterval = "day" | "week" | "month" | "year";
+
+/** Paystack's fixed plan intervals, by core interval and count. */
+const PLAN_INTERVALS: Array<{ interval: CoreInterval; count: number; paystack: string }> = [
+	{ interval: "day", count: 1, paystack: "daily" },
+	{ interval: "week", count: 1, paystack: "weekly" },
+	{ interval: "month", count: 1, paystack: "monthly" },
+	{ interval: "month", count: 3, paystack: "quarterly" },
+	{ interval: "month", count: 6, paystack: "biannually" },
+	{ interval: "year", count: 1, paystack: "annually" },
+];
+
+function paystackIntervalFor(interval: CoreInterval, count: number): string | undefined {
+	return PLAN_INTERVALS.find((row) => row.interval === interval && row.count === count)?.paystack;
+}
+
+function coreIntervalFor(
+	paystack: unknown,
+): { interval: CoreInterval; intervalCount: number } | undefined {
+	const row = PLAN_INTERVALS.find((r) => r.paystack === paystack);
+	return row ? { interval: row.interval, intervalCount: row.count } : undefined;
+}
+
+/**
+ * The plan for a subscription checkout, or a clear refusal before Paystack is
+ * called: one subscription line, no free trial, and an interval Paystack has.
+ */
+function planFor(input: InitCheckoutInput): { name: string; interval: string } {
+	// Core's tax and shipping lines recur with the product; only product
+	// lines count as subscriptions.
+	const recurring = input.lineItems.filter(
+		(line) => line.recurring && line.metadata?.kind !== "tax" && line.metadata?.kind !== "shipping",
+	);
+	const line = recurring[0];
+	if (!line?.recurring || recurring.length > 1) {
+		throw new CheckoutRefusedError(
+			"Paystack takes one subscription per order. Check out each subscription on its own.",
+		);
+	}
+	if ((input.subscriptionTrialPeriodDays ?? 0) > 0) {
+		throw new CheckoutRefusedError(
+			"Paystack subscriptions can't start with a free trial. Remove the trial to sell this product with Paystack.",
+		);
+	}
+	if (input.allocations && input.allocations.length > 0) {
+		throw new CheckoutRefusedError("Paystack subscriptions can't be split between vendors.");
+	}
+	// Paystack charges the plan amount for the first payment too, so a first
+	// payment that differs from the renewal (a coupon discounts the first
+	// payment only) can't be expressed. Refuse before anything is created.
+	if (input.renewalAmount !== undefined && input.renewalAmount !== input.amount) {
+		throw new CheckoutRefusedError(
+			"Coupons can't be used on a Paystack subscription yet. Remove the code to subscribe.",
+		);
+	}
+	const { interval, intervalCount } = line.recurring;
+	const paystack = paystackIntervalFor(interval, intervalCount);
+	if (!paystack) {
+		const every = intervalCount === 1 ? `every ${interval}` : `every ${intervalCount} ${interval}s`;
+		throw new CheckoutRefusedError(
+			`Paystack can't bill ${every}. Choose daily, weekly, monthly, every 3 or 6 months, or yearly.`,
+		);
+	}
+	return { name: line.name, interval: paystack };
+}
+
+/** A plan code from a charge or verify payload: an object with `plan_code`, or the code itself. */
+function planCodeOf(...candidates: unknown[]): string | undefined {
+	for (const plan of candidates) {
+		if (typeof plan === "string" && plan.startsWith("PLN_")) return plan;
+		if (plan && typeof plan === "object") {
+			const code = (plan as { plan_code?: unknown }).plan_code;
+			if (typeof code === "string" && code !== "") return code;
+		}
+	}
+	return undefined;
+}
+
+/** Paystack subscription statuses, from https://paystack.com/docs/payments/subscriptions/. */
+function subscriptionStatusOf(status: unknown): {
+	status: ProviderSubscriptionInfo["status"];
+	cancelAtPeriodEnd?: boolean;
+} {
+	switch (status) {
+		case "active":
+			return { status: "active", cancelAtPeriodEnd: false };
+		case "non-renewing":
+			return { status: "active", cancelAtPeriodEnd: true };
+		case "attention":
+			return { status: "past_due" };
+		case "completed":
+		case "cancelled":
+			return { status: "canceled" };
+		default:
+			return { status: "incomplete" };
+	}
+}
+
+function isoDate(value: unknown): string | undefined {
+	if (typeof value !== "string" || value === "") return undefined;
+	const date = new Date(value);
+	return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+}
+
+interface PaystackSubscriptionRow {
+	subscription_code?: string;
+	email_token?: string;
+	status?: string;
+	amount?: number;
+	next_payment_date?: string | null;
+	createdAt?: string;
+	plan?: { plan_code?: string; interval?: string; currency?: string } | number;
+}
+
+/**
+ * The Paystack subscription on a plan. Paystack filters subscriptions by the
+ * plan's numeric id, so the code is looked up first. DashCommerce creates one
+ * plan per subscription; if Paystack lists more than one, the newest wins.
+ */
+async function subscriptionForPlan(
+	ctx: PaymentProviderRuntimeContext,
+	client: PaystackClientOptions,
+	planCode: string,
+): Promise<PaystackSubscriptionRow & { subscription_code: string; email_token: string }> {
+	const plan = await call<{ id?: number }>(ctx, {
+		client,
+		method: "GET",
+		path: `/plan/${encodeURIComponent(planCode)}`,
+	});
+	if (!Number.isSafeInteger(plan?.id)) {
+		throw new Error(`Paystack returned no id for plan ${planCode}`);
+	}
+	const rows = await call<PaystackSubscriptionRow[]>(ctx, {
+		client,
+		method: "GET",
+		path: `/subscription?plan=${encodeURIComponent(String(plan.id))}`,
+	});
+	const usable = (Array.isArray(rows) ? rows : [])
+		.filter(
+			(row): row is PaystackSubscriptionRow & { subscription_code: string; email_token: string } =>
+				typeof row?.subscription_code === "string" &&
+				row.subscription_code !== "" &&
+				typeof row.email_token === "string" &&
+				row.email_token !== "",
+		)
+		.sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
+	const row = usable[0];
+	if (!row) {
+		throw new SubscriptionActionRefusedError(`Paystack has no subscription on plan ${planCode}`);
+	}
+	return row;
+}
+
+/**
+ * Disable or enable the subscription on a plan. Paystack answers a request it
+ * won't do (already inactive, unknown code) with a 4xx: that is a refusal,
+ * not a fault, so core shows the admin Paystack's reason instead of a 500.
+ * Bad keys (401/403) and Paystack outages still throw as they are.
+ *
+ * Uses the code and email token core stored from Paystack's webhooks when
+ * `known` has both; otherwise looks the subscription up on the plan.
+ */
+async function subscriptionAction(
+	ctx: PaymentProviderRuntimeContext,
+	client: PaystackClientOptions,
+	planCode: string,
+	action: "disable" | "enable",
+	known?: ProviderSubscriptionActionInput,
+): Promise<PaystackSubscriptionRow & { subscription_code: string; email_token: string }> {
+	const row =
+		known?.providerSubscriptionRef && known.providerSubscriptionToken
+			? {
+					subscription_code: known.providerSubscriptionRef,
+					email_token: known.providerSubscriptionToken,
+				}
+			: await subscriptionForPlan(ctx, client, planCode);
+	try {
+		await call(ctx, {
+			client,
+			path: `/subscription/${action}`,
+			body: { code: row.subscription_code, token: row.email_token },
+		});
+	} catch (err) {
+		if (
+			err instanceof PaystackApiError &&
+			err.status >= 400 &&
+			err.status < 500 &&
+			err.status !== 401 &&
+			err.status !== 403
+		) {
+			const verb = action === "disable" ? "cancel" : "resume";
+			throw new SubscriptionActionRefusedError(
+				`Paystack refused to ${verb} this subscription: ${err.message}`,
+			);
+		}
+		throw err;
+	}
+	return row;
+}
+
+function subscriptionInfo(
+	planCode: string,
+	row: PaystackSubscriptionRow,
+): ProviderSubscriptionInfo {
+	const plan = typeof row.plan === "object" ? row.plan : undefined;
+	const interval = coreIntervalFor(plan?.interval);
+	const nextPayment = isoDate(row.next_payment_date);
+	return {
+		providerSubscriptionId: planCode,
+		...subscriptionStatusOf(row.status),
+		...(row.subscription_code ? { providerSubscriptionRef: row.subscription_code } : {}),
+		...(row.email_token ? { providerSubscriptionToken: row.email_token } : {}),
+		...(nextPayment ? { currentPeriodEnd: nextPayment } : {}),
+		...(typeof row.amount === "number" ? { amount: row.amount } : {}),
+		...(plan?.currency ? { currency: plan.currency.toUpperCase() } : {}),
+		...(interval ?? {}),
+	};
+}
+
+/** What a plan charge says about its subscription. Core works out the period. */
+function chargeSubscription(
+	planCode: string,
+	charge: { amount?: number; currency?: string; plan?: unknown },
+): ProviderSubscriptionInfo {
+	const interval =
+		charge.plan && typeof charge.plan === "object"
+			? coreIntervalFor((charge.plan as { interval?: unknown }).interval)
+			: undefined;
+	return {
+		providerSubscriptionId: planCode,
+		status: "active",
+		...(typeof charge.amount === "number" ? { amount: charge.amount } : {}),
+		...(charge.currency ? { currency: charge.currency.toUpperCase() } : {}),
+		...(interval ?? {}),
+	};
+}
+
+/** Subscription and invoice webhooks that change a subscription's state. */
+const SUBSCRIPTION_EVENT_STATUS: Record<
+	string,
+	{ status: ProviderSubscriptionInfo["status"]; cancelAtPeriodEnd?: boolean }
+> = {
+	"subscription.create": { status: "active" },
+	"subscription.disable": { status: "canceled" },
+	"subscription.not_renew": { status: "active", cancelAtPeriodEnd: true },
+	"invoice.payment_failed": { status: "past_due" },
+};
+
+interface PaystackSubscriptionWebhookData {
+	subscription_code?: string;
+	email_token?: string;
+	invoice_code?: string;
+	plan?: unknown;
+	subscription?: { subscription_code?: string; email_token?: string; plan?: unknown };
+}
+
+/**
+ * A short, stable fingerprint of a webhook's `data`. Paystack sends no event
+ * id, and the event name plus subscription code repeats: cancel, resume and
+ * cancel again sends `subscription.not_renew` for the same code twice. Any
+ * field that differs between the two (next payment date, status, open
+ * invoice, timestamps) changes this, while a redelivery of the same event
+ * keeps it. Keys are sorted so the fingerprint does not depend on order.
+ */
+function dataFingerprint(data: unknown): string {
+	const stable = (value: unknown): string => {
+		if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
+		if (value && typeof value === "object") {
+			const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) =>
+				a < b ? -1 : a > b ? 1 : 0,
+			);
+			return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stable(v)}`).join(",")}}`;
+		}
+		return JSON.stringify(value) ?? "null";
+	};
+	// FNV-1a, 32-bit: enough to tell one delivery's payload from another's.
+	let hash = 0x811c9dc5;
+	for (const char of stable(data)) {
+		hash ^= char.charCodeAt(0);
+		hash = Math.imul(hash, 0x01000193);
+	}
+	return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+/**
+ * A subscription's new state. Core stores the plan code as the subscription
+ * id; Paystack's own `SUB_…` code goes along as `providerSubscriptionRef`.
+ * Subscription events carry `data.plan`, so core learns the code from them;
+ * invoice events carry `data.subscription`, often without a plan, and core
+ * matches them by the code it learnt. Without a subscription code the event
+ * is left unhandled rather than matched by guesswork.
+ */
+function subscriptionEvent(
+	eventName: string,
+	data: PaystackSubscriptionWebhookData | undefined,
+	raw: unknown,
+): NormalizedPaymentEvent {
+	const mapped = SUBSCRIPTION_EVENT_STATUS[eventName];
+	const planCode = planCodeOf(data?.plan, data?.subscription?.plan);
+	const subscriptionCode = data?.subscription_code ?? data?.subscription?.subscription_code;
+	if (!mapped || typeof subscriptionCode !== "string" || subscriptionCode === "") {
+		return { type: "unhandled", providerEventType: eventName, raw };
+	}
+	const invoice =
+		typeof data?.invoice_code === "string" && data.invoice_code ? `:${data.invoice_code}` : "";
+	// Needed with the code to disable or enable the subscription later.
+	const emailToken = data?.email_token ?? data?.subscription?.email_token;
+	return {
+		type: "subscription.updated",
+		providerId: "paystack",
+		// Paystack sends no event id; the event, subscription, invoice and a
+		// fingerprint of the payload stand in (see `dataFingerprint`).
+		providerEventId: `${eventName}:${subscriptionCode}${invoice}:${dataFingerprint(data)}`,
+		...(planCode ? { providerSubscriptionId: planCode } : {}),
+		providerSubscriptionRef: subscriptionCode,
+		...(typeof emailToken === "string" && emailToken !== ""
+			? { providerSubscriptionToken: emailToken }
+			: {}),
+		status: mapped.status,
+		...(mapped.cancelAtPeriodEnd !== undefined
+			? { cancelAtPeriodEnd: mapped.cancelAtPeriodEnd }
+			: {}),
+		raw,
+	};
+}
+
 // ────────────────────────────────────────────────────────────────────────────
 // In-person (counter) payments
 // ────────────────────────────────────────────────────────────────────────────
@@ -922,8 +1268,10 @@ export const paystackPaymentProvider: PaymentProvider = {
 		// it, so Paystack charges the right amount without its own coupons.
 		coupons: true,
 		connect: false,
-		subscriptions: false,
+		subscriptions: true,
 		splits: true,
+		// Disabling stops renewals; the paid period stays (see cancelSubscription).
+		subscriptionCancel: "period_end",
 	},
 
 	logo: PAYSTACK_LOGO,
@@ -988,9 +1336,8 @@ export const paystackPaymentProvider: PaymentProvider = {
 		if (!SUPPORTED_CURRENCIES.has(currency)) {
 			throw new CurrencyNotSupportedError(currency);
 		}
-		if (input.mode === "subscription") {
-			throw new Error("Paystack provider does not support subscription checkout");
-		}
+		// Checked before anything is sent, so a refusal creates nothing at Paystack.
+		const plan = input.mode === "subscription" ? planFor(input) : undefined;
 
 		const client = toPaystackClient(credentials);
 		const channels = mapChannels(input.preferredChannels);
@@ -999,6 +1346,25 @@ export const paystackPaymentProvider: PaymentProvider = {
 
 		let data: PaystackInitializeData;
 		try {
+			// One plan per subscription, for the renewal amount (the items,
+			// their tax and shipping), which planFor has checked equals the
+			// first payment.
+			const planCode = plan
+				? (
+						await call<{ plan_code?: string }>(ctx, {
+							client,
+							path: "/plan",
+							body: {
+								name: plan.name,
+								amount: input.renewalAmount ?? input.amount,
+								interval: plan.interval,
+								currency,
+								description: `DashCommerce subscription, order draft ${input.orderDraftId}`,
+							},
+						})
+					).plan_code
+				: undefined;
+			if (plan && !planCode) throw new Error("Paystack returned no plan code");
 			data = await call<PaystackInitializeData>(ctx, {
 				client,
 				path: "/transaction/initialize",
@@ -1014,6 +1380,7 @@ export const paystackPaymentProvider: PaymentProvider = {
 					},
 					...(channels ? { channels } : {}),
 					...(split ? { split } : {}),
+					...(planCode ? { plan: planCode } : {}),
 				},
 			});
 		} catch (err) {
@@ -1080,12 +1447,20 @@ export const paystackPaymentProvider: PaymentProvider = {
 			return refundEvent(event.event, event.data as unknown as PaystackRefundWebhookData, event);
 		}
 
-		// Paystack documents `charge.success` for completed payments. It has no
-		// `charge.failed` webhook, so failures are left to the draft expiring.
+		if (event.event.startsWith("subscription.") || event.event === "invoice.payment_failed") {
+			return subscriptionEvent(
+				event.event,
+				event.data as unknown as PaystackSubscriptionWebhookData,
+				event,
+			);
+		}
+
 		if (event.event === "paymentrequest.success") {
 			return paymentRequestSuccessEvent(event.data, event);
 		}
 
+		// Paystack documents `charge.success` for completed payments. It has no
+		// `charge.failed` webhook, so failures are left to the draft expiring.
 		if (event.event === "charge.success") {
 			const d = event.data;
 			const metaDraftId = metadataOf(d?.metadata)?.orderDraftId;
@@ -1093,7 +1468,15 @@ export const paystackPaymentProvider: PaymentProvider = {
 				typeof metaDraftId === "string" && metaDraftId
 					? metaDraftId
 					: draftIdFromReference(d?.reference ?? "");
-			if (!orderDraftId || !d.reference || !d.currency || typeof d.amount !== "number") {
+			// A renewal is a plan charge with Paystack's own reference and no
+			// draft: core records it against the subscription, not as an order.
+			const planCode = planCodeOf(d?.plan);
+			if (
+				(!orderDraftId && !planCode) ||
+				!d.reference ||
+				!d.currency ||
+				typeof d.amount !== "number"
+			) {
 				return {
 					type: "unhandled",
 					providerEventType: event.event,
@@ -1112,7 +1495,7 @@ export const paystackPaymentProvider: PaymentProvider = {
 
 			return {
 				type: "charge.succeeded",
-				orderDraftId,
+				orderDraftId: orderDraftId ?? "",
 				providerId: "paystack",
 				// The reference, not the numeric id: core passes paymentReference
 				// to getPaymentStatus, and /transaction/verify accepts only the
@@ -1135,6 +1518,7 @@ export const paystackPaymentProvider: PaymentProvider = {
 				},
 				...(displayChannel ? { channel: displayChannel } : {}),
 				...(splitSettlement ? { splitSettlement } : {}),
+				...(planCode ? { subscription: chargeSubscription(planCode, d) } : {}),
 				raw: event,
 			};
 		}
@@ -1224,12 +1608,82 @@ export const paystackPaymentProvider: PaymentProvider = {
 				};
 			}
 		}
+		const planCode = planCodeOf(data.plan, data.plan_object);
 		return {
 			status: status ?? "pending",
 			paymentReference: data.reference,
 			amount: data.amount,
 			currency: data.currency?.toUpperCase(),
 			reason: status ? data.gateway_response : `Unrecognised Paystack status: ${data.status}`,
+			...(planCode
+				? {
+						subscription: chargeSubscription(planCode, {
+							amount: data.amount,
+							currency: data.currency,
+							plan: data.plan_object ?? data.plan,
+						}),
+					}
+				: {}),
+		};
+	},
+
+	async getSubscription(
+		ctx: PaymentProviderRuntimeContext,
+		providerSubscriptionId: string,
+		credentials: PaymentProviderCredentials,
+	): Promise<ProviderSubscriptionInfo> {
+		const row = await subscriptionForPlan(
+			ctx,
+			toPaystackClient(credentials),
+			providerSubscriptionId,
+		);
+		return subscriptionInfo(providerSubscriptionId, row);
+	},
+
+	/**
+	 * Paystack has no "cancel at period end": disabling stops future charges
+	 * and the paid period stays. So this reports the subscription as active
+	 * until the end of the period already paid for, whatever mode core asks.
+	 */
+	async cancelSubscription(
+		ctx: PaymentProviderRuntimeContext,
+		input: ProviderSubscriptionActionInput & { atPeriodEnd?: boolean },
+		credentials: PaymentProviderCredentials,
+	): Promise<ProviderSubscriptionInfo> {
+		const client = toPaystackClient(credentials);
+		const row = await subscriptionAction(
+			ctx,
+			client,
+			input.providerSubscriptionId,
+			"disable",
+			input,
+		);
+		const paidUntil = isoDate(row.next_payment_date);
+		return {
+			...subscriptionInfo(input.providerSubscriptionId, row),
+			status: "active",
+			cancelAtPeriodEnd: true,
+			...(paidUntil ? { currentPeriodEnd: paidUntil } : {}),
+		};
+	},
+
+	async resumeSubscription(
+		ctx: PaymentProviderRuntimeContext,
+		input: ProviderSubscriptionActionInput,
+		credentials: PaymentProviderCredentials,
+	): Promise<ProviderSubscriptionInfo> {
+		const client = toPaystackClient(credentials);
+		const row = await subscriptionAction(
+			ctx,
+			client,
+			input.providerSubscriptionId,
+			"enable",
+			input,
+		);
+		return {
+			...subscriptionInfo(input.providerSubscriptionId, row),
+			status: "active",
+			cancelAtPeriodEnd: false,
 		};
 	},
 
