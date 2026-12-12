@@ -48,7 +48,7 @@ import { sendReviewRequest } from "../emails";
 import { normalizeProductFields } from "../products/normalize";
 import { recomputeSummary } from "../reviews/moderate";
 import { moderateReview } from "../reviews/moderate";
-import { cancel, pause, resume } from "../subscriptions/lifecycle";
+import { cancel, pause, providerCanResume, resume } from "../subscriptions/lifecycle";
 import type { StripeClientOptions } from "../stripe/client";
 import { call as stripeCall } from "../stripe/client";
 import { startOnboarding } from "../vendors/onboarding";
@@ -65,6 +65,7 @@ import { normalizeCurrencyList } from "../data/currencies";
 import {
 	type PaymentProvider,
 	getPaymentProvider,
+	isSubscriptionActionRefusedError,
 	listPaymentProviders,
 	loadPaymentProviderCredentials,
 	providerCheckoutStyles,
@@ -213,6 +214,16 @@ const VENDOR_PAYOUT_SETTINGS_KEYS: ReadonlySet<string> = new Set<string>([
 	"connectPlatformFeePercent",
 ]);
 
+/**
+ * Turning counter sales on, how soon the counter closes and the email a
+ * walk-in sale gives the provider: admin-only.
+ */
+const COUNTER_SETTINGS_KEYS: ReadonlySet<string> = new Set<string>([
+	"counterSalesEnabled",
+	"counterIdleMinutes",
+	"storeEmail",
+]);
+
 // ────────────────────────────────────────────────────────────────────────────
 // Settings — GET/POST with secret masking (validation lives in settings/schema)
 // ────────────────────────────────────────────────────────────────────────────
@@ -321,6 +332,7 @@ async function queryOrders(ctx: PluginContext, req: Request): Promise<Response> 
 	const status = url.searchParams.get("status");
 	const paymentStatus = url.searchParams.get("paymentStatus");
 	const currency = url.searchParams.get("currency");
+	const channel = url.searchParams.get("channel");
 	const email = url.searchParams.get("email")?.trim().toLowerCase();
 	const from = url.searchParams.get("from");
 	const to = url.searchParams.get("to");
@@ -368,6 +380,9 @@ async function queryOrders(ctx: PluginContext, req: Request): Promise<Response> 
 			return dateB - dateA; // desc
 		});
 		if (currency) items = items.filter((o) => o.currency === currency);
+		// Unset channel means the online shop (orders from before counter sales).
+		if (channel === "in_person") items = items.filter((o) => o.channel === "in_person");
+		if (channel === "online") items = items.filter((o) => o.channel !== "in_person");
 		if (email) {
 			items = items.filter((o) => o.customerEmail.toLowerCase().includes(email));
 		}
@@ -667,10 +682,9 @@ async function getCustomerDetail(ctx: PluginContext, customerId: string): Promis
 	return json({
 		customer: { ...customer, id: customerId },
 		orders: orders.items.map((r) => ({ ...(r.data as Order), id: r.id })),
-		subscriptions: subs.items.map((r) => ({
-			...(r.data as Subscription),
-			id: r.id,
-		})),
+		subscriptions: subs.items.map((r) =>
+			adminSubscriptionRow({ ...(r.data as Subscription), id: r.id }),
+		),
 	});
 }
 
@@ -1187,6 +1201,43 @@ async function deleteShippingClass(ctx: PluginContext, id: string): Promise<Resp
 	return json({ ok: true });
 }
 
+/** How the admin can cancel a subscription: at period end, at once, or either. */
+type SubscriptionCancelOption = "at_period_end" | "immediate";
+
+/**
+ * A subscription as the admin sees it: the provider's label, how it can be
+ * cancelled and whether a cancelled one can be resumed. The provider's
+ * token stays on the server.
+ */
+type AdminSubscriptionRow = Omit<Subscription, "providerSubscriptionToken"> & {
+	providerLabel: string;
+	cancelOptions: SubscriptionCancelOption[];
+	canResume: boolean;
+};
+
+function adminSubscriptionRow(sub: Subscription): AdminSubscriptionRow {
+	const { providerSubscriptionToken: _token, ...row } = sub;
+	const providerId = sub.providerId ?? "stripe";
+	const provider = getPaymentProvider(providerId);
+	if (providerId === "stripe") {
+		return {
+			...row,
+			providerLabel: provider?.label ?? "Stripe",
+			cancelOptions: ["at_period_end", "immediate"],
+			canResume: true,
+		};
+	}
+	return {
+		...row,
+		providerLabel: provider?.label ?? providerId,
+		cancelOptions:
+			provider?.capabilities?.subscriptionCancel === "period_end"
+				? ["at_period_end"]
+				: ["immediate"],
+		canResume: providerCanResume(sub),
+	};
+}
+
 async function listSubscriptions(ctx: PluginContext, req: Request): Promise<Response> {
 	const url = new URL(req.url);
 	const status = url.searchParams.get("status");
@@ -1242,13 +1293,7 @@ async function listSubscriptions(ctx: PluginContext, req: Request): Promise<Resp
 			items = items.filter((s) => (emailById.get(s.customerId) ?? "").includes(email));
 		}
 		return json({
-			items: items.map((subscription) => {
-				const providerId = subscription.providerId ?? "stripe";
-				return {
-					...subscription,
-					providerLabel: getPaymentProvider(providerId)?.label ?? providerId,
-				};
-			}),
+			items: items.map(adminSubscriptionRow),
 			cursor: result.cursor,
 			hasMore: result.hasMore,
 		});
@@ -1303,6 +1348,11 @@ async function postSubscriptionAction(
 		}
 		return json({ error: `Unknown action ${action}` }, 400);
 	} catch (err) {
+		// The provider said no (already inactive, not supported): nothing
+		// broke, so tell the admin why instead of answering 500.
+		if (isSubscriptionActionRefusedError(err)) {
+			return json({ error: err.message, code: err.code }, 409);
+		}
 		return json({ error: err instanceof Error ? err.message : "Action failed" }, 500);
 	}
 }
@@ -2163,7 +2213,14 @@ async function widgetFailedSubscriptions(ctx: PluginContext): Promise<Response> 
 		subscriptions.count(where),
 		subscriptions.query({ where, limit: 5 }),
 	]);
-	return json({ count, items: result.items.map(({ data, id }) => ({ ...data, id })) });
+	// The provider's token stays on the server.
+	return json({
+		count,
+		items: result.items.map(({ data: { providerSubscriptionToken: _token, ...row }, id }) => ({
+			...row,
+			id,
+		})),
+	});
 }
 
 /**
@@ -2620,6 +2677,9 @@ export const adminApiRoutes = {
 					Object.keys(body).some((k) => VENDOR_PAYOUT_SETTINGS_KEYS.has(k))
 				) {
 					return adminOnly("Only an admin can change vendor payout settings.");
+				}
+				if (!isAdmin(routeCtx) && Object.keys(body).some((k) => COUNTER_SETTINGS_KEYS.has(k))) {
+					return adminOnly("Only an admin can change counter sale settings.");
 				}
 				const currentEnabled = await ctx.kv.get<string[]>("settings:enabledCurrencies");
 				const report = validateSettings(body, {

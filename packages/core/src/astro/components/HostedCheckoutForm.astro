@@ -43,6 +43,11 @@ export interface Props {
    * both country dropdowns start on "US".
    */
   defaultCountry?: string;
+  /**
+   * The provider's card-check amounts by currency, when it starts free
+   * trials with a card check. A cart with a trial then says so above Pay.
+   */
+  cardCheckAmounts?: Readonly<Record<string, number>>;
 }
 const {
   digitalOnly = false,
@@ -52,6 +57,7 @@ const {
   collectsDetails = true,
   onPage = false,
   defaultCountry,
+  cardCheckAmounts,
 } = Astro.props;
 const selectedCountry = (defaultCountry ?? "US").toUpperCase();
 const isStripe = providerId === "stripe";
@@ -69,6 +75,7 @@ const payHint = hasProviderChoice
 <section
   class="hc"
   data-collects-details={collectsDetails ? "1" : "0"}
+  data-card-check={cardCheckAmounts ? JSON.stringify(cardCheckAmounts) : undefined}
   data-digital-only={digitalOnly ? "1" : "0"}
   data-provider-id={providerId}
   data-provider-label={providerLabel}
@@ -183,6 +190,7 @@ const payHint = hasProviderChoice
         ))}
       </fieldset>
     )}
+    <p id="hc-trial-note" class="hc-trial-note" hidden></p>
     <p id="hc-pay-error" class="hc-error" role="alert"></p>
     <button id="hc-pay-btn" type="button" class="btn-primary hc-submit" disabled={!digitalOnly}>
       <span class="hc-lock" aria-hidden="true">🔒</span>
@@ -193,6 +201,7 @@ const payHint = hasProviderChoice
 
 <style>
   .hc-provider-choices { margin-block: 1rem; }
+  .hc-trial-note { margin: 0 0 .75rem; font-size: .9rem; line-height: 1.45; }
   .hc-provider-choice {
     display: flex;
     gap: 0.5rem;
@@ -469,18 +478,54 @@ const payHint = hasProviderChoice
   // collapse to the one-step Pay layout. We debounce this on an
   // outstanding `digitalOnly` hint to skip the roundtrip when the
   // Astro prop already set things up correctly.
+  // A free trial on a provider that starts trials with a card check: say
+  // what the shopper pays now and when the first real payment is.
+  const cardCheckAmounts = (() => {
+    try {
+      return JSON.parse(hcRoot?.dataset.cardCheck ?? "null") as Record<string, number> | null;
+    } catch {
+      return null;
+    }
+  })();
+  function showTrialNote(cart: {
+    currency?: string;
+    total?: { amount: number; currency: string };
+    items?: Array<{ subscriptionConfig?: { trialDays?: number } }>;
+  }): void {
+    const note = document.getElementById("hc-trial-note");
+    const currency = cart.currency ?? cart.total?.currency;
+    const check = currency ? cardCheckAmounts?.[currency] : undefined;
+    const trialDays = Math.max(0, ...(cart.items ?? []).map((l) => l.subscriptionConfig?.trialDays ?? 0));
+    if (!note || !check || !currency || trialDays <= 0) return;
+    const money = (minor: number) =>
+      new Intl.NumberFormat(undefined, { style: "currency", currency }).format(minor / 100);
+    const firstPayment = new Date(Date.now() + trialDays * 86_400_000).toLocaleDateString(undefined, {
+      day: "numeric",
+      month: "short",
+    });
+    note.textContent =
+      `Your free trial lasts ${trialDays} days. We'll check your card with ${money(check)} and refund it straight away.` +
+      (cart.total ? ` Your first payment of ${money(cart.total.amount)} is on ${firstPayment}.` : "");
+    note.hidden = false;
+  }
+
   (async () => {
-    if (digitalOnly) return;
+    if (digitalOnly && !cardCheckAmounts) return;
     try {
       const res = await fetch(`${API}/cart`, { credentials: "include" });
       if (!res.ok) return;
       const body = (await res.json()) as {
-        cart?: { items?: Array<{ isDigital?: boolean }> };
+        cart?: {
+          currency?: string;
+          total?: { amount: number; currency: string };
+          items?: Array<{ isDigital?: boolean; subscriptionConfig?: { trialDays?: number } }>;
+        };
       };
       const items = body.cart?.items ?? [];
-      if (items.length > 0 && items.every((l) => l.isDigital === true)) {
+      if (!digitalOnly && items.length > 0 && items.every((l) => l.isDigital === true)) {
         applyDigitalOnlyLayout();
       }
+      if (body.cart) showTrialNote(body.cart);
     } catch {
       /* network error → leave default layout; nothing is broken */
     }

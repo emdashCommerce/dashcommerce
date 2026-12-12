@@ -86,7 +86,15 @@ export async function callEnvelope<T = Record<string, unknown>>(
 	}
 
 	if (!res.ok || !parsed.status) {
+		// A declined charge comes back as "Charge attempted" with the real
+		// reason in data.message (e.g. "Please use the test mobile money
+		// number…"); show that reason rather than the generic headline.
+		const dataMessage =
+			parsed.data && typeof parsed.data === "object"
+				? (parsed.data as { message?: unknown }).message
+				: undefined;
 		const msg =
+			(typeof dataMessage === "string" && dataMessage.trim() ? dataMessage.trim() : undefined) ||
 			parsed.message ||
 			(typeof parsed.data === "string" ? parsed.data : undefined) ||
 			`Paystack API error (${res.status})`;

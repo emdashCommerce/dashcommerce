@@ -19,7 +19,10 @@ import type {
 	PaymentProviderCredentials,
 	PaymentProviderRuntimeContext,
 	PaymentStatusResult,
+	ProviderSubscriptionActionInput,
+	ProviderSubscriptionInfo,
 	RefundResult,
+	StartTrialSubscriptionInput,
 	VerifyWebhookResult,
 } from "../types";
 
@@ -29,7 +32,9 @@ export type PaymentProviderConformanceGap =
 	| "formatAmountTwoDecimal"
 	| "webhookSignatures"
 	| "providerErrors"
-	| "registration";
+	| "registration"
+	| "subscriptions"
+	| "subscriptionTrials";
 
 export interface PaymentProviderConformanceHttpRequest {
 	url: string;
@@ -49,6 +54,39 @@ export interface PaymentProviderWebhookFixtures {
 	 * (Paystack's `paystack-signature` / `x-paystack-signature`).
 	 */
 	headers?: (signatureHeader: string) => Headers;
+}
+
+/** Fixtures for the subscription check; required when the provider has `capabilities.subscriptions`. */
+export interface PaymentProviderSubscriptionFixtures {
+	/** Subscription the cancel checks act on. `respond` answers its HTTP. */
+	action: ProviderSubscriptionActionInput;
+	/** Raw webhook bodies that must parse to a valid `subscription.updated`. */
+	webhookBodies?: string[];
+	/**
+	 * A checkout this provider refuses (for example two subscriptions in one
+	 * cart). `initCheckout` must throw a `CheckoutRefusedError` before any
+	 * provider HTTP call.
+	 */
+	refusedCheckoutInput?: Partial<InitCheckoutInput>;
+}
+
+/**
+ * Fixtures for the free-trial check; required when the provider declares
+ * `capabilities.subscriptionTrials: "card_check"`.
+ */
+export interface PaymentProviderSubscriptionTrialFixtures {
+	/**
+	 * Answers the trial checks' HTTP in place of `respond`. It may keep state:
+	 * the idempotency check starts the same trial twice and expects the
+	 * second call to find the subscription the first one made.
+	 */
+	respond?: (request: PaymentProviderConformanceHttpRequest) => Response | Promise<Response>;
+	/** Overrides for the trial checkout (a subscription cart with a trial is filled in). */
+	checkoutInput?: Partial<InitCheckoutInput>;
+	/** A paid card check whose card can be billed later. */
+	start: StartTrialSubscriptionInput;
+	/** A paid card check whose card can't be billed later. */
+	notPossible: StartTrialSubscriptionInput;
 }
 
 export interface PaymentProviderConformanceOptions {
@@ -90,6 +128,10 @@ export interface PaymentProviderConformanceOptions {
 	 * still runs the assertion so a later fix surfaces as a passing `it.failing`.
 	 */
 	knownGaps?: Partial<Record<PaymentProviderConformanceGap, string>>;
+	/** Subscription fixtures; see {@link PaymentProviderSubscriptionFixtures}. */
+	subscriptions?: PaymentProviderSubscriptionFixtures;
+	/** Free-trial fixtures; see {@link PaymentProviderSubscriptionTrialFixtures}. */
+	subscriptionTrials?: PaymentProviderSubscriptionTrialFixtures;
 }
 
 export interface PaymentProviderConformanceCheck {
@@ -253,8 +295,19 @@ function isNormalizedPaymentEvent(value: unknown): value is NormalizedPaymentEve
 		return isNonEmptyString(event.orderDraftId) && isNonEmptyString(event.providerEventId);
 	}
 	if (event.type === "subscription.updated") {
+		// Either id may name the subscription; a token is only usable with a ref.
+		const named =
+			isNonEmptyString(event.providerSubscriptionId) ||
+			isNonEmptyString(event.providerSubscriptionRef);
+		const optionalOk = (value: unknown) => value === undefined || isNonEmptyString(value);
 		return (
-			isNonEmptyString(event.providerSubscriptionId) && isNonEmptyString(event.providerEventId)
+			named &&
+			isNonEmptyString(event.providerEventId) &&
+			optionalOk(event.providerSubscriptionId) &&
+			optionalOk(event.providerSubscriptionRef) &&
+			optionalOk(event.providerSubscriptionToken) &&
+			(event.providerSubscriptionToken === undefined ||
+				isNonEmptyString(event.providerSubscriptionRef))
 		);
 	}
 	if (event.type === "refund.updated") {
@@ -282,6 +335,23 @@ function isRefundResult(value: unknown): value is RefundResult {
 		Number.isInteger(result.amount) &&
 		isNonEmptyString(result.currency)
 	);
+}
+
+const SUBSCRIPTION_STATUSES = new Set<string>([
+	"active",
+	"trialing",
+	"past_due",
+	"canceled",
+	"paused",
+	"unpaid",
+	"incomplete",
+	"incomplete_expired",
+] satisfies ProviderSubscriptionInfo["status"][]);
+
+function isProviderSubscriptionInfo(value: unknown): value is ProviderSubscriptionInfo {
+	if (!value || typeof value !== "object") return false;
+	const info = value as ProviderSubscriptionInfo;
+	return isNonEmptyString(info.providerSubscriptionId) && SUBSCRIPTION_STATUSES.has(info.status);
 }
 
 function isPaymentStatusResult(value: unknown): value is PaymentStatusResult {
@@ -501,6 +571,181 @@ async function runProviderErrors(options: PaymentProviderConformanceOptions): Pr
 	});
 }
 
+async function runSubscriptions(options: PaymentProviderConformanceOptions): Promise<void> {
+	await withoutNetwork(async () => {
+		const provider = options.createProvider();
+		const cancelMode = provider.capabilities?.subscriptionCancel;
+		assert(
+			cancelMode === undefined || cancelMode === "immediate" || cancelMode === "period_end",
+			`capabilities.subscriptionCancel must be "immediate" or "period_end", got ${JSON.stringify(cancelMode)}`,
+		);
+		if (!provider.capabilities?.subscriptions) return;
+
+		const fixtures = options.subscriptions;
+		assert(
+			fixtures,
+			"a provider with capabilities.subscriptions needs `subscriptions` fixtures in its conformance test",
+		);
+		const cancelSubscription = provider.cancelSubscription;
+		assert(
+			typeof cancelSubscription === "function",
+			"a provider with capabilities.subscriptions must implement cancelSubscription",
+		);
+		assert(
+			provider.resumeSubscription === undefined ||
+				typeof provider.resumeSubscription === "function",
+			"resumeSubscription, when present, must be a function (core offers Resume only then)",
+		);
+
+		for (const rawBody of fixtures.webhookBodies ?? []) {
+			const event = provider.parseWebhookEvent(rawBody);
+			assert(
+				event.type === "subscription.updated" && isNormalizedPaymentEvent(event),
+				`subscription webhook must parse to a valid subscription.updated (an id or a ref, a token only with a ref), got ${JSON.stringify(event)}`,
+			);
+		}
+
+		// Core asks for the cancel the provider declares, and shows the result.
+		const atPeriodEnd = cancelMode === "period_end";
+		const cancelled = await cancelSubscription(
+			successRuntime(options.respond),
+			{ ...fixtures.action, atPeriodEnd },
+			options.credentials,
+		);
+		assert(
+			isProviderSubscriptionInfo(cancelled),
+			`cancelSubscription must return a ProviderSubscriptionInfo, got ${JSON.stringify(cancelled)}`,
+		);
+		if (atPeriodEnd) {
+			assert(
+				cancelled.cancelAtPeriodEnd === true && cancelled.status !== "canceled",
+				`subscriptionCancel "period_end": cancelSubscription must leave the subscription running with cancelAtPeriodEnd true, got ${JSON.stringify(cancelled)}`,
+			);
+		} else {
+			assert(
+				cancelled.status === "canceled",
+				`subscriptionCancel "immediate" (the default): cancelSubscription must return status "canceled", got ${JSON.stringify(cancelled)}`,
+			);
+		}
+
+		let threw: unknown;
+		try {
+			await cancelSubscription(
+				errorRuntime(),
+				{ ...fixtures.action, atPeriodEnd },
+				options.credentials,
+			);
+		} catch (err) {
+			threw = err;
+		}
+		assert(
+			threw instanceof Error && threw.message.trim().length > 0,
+			"cancelSubscription must throw an Error with a message when the provider answers with an error",
+		);
+
+		if (fixtures.refusedCheckoutInput) {
+			let calls = 0;
+			const counting = runtimeFromFetch(async () => {
+				calls += 1;
+				throw new Error("conformance: a refused checkout must not call the provider");
+			});
+			let refused: unknown;
+			try {
+				await provider.initCheckout(
+					counting,
+					defaultCheckoutInput(fixtures.refusedCheckoutInput),
+					options.credentials,
+				);
+			} catch (err) {
+				refused = err;
+			}
+			assert(
+				(refused as { code?: unknown } | undefined)?.code === "checkout_refused",
+				`initCheckout must throw a CheckoutRefusedError for the refused checkout fixture, got ${String(refused)}`,
+			);
+			assert(calls === 0, `a refused checkout called the provider ${calls} time(s)`);
+		}
+	});
+}
+
+async function runSubscriptionTrials(options: PaymentProviderConformanceOptions): Promise<void> {
+	await withoutNetwork(async () => {
+		const provider = options.createProvider();
+		const mode = provider.capabilities?.subscriptionTrials;
+		if (mode === undefined) return;
+		assert(
+			mode === "card_check",
+			`capabilities.subscriptionTrials must be "card_check", got ${JSON.stringify(mode)}`,
+		);
+		assert(
+			provider.capabilities?.subscriptions === true,
+			"capabilities.subscriptionTrials needs capabilities.subscriptions",
+		);
+		const fixtures = options.subscriptionTrials;
+		assert(
+			fixtures,
+			'a provider with subscriptionTrials "card_check" needs `subscriptionTrials` fixtures in its conformance test',
+		);
+		const start = provider.startTrialSubscription;
+		assert(
+			typeof start === "function",
+			'a provider with subscriptionTrials "card_check" must implement startTrialSubscription',
+		);
+		const ctx = successRuntime(fixtures.respond ?? options.respond);
+
+		// Checkout charges the card check, not the first payment.
+		const input = defaultCheckoutInput({
+			mode: "subscription",
+			subscriptionTrialPeriodDays: 14,
+			lineItems: [
+				{
+					name: "Conformance subscription",
+					amount: TWO_DECIMAL_MINOR,
+					currency: (fixtures.checkoutInput?.currency ?? "KES").toUpperCase(),
+					quantity: 1,
+					recurring: { interval: "month", intervalCount: 1 },
+				},
+			],
+			...fixtures.checkoutInput,
+		});
+		const checkout = await provider.initCheckout(ctx, input, options.credentials);
+		const amount = checkout.cardCheck?.amount;
+		assert(
+			Number.isSafeInteger(amount) && (amount as number) > 0,
+			`initCheckout on a trial cart must return cardCheck with a positive integer amount, got ${JSON.stringify(checkout.cardCheck)}`,
+		);
+		const declared = provider.cardCheckAmounts?.[input.currency];
+		assert(
+			declared === undefined || declared === amount,
+			`cardCheckAmounts.${input.currency} (${declared}) must match the card check initCheckout charges (${amount})`,
+		);
+
+		// A retry after a lost reply must not make a second subscription.
+		const first = await start(ctx, fixtures.start, options.credentials);
+		const again = await start(ctx, fixtures.start, options.credentials);
+		assert(
+			isProviderSubscriptionInfo(first) && isProviderSubscriptionInfo(again),
+			`startTrialSubscription must return a ProviderSubscriptionInfo, got ${JSON.stringify(first)}`,
+		);
+		assert(
+			first.providerSubscriptionId === again.providerSubscriptionId &&
+				first.providerSubscriptionRef === again.providerSubscriptionRef,
+			`startTrialSubscription must be idempotent: the same payment gave ${JSON.stringify(first)} then ${JSON.stringify(again)}`,
+		);
+
+		let threw: unknown;
+		try {
+			await start(ctx, fixtures.notPossible, options.credentials);
+		} catch (err) {
+			threw = err;
+		}
+		assert(
+			(threw as { code?: unknown } | undefined)?.code === "trial_not_possible",
+			`startTrialSubscription must throw a TrialNotPossibleError when the card can't be billed later, got ${String(threw)}`,
+		);
+	});
+}
+
 function runRegistration(options: PaymentProviderConformanceOptions): void {
 	const provider = options.createProvider();
 	options.registry.register(provider);
@@ -567,6 +812,18 @@ export function paymentProviderConformanceChecks(
 			run: async () => {
 				runRegistration(options);
 			},
+		},
+		{
+			id: "subscriptions",
+			name: "subscription events, cancel and checkout refusals follow the contract",
+			gap: gaps.subscriptions,
+			run: () => runSubscriptions(options),
+		},
+		{
+			id: "subscriptionTrials",
+			name: "card-check free trials follow the contract",
+			gap: gaps.subscriptionTrials,
+			run: () => runSubscriptionTrials(options),
 		},
 	];
 }
