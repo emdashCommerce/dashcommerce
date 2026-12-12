@@ -45,6 +45,10 @@ const EDITOR_ROUTES = [
 	"admin/widgets/failed-subscriptions",
 	"admin/settings",
 	"admin/settings/validate",
+	"admin/counter/setup",
+	"admin/counter/products",
+	"admin/counter/sale",
+	"admin/counter/status",
 ];
 
 /** Admin-only throughout: no permission, so EmDash's `plugins:manage` default applies. */
