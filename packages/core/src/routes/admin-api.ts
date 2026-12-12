@@ -65,6 +65,7 @@ import { normalizeCurrencyList } from "../data/currencies";
 import {
 	type PaymentProvider,
 	getPaymentProvider,
+	isSubscriptionActionRefusedError,
 	listPaymentProviders,
 	loadPaymentProviderCredentials,
 	providerCheckoutStyles,
@@ -681,10 +682,9 @@ async function getCustomerDetail(ctx: PluginContext, customerId: string): Promis
 	return json({
 		customer: { ...customer, id: customerId },
 		orders: orders.items.map((r) => ({ ...(r.data as Order), id: r.id })),
-		subscriptions: subs.items.map((r) => ({
-			...(r.data as Subscription),
-			id: r.id,
-		})),
+		subscriptions: subs.items.map((r) =>
+			adminSubscriptionRow({ ...(r.data as Subscription), id: r.id }),
+		),
 	});
 }
 
@@ -1201,6 +1201,39 @@ async function deleteShippingClass(ctx: PluginContext, id: string): Promise<Resp
 	return json({ ok: true });
 }
 
+/** How the admin can cancel a subscription: at period end, at once, or either. */
+type SubscriptionCancelOption = "at_period_end" | "immediate";
+
+/**
+ * A subscription as the admin sees it: the provider's label and how it can
+ * be cancelled. The provider's token stays on the server.
+ */
+type AdminSubscriptionRow = Omit<Subscription, "providerSubscriptionToken"> & {
+	providerLabel: string;
+	cancelOptions: SubscriptionCancelOption[];
+};
+
+function adminSubscriptionRow(sub: Subscription): AdminSubscriptionRow {
+	const { providerSubscriptionToken: _token, ...row } = sub;
+	const providerId = sub.providerId ?? "stripe";
+	const provider = getPaymentProvider(providerId);
+	if (providerId === "stripe") {
+		return {
+			...row,
+			providerLabel: provider?.label ?? "Stripe",
+			cancelOptions: ["at_period_end", "immediate"],
+		};
+	}
+	return {
+		...row,
+		providerLabel: provider?.label ?? providerId,
+		cancelOptions:
+			provider?.capabilities?.subscriptionCancel === "period_end"
+				? ["at_period_end"]
+				: ["immediate"],
+	};
+}
+
 async function listSubscriptions(ctx: PluginContext, req: Request): Promise<Response> {
 	const url = new URL(req.url);
 	const status = url.searchParams.get("status");
@@ -1256,13 +1289,7 @@ async function listSubscriptions(ctx: PluginContext, req: Request): Promise<Resp
 			items = items.filter((s) => (emailById.get(s.customerId) ?? "").includes(email));
 		}
 		return json({
-			items: items.map((subscription) => {
-				const providerId = subscription.providerId ?? "stripe";
-				return {
-					...subscription,
-					providerLabel: getPaymentProvider(providerId)?.label ?? providerId,
-				};
-			}),
+			items: items.map(adminSubscriptionRow),
 			cursor: result.cursor,
 			hasMore: result.hasMore,
 		});
@@ -1317,6 +1344,11 @@ async function postSubscriptionAction(
 		}
 		return json({ error: `Unknown action ${action}` }, 400);
 	} catch (err) {
+		// The provider said no (already inactive, not supported): nothing
+		// broke, so tell the admin why instead of answering 500.
+		if (isSubscriptionActionRefusedError(err)) {
+			return json({ error: err.message, code: err.code }, 409);
+		}
 		return json({ error: err instanceof Error ? err.message : "Action failed" }, 500);
 	}
 }
@@ -2177,7 +2209,14 @@ async function widgetFailedSubscriptions(ctx: PluginContext): Promise<Response> 
 		subscriptions.count(where),
 		subscriptions.query({ where, limit: 5 }),
 	]);
-	return json({ count, items: result.items.map(({ data, id }) => ({ ...data, id })) });
+	// The provider's token stays on the server.
+	return json({
+		count,
+		items: result.items.map(({ data: { providerSubscriptionToken: _token, ...row }, id }) => ({
+			...row,
+			id,
+		})),
+	});
 }
 
 /**

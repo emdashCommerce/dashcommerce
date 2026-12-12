@@ -68,9 +68,12 @@ import {
 import { handleInvoicePaymentFailed } from "../subscriptions/dunning";
 import {
 	addSubscriptionInterval,
+	applyPendingProviderSubscriptionEvents,
+	applyProviderSubscriptionEvent,
 	findProviderSubscription,
+	findSubscriptionForEvent,
+	holdProviderSubscriptionEvent,
 	recordProviderSubscriptionInvoice,
-	updateProviderSubscription,
 	upsertProviderSubscription,
 } from "../subscriptions/provider";
 import type { CartState, StripeEventRecord } from "../types";
@@ -1059,6 +1062,8 @@ async function linkProviderOrderSubscription(
 				// The provider's plan amount; the first payment otherwise.
 				renewalAmount: subscription.amount ?? order.total.amount,
 			}));
+		// Subscription events that came before this first payment.
+		await applyPendingProviderSubscriptionEvents(ctx, local);
 		const store = ordersStore(ctx);
 		const latest = await store.get(order.id);
 		if (!latest) throw new Error(`Order ${order.id} is missing`);
@@ -1513,38 +1518,18 @@ export const webhookRoutes = {
 								{ status: 400, headers: { "Content-Type": "application/json" } },
 							);
 						}
-						const sub = await findProviderSubscription(
-							ctx,
-							provider.id,
-							normalized.providerSubscriptionId,
-						);
+						const sub = await findSubscriptionForEvent(ctx, normalized);
 						if (!sub) {
-							return new Response(JSON.stringify({ received: true, orphan: true }), {
-								status: 200,
-								headers: { "Content-Type": "application/json" },
-							});
+							// Kept for when the first payment creates it; still 200,
+							// as the subscription may be another app's.
+							const held = await holdProviderSubscriptionEvent(ctx, normalized);
+							return new Response(
+								JSON.stringify({ received: true, orphan: true, ...(held ? { held } : {}) }),
+								{ status: 200, headers: { "Content-Type": "application/json" } },
+							);
 						}
 						try {
-							await updateProviderSubscription(ctx, sub.id, (current) => {
-								if (current.status === "canceled") return;
-								return {
-									...current,
-									status: normalized.status,
-									...(normalized.currentPeriodStart
-										? { currentPeriodStart: normalized.currentPeriodStart }
-										: {}),
-									...(normalized.currentPeriodEnd
-										? { currentPeriodEnd: normalized.currentPeriodEnd }
-										: {}),
-									...(normalized.cancelAtPeriodEnd !== undefined
-										? { cancelAtPeriodEnd: normalized.cancelAtPeriodEnd }
-										: {}),
-									...(normalized.status === "canceled"
-										? { canceledAt: normalized.canceledAt ?? new Date().toISOString() }
-										: {}),
-									updatedAt: new Date().toISOString(),
-								};
-							});
+							await applyProviderSubscriptionEvent(ctx, sub, normalized);
 						} catch (err) {
 							throw new RetryableWebhookError(`Could not update subscription ${sub.id}`, {
 								cause: err,

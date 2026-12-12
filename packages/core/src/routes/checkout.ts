@@ -26,6 +26,7 @@ import {
 	type InitCheckoutInput,
 	type PaymentProviderSplitAllocation,
 	getPaymentProvider,
+	isCheckoutRefusedError,
 	isCurrencyNotSupportedError,
 	isSplitNotPossibleError,
 	loadPaymentProviderCredentials,
@@ -1029,6 +1030,12 @@ export const checkoutRoutes = {
 					creds,
 				);
 			} catch (err) {
+				if (isCheckoutRefusedError(err)) {
+					return new Response(JSON.stringify({ error: err.message, code: "checkout_refused" }), {
+						status: 409,
+						headers: { "Content-Type": "application/json" },
+					});
+				}
 				if (isSplitNotPossibleError(err)) {
 					ctx.log.warn("Payment provider could not send the vendor split", {
 						providerId: provider.id,

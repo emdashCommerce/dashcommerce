@@ -524,6 +524,18 @@ export interface Subscription {
 	 * `stripeSubscriptionId` so two providers cannot collide on a numeric id.
 	 */
 	providerSubscriptionId?: string;
+	/**
+	 * The provider's own id for the subscription, when it differs from
+	 * `providerSubscriptionId` (Paystack: the `SUB_…` code; core stores the
+	 * plan code as the id).
+	 */
+	providerSubscriptionRef?: string;
+	/**
+	 * A token the provider needs, with the ref, to change the subscription
+	 * (Paystack: the `email_token`). Server-side only: admin and storefront
+	 * responses leave it out.
+	 */
+	providerSubscriptionToken?: string;
 	customerId: string;
 	productId: string;
 	variantId?: string;
