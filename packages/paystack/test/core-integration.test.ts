@@ -1405,7 +1405,7 @@ describe("@dashcommerce/paystack subscriptions through core", () => {
 		);
 	});
 
-	it("cancels and resumes from the admin with the subscription's code and email token", async () => {
+	it("cancels from the admin with the subscription's code and email token, and offers no resume", async () => {
 		const { paystack, ctx, getCol } = await subscribed("sess_sub_cancel");
 		const sub = Array.from(getCol("subscriptions").values())[0] as { id: string };
 		const paystackSub = paystack.subscriptions[0];
@@ -1436,17 +1436,12 @@ describe("@dashcommerce/paystack subscriptions through core", () => {
 			currentPeriodEnd: paystackSub.next_payment_date,
 		});
 
+		// Paystack can't re-enable a disabled subscription, so core refuses
+		// resume without calling Paystack.
 		const resumed = await action("resume");
-		expect(resumed.status).toBe(200);
-		expect(paystack.subscriptionCalls[1]).toEqual({
-			action: "enable",
-			code: paystackSub.subscription_code,
-			token: paystackSub.email_token,
-		});
-		expect(getCol("subscriptions").get(sub.id)).toMatchObject({
-			status: "active",
-			cancelAtPeriodEnd: false,
-		});
+		expect(resumed.status).toBe(409);
+		expect(paystack.subscriptionCalls).toHaveLength(1);
+		expect(getCol("subscriptions").get(sub.id)).toMatchObject({ cancelAtPeriodEnd: true });
 	});
 
 	it("answers 409 with Paystack's reason when Paystack refuses to cancel", async () => {
@@ -1551,7 +1546,7 @@ describe("@dashcommerce/paystack subscriptions through core", () => {
 		expect((getCol("subscriptions").get(sub.id) as { status: string }).status).toBe("past_due");
 	});
 
-	it("applies a second cancellation after a resume, and still skips a redelivery", async () => {
+	it("skips a redelivered event but applies one with a new next payment date", async () => {
 		const { paystack, ctx, getCol, planCode } = await subscribed("sess_sub_recancel");
 		const sub = Array.from(getCol("subscriptions").values())[0] as { id: string };
 		const code = paystack.subscriptions[0]?.subscription_code;
@@ -1572,20 +1567,7 @@ describe("@dashcommerce/paystack subscriptions through core", () => {
 		const again = await deliverSigned(ctx, notRenew("2026-12-27T09:00:00.000Z"));
 		expect(await again.json()).toMatchObject({ duplicate: true });
 
-		// Resumed, renewed for another month, then cancelled again.
-		const resumed = (await sandbox.routes["admin/subscriptions/action"].handler(
-			{
-				request: new Request(`http://test/admin/subscriptions/action?id=${sub.id}&action=resume`, {
-					method: "POST",
-				}),
-				input: {},
-				user: ADMIN_USER,
-			} as unknown as import("emdash").RouteContext,
-			ctx,
-		)) as Response;
-		expect(resumed.status).toBe(200);
-		expect(ending()).toBe(false);
-
+		// Same event, different payload: not a redelivery, so it's applied.
 		const second = await deliverSigned(ctx, notRenew("2027-01-27T09:00:00.000Z"));
 		expect(await second.json()).toMatchObject({ subscriptionId: sub.id });
 		expect(ending()).toBe(true);
@@ -1720,7 +1702,7 @@ describe("@dashcommerce/paystack subscriptions through core", () => {
 		// A 409 with the reason, which the checkout page shows the shopper.
 		expect(res.status).toBe(409);
 		expect(((await res.json()) as { error?: string }).error).toBe(
-			"Paystack can't bill every 2 weeks. Choose daily, weekly, monthly, every 3 or 6 months, or yearly.",
+			"This subscription can't be bought online yet: Paystack can't bill every 2 weeks. Please contact the shop.",
 		);
 		expect(paystack.getRequests()).toBe(0);
 	});

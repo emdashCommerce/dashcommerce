@@ -706,11 +706,13 @@ function planFor(input: InitCheckoutInput): { name: string; interval: string } {
 	}
 	if ((input.subscriptionTrialPeriodDays ?? 0) > 0) {
 		throw new CheckoutRefusedError(
-			"Paystack subscriptions can't start with a free trial. Remove the trial to sell this product with Paystack.",
+			"This subscription can't be bought online yet: it starts with a free trial, which Paystack doesn't support. Please contact the shop.",
 		);
 	}
 	if (input.allocations && input.allocations.length > 0) {
-		throw new CheckoutRefusedError("Paystack subscriptions can't be split between vendors.");
+		throw new CheckoutRefusedError(
+			"This subscription can't be bought online yet: it's sold by a vendor, and Paystack can't split a subscription. Please contact the shop.",
+		);
 	}
 	// Paystack charges the plan amount for the first payment too, so a first
 	// payment that differs from the renewal (a coupon discounts the first
@@ -725,7 +727,7 @@ function planFor(input: InitCheckoutInput): { name: string; interval: string } {
 	if (!paystack) {
 		const every = intervalCount === 1 ? `every ${interval}` : `every ${intervalCount} ${interval}s`;
 		throw new CheckoutRefusedError(
-			`Paystack can't bill ${every}. Choose daily, weekly, monthly, every 3 or 6 months, or yearly.`,
+			`This subscription can't be bought online yet: Paystack can't bill ${every}. Please contact the shop.`,
 		);
 	}
 	return { name: line.name, interval: paystack };
@@ -1667,25 +1669,9 @@ export const paystackPaymentProvider: PaymentProvider = {
 		};
 	},
 
-	async resumeSubscription(
-		ctx: PaymentProviderRuntimeContext,
-		input: ProviderSubscriptionActionInput,
-		credentials: PaymentProviderCredentials,
-	): Promise<ProviderSubscriptionInfo> {
-		const client = toPaystackClient(credentials);
-		const row = await subscriptionAction(
-			ctx,
-			client,
-			input.providerSubscriptionId,
-			"enable",
-			input,
-		);
-		return {
-			...subscriptionInfo(input.providerSubscriptionId, row),
-			status: "active",
-			cancelAtPeriodEnd: false,
-		};
-	},
+	// No resumeSubscription: Paystack won't re-enable a subscription once it
+	// has been disabled ("Subscription has been cancelled, and cannot be
+	// reactivated"), so core offers no Resume for Paystack subscriptions.
 
 	async refund(
 		ctx: PaymentProviderRuntimeContext,
