@@ -22,3 +22,40 @@ export async function responseErrorMessage(res: Response, fallback: string): Pro
 	if (typeof message === "string" && message.trim()) return message.trim();
 	return fallback;
 }
+
+/**
+ * A failed admin request. Keeps the HTTP status and, for structured errors
+ * (`{ "error": { "code": "…", "message": "…", … } }`), the code and the other
+ * fields, so a page can act on them: the Counter sale page tells "counter
+ * sales are off" (404) from a sale it can't start (409).
+ */
+export class AdminApiError extends Error {
+	constructor(
+		message: string,
+		readonly status: number,
+		readonly code?: string,
+		readonly details: Record<string, unknown> = {},
+	) {
+		super(message);
+		this.name = "AdminApiError";
+	}
+}
+
+/** The {@link AdminApiError} for a failed response, with its message as {@link responseErrorMessage} reads it. */
+export async function adminApiError(res: Response, fallback: string): Promise<AdminApiError> {
+	const message = await responseErrorMessage(res, fallback);
+	let error: unknown;
+	try {
+		error = ((await res.clone().json()) as { error?: unknown } | null)?.error;
+	} catch {
+		error = undefined;
+	}
+	if (!error || typeof error !== "object") return new AdminApiError(message, res.status);
+	const { code, message: _message, ...details } = error as Record<string, unknown>;
+	return new AdminApiError(
+		message,
+		res.status,
+		typeof code === "string" ? code : undefined,
+		details,
+	);
+}

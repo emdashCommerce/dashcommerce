@@ -12,7 +12,7 @@
 import type { PluginContext } from "emdash";
 import { taxRows } from "../astro/tax-rows";
 import type { Order, OrderItem } from "../types";
-import { formatMoney, greet } from "./format";
+import { formatMoney, greetAddress } from "./format";
 import { escapeHtml, renderHtml } from "./layout";
 
 interface ReceiptDownload {
@@ -40,7 +40,7 @@ export function composeOrderReceipt(input: ComposeReceiptInput): ComposedEmail {
 	const subject = `Your order ${order.orderNumber} from ${siteName}`;
 
 	const textLines = [
-		greet(order.billingAddress.firstName),
+		greetAddress(order.billingAddress),
 		"",
 		"Thanks for your order. Payment received — we'll email again when it ships.",
 		"",
@@ -115,7 +115,7 @@ export function composeOrderReceipt(input: ComposeReceiptInput): ComposedEmail {
 
 	const body = `
 	<h1>Order ${escapeHtml(order.orderNumber)} confirmed</h1>
-	<p>${escapeHtml(greet(order.billingAddress.firstName))}</p>
+	<p>${escapeHtml(greetAddress(order.billingAddress))}</p>
 	<p>Thanks for your order. Your payment of <strong>${escapeHtml(formatMoney(order.total))}</strong> has been received — we'll email again when it ships.</p>
 
 	<h2>Items</h2>

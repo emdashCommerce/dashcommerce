@@ -147,6 +147,7 @@ export function OrderDetailPage() {
 			<BackToOrdersLink />
 			<OrderHeader order={order} canMarkRefunded={canRefund !== false} onChanged={reload} />
 			<ItemsCard items={items} />
+			<FreeTrialCard order={order} />
 			<SplitSettlementCard order={order} />
 			{canRefund === false ? (
 				<Card title="Issue refund">
@@ -240,6 +241,8 @@ function OrderHeader({
 		alignItems: "center",
 	};
 
+	const shipTo = shipToLine(order.shippingAddress);
+
 	return (
 		<Card title={`Order ${order.orderNumber}`}>
 			<div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -254,6 +257,11 @@ function OrderHeader({
 					<span>
 						<strong>Customer:</strong> {order.customerEmail}
 					</span>
+					{order.channel === "in_person" && (
+						<span>
+							<strong>Counter sale</strong> by {soldByLabel(order)}
+						</span>
+					)}
 					<span>
 						<strong>Total:</strong> <MoneyDisplay value={order.total} />
 					</span>
@@ -265,10 +273,11 @@ function OrderHeader({
 						<MoneyDisplay value={order.refundedTotal} />
 					</span>
 				</div>
-				<div style={{ fontSize: 13, color: T.text }}>
-					<strong>Ship to:</strong>{" "}
-					{`${order.shippingAddress.line1}, ${order.shippingAddress.city}, ${order.shippingAddress.country}`}
-				</div>
+				{shipTo && (
+					<div style={{ fontSize: 13, color: T.text }}>
+						<strong>Ship to:</strong> {shipTo}
+					</div>
+				)}
 				{targets.length > 0 && (
 					<div style={{ ...rowStyle, marginTop: 4 }}>
 						<span style={{ fontSize: 13, color: T.text }}>Move to:</span>
@@ -333,6 +342,71 @@ function ItemsCard({ items }: { items: OrderItem[] }) {
 						},
 					]}
 				/>
+			)}
+		</Card>
+	);
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+// Free trial (card check)
+// ────────────────────────────────────────────────────────────────────────────
+
+/** The subset of a card-check trial's record (subscriptions/card-check) shown here. */
+interface CardCheckView {
+	reference: string;
+	amount: number;
+	currency: string;
+	trialEndsAt: string;
+	subscription: "pending" | "started" | "not_possible" | "failed";
+	refund: "pending" | "requested" | "succeeded" | "failed";
+	lastError?: string;
+}
+
+const CARD_CHECK_REFUND_LABEL: Record<CardCheckView["refund"], string> = {
+	pending: "Not refunded yet; DashCommerce will retry",
+	requested: "Refund requested",
+	succeeded: "Refunded",
+	failed: "Not refunded",
+};
+
+function FreeTrialCard({ order }: { order: Order }) {
+	const check = order.metadata?.cardCheck as CardCheckView | undefined;
+	if (!check || typeof check !== "object") return null;
+	const amount = { amount: check.amount, currency: check.currency } as Order["total"];
+	return (
+		<Card title="Free trial">
+			<p style={{ marginTop: 0 }}>
+				Trial until {new Date(check.trialEndsAt).toLocaleDateString()}. The customer's card
+				was checked with <MoneyDisplay value={amount} /> (reference {check.reference}), which
+				is refunded and not counted as a payment.
+			</p>
+			<p>
+				<strong>Card check:</strong> {CARD_CHECK_REFUND_LABEL[check.refund]}
+			</p>
+			{check.refund === "failed" && (
+				<Alert type="error" title="Card check not refunded">
+					Refund <MoneyDisplay value={amount} /> for reference {check.reference} from your
+					payment provider's dashboard.
+				</Alert>
+			)}
+			{check.subscription === "pending" && (
+				<Alert type="warning" title="Trial not started yet">
+					The payment provider hasn't set up the subscription yet. DashCommerce retries for
+					three days.{check.lastError ? ` Last error: ${check.lastError}` : ""}
+				</Alert>
+			)}
+			{check.subscription === "failed" && (
+				<Alert type="error" title="Trial not started">
+					The payment provider never set up the subscription, so the customer won't be
+					billed. The card check was refunded unless shown otherwise above. Contact the
+					customer.
+				</Alert>
+			)}
+			{check.subscription === "not_possible" && (
+				<Alert type="warning" title="Trial could not start">
+					The customer's card can't be charged again, so no subscription was made and the
+					order was cancelled.
+				</Alert>
 			)}
 		</Card>
 	);
@@ -632,4 +706,23 @@ function RefundHistoryCard({ refunds }: { refunds: Refund[] }) {
 			)}
 		</Card>
 	);
+}
+
+/** Who made a counter sale: their stored name or email, never a raw user id. */
+export function soldByLabel(order: Pick<Order, "soldByName">): string {
+	return order.soldByName?.trim() || "a staff member";
+}
+
+/**
+ * The "Ship to" line, or null when the order has no street or town (a
+ * counter sale stores only the shop's country).
+ */
+export function shipToLine(
+	address: Pick<Order["shippingAddress"], "line1" | "city" | "country"> | undefined,
+): string | null {
+	if (!address) return null;
+	const line1 = address.line1?.trim() ?? "";
+	const city = address.city?.trim() ?? "";
+	if (!line1 && !city) return null;
+	return [line1, city, address.country].filter((part) => part && part.trim() !== "").join(", ");
 }

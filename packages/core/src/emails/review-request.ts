@@ -12,7 +12,7 @@
 
 import type { PluginContext } from "emdash";
 import type { Order, OrderItem } from "../types";
-import { greet } from "./format";
+import { greetAddress } from "./format";
 import { escapeHtml, renderHtml } from "./layout";
 import type { ComposedEmail } from "./receipt";
 
@@ -35,7 +35,7 @@ export function composeReviewRequest(
 	const subject = `How was your order from ${siteName}?`;
 
 	const text = [
-		greet(order.billingAddress.firstName),
+		greetAddress(order.billingAddress),
 		"",
 		"Thanks again for your recent order. If you have a minute, we'd love to hear what you thought.",
 		"",
@@ -56,7 +56,7 @@ export function composeReviewRequest(
 
 	const body = `
 	<h1>How did we do?</h1>
-	<p>${escapeHtml(greet(order.billingAddress.firstName))}</p>
+	<p>${escapeHtml(greetAddress(order.billingAddress))}</p>
 	<p>Thanks again for your recent order. If you have a minute, we'd love to hear your thoughts.</p>
 	<ul style="margin:12px 0 18px 20px; padding:0; color:#3f3f46; font-size:14px; line-height:1.6;">${listHtml}</ul>
 	${reviewCtaUrl ? `<p><a class="btn" href="${escapeHtml(reviewCtaUrl)}">Leave a review</a></p>` : ""}
