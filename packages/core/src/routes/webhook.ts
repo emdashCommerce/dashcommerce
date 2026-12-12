@@ -33,10 +33,12 @@ import { money } from "../money";
 import {
 	createOrderFromPaymentIntent,
 	findOrderByPaymentIntent,
+	isOrderCreationInProgress,
 	loadOrderItems,
 } from "../orders/create";
 import { applyProviderRefundUpdate, recordRefundFromWebhook } from "../orders/refund";
 import {
+	type HostedCheckoutPaymentEvidence,
 	type NormalizedPaymentEvent,
 	type PaymentProvider,
 	type PaymentProviderAddress,
@@ -991,6 +993,28 @@ async function recordProviderSplitSettlement(
 	});
 }
 
+/**
+ * An order the return check created has no provider split yet (the status
+ * lookup doesn't report one). The webhook that follows does, so record it
+ * there; a duplicate is still answered as one.
+ */
+async function recordLateSplitSettlement(
+	ctx: PluginContext,
+	order: Order,
+	event: Extract<NormalizedPaymentEvent, { type: "charge.succeeded" }>,
+): Promise<void> {
+	if (!event.splitSettlement || order.providerSplits || order.providerId !== event.providerId) return;
+	try {
+		await recordProviderSplitSettlement(ctx, order, event);
+	} catch (err) {
+		ctx.log.warn("Could not record the provider split settlement", {
+			orderId: order.id,
+			providerId: event.providerId,
+			error: err instanceof Error ? err.message : String(err),
+		});
+	}
+}
+
 async function linkProviderOrderSubscription(
 	ctx: PluginContext,
 	order: Order,
@@ -1055,6 +1079,38 @@ function duplicateChargeResponse(): Response {
 	return Response.json({ received: true, duplicate: true });
 }
 
+/**
+ * Settle a hosted payment that the thank-you page confirmed with the
+ * provider through {@link verifyHostedCheckoutPayment}. It runs the
+ * webhook's own charge handler, so the order, stock, emails and
+ * subscription link match a webhook delivery. A webhook that arrives
+ * later is answered as a duplicate.
+ */
+export async function settleVerifiedHostedPayment(
+	ctx: PluginContext,
+	payment: HostedCheckoutPaymentEvidence & { paymentReference: string },
+	customerEmail: string | undefined,
+): Promise<Response> {
+	try {
+		return await handleNormalizedChargeSucceeded(ctx, {
+			type: "charge.succeeded",
+			orderDraftId: payment.draftId,
+			providerId: payment.providerId,
+			providerEventId: `return:${payment.paymentReference}`,
+			checkoutReference: payment.checkoutReference,
+			paymentReference: payment.paymentReference,
+			amount: payment.amountMinor,
+			currency: payment.currency,
+			customer: { email: customerEmail ?? "" },
+			raw: { source: "hosted-return" },
+		});
+	} catch (err) {
+		// The webhook is creating this order right now; the next poll finds it.
+		if (isOrderCreationInProgress(err)) return duplicateChargeResponse();
+		throw err;
+	}
+}
+
 async function handleNormalizedChargeSucceeded(
 	ctx: PluginContext,
 	event: Extract<NormalizedPaymentEvent, { type: "charge.succeeded" }>,
@@ -1066,6 +1122,7 @@ async function handleNormalizedChargeSucceeded(
 			existing.subscriptionIds?.length ||
 			!(await loadOrderItems(ctx, existing.id)).some((item) => item.subscriptionConfig))
 	) {
+		await recordLateSplitSettlement(ctx, existing, event);
 		return duplicateChargeResponse();
 	}
 
@@ -1519,6 +1576,21 @@ export const webhookRoutes = {
 						{ status: 200, headers: { "Content-Type": "application/json" } },
 					);
 				} catch (err) {
+					if (isOrderCreationInProgress(err)) {
+						// The thank-you page's return check is creating this order right
+						// now. Ask the provider to retry: by then the order exists and the
+						// retry is answered as a duplicate. If that check fails, the retry
+						// creates the order.
+						await releaseEventRecord(ctx, dedupRowId, new RetryableWebhookError(err.message));
+						ctx.log.info("Another caller is creating this order; asking the provider to retry", {
+							providerId: provider.id,
+							paymentReference: err.paymentReference,
+						});
+						return new Response(JSON.stringify({ error: err.message, retry: true }), {
+							status: 409,
+							headers: { "Content-Type": "application/json" },
+						});
+					}
 					await releaseEventRecord(ctx, dedupRowId, err);
 					ctx.log.error("Webhook handler error", {
 						providerId: provider.id,
