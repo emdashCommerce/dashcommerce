@@ -288,7 +288,16 @@ const payHint = hasProviderChoice
 </style>
 
 <script>
-  import type { OnPageCheckoutClient } from "../../payment-provider/types";
+  type OnPageCheckoutClient = {
+    open(
+      client: Record<string, string>,
+      callbacks: {
+        onFinished(): void;
+        onClosed(): void;
+        onError(message: string): void;
+      },
+    ): void;
+  };
   type Money = { amount: number; currency: string };
   type CartState = {
     sessionId: string;

@@ -16,6 +16,7 @@
     "lint": "biome lint .",
     "postinstall": "bun run --cwd packages/core build",
     "changeset": "changeset",
+    "pack:check": "bun scripts/check-packed-imports.ts",
     "release": "bun run --filter '*' build && changeset publish"
   },
   "devDependencies": {
