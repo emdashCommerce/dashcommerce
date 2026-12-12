@@ -3,6 +3,8 @@ import node from "@astrojs/node";
 import react from "@astrojs/react";
 import sitemap from "@astrojs/sitemap";
 import { dashcommerce } from "@dashcommerce/core";
+import { mailer } from "@dashcommerce/mailer/plugin";
+import { newsletter } from "@dashcommerce/newsletter/plugin";
 import { d1, r2, sandbox } from "@emdash-cms/cloudflare";
 import { defineConfig, envField, passthroughImageService } from "astro/config";
 import emdash, { local, s3 } from "emdash/astro";
@@ -20,11 +22,9 @@ const target = process.env.DEPLOY_TARGET === "cloudflare" ? "cloudflare" : "node
 // "dashcommerce"; install one or the other, not both), and the pages switch
 // to the storefront kit in src/lib/dashcommerce.js. See README.md,
 // "Sandboxed edition".
-const edition =
-	process.env.DASHCOMMERCE_EDITION === "sandboxed" ? "sandboxed" : "native";
+const edition = process.env.DASHCOMMERCE_EDITION === "sandboxed" ? "sandboxed" : "native";
 
-const adapter =
-	target === "cloudflare" ? cloudflare() : node({ mode: "standalone" });
+const adapter = target === "cloudflare" ? cloudflare() : node({ mode: "standalone" });
 
 const database =
 	target === "cloudflare"
@@ -135,14 +135,12 @@ export default defineConfig({
 		emdash({
 			database,
 			storage,
-			plugins: edition === "native" ? [dashcommerce()] : [],
+			plugins: [...(edition === "native" ? [dashcommerce()] : []), mailer(), newsletter()],
 			// Registry installs need a sandbox runner. On Cloudflare this is
 			// the Worker Loader runner, which needs the LOADER binding in
 			// wrangler.jsonc (paid plan); without it sandbox() returns
 			// undefined and registry installs stay off.
-			...(edition === "sandboxed" && target === "cloudflare"
-				? { sandboxRunner: sandbox() }
-				: {}),
+			...(edition === "sandboxed" && target === "cloudflare" ? { sandboxRunner: sandbox() } : {}),
 		}),
 	],
 	devToolbar: { enabled: false },

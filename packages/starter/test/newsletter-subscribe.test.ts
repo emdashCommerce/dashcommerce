@@ -94,6 +94,48 @@ describe("starter newsletter subscribe route", () => {
 		}
 	});
 
+	it("uses admin-saved settings when storage is passed", async () => {
+		const rows = new Map<string, Record<string, unknown>>([
+			[
+				"default",
+				{
+					enabled: true,
+					provider: "webhook",
+					formEndpoint: "",
+					webhookUrl: "https://hooks.example.com/admin",
+					tags: [],
+					updatedAt: "2026-01-01T00:00:00.000Z",
+				},
+			],
+		]);
+		const storage = {
+			async get(id: string) {
+				return rows.get(id) ?? null;
+			},
+		};
+		let captured = "";
+		const originalFetch = globalThis.fetch;
+		globalThis.fetch = (async (url) => {
+			captured = String(url);
+			return new Response("ok", { status: 200 });
+		}) as typeof fetch;
+		try {
+			const res = await handleNewsletterSubscribe(
+				new Request("https://shop.test/api/newsletter/subscribe", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ email: "ada@example.com" }),
+				}),
+				{},
+				{ storage },
+			);
+			expect(res.status).toBe(200);
+			expect(captured).toBe("https://hooks.example.com/admin");
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
+
 	it("validates email before calling the provider", async () => {
 		const res = await handleNewsletterSubscribe(
 			new Request("https://shop.test/api/newsletter/subscribe", {

@@ -162,6 +162,11 @@ jobs:
           bun install --frozen-lockfile
           bun add -d emdash@${{ matrix.emdash-version }} @emdash-cms/admin@${{ matrix.emdash-version }}
           bun add -d --cwd packages/core emdash@${{ matrix.emdash-version }} @emdash-cms/admin@${{ matrix.emdash-version }}
+          # Mailer/newsletter sandbox + admin entries import emdash / @emdash-cms/admin.
+          # Leave them on 1.7.1 and Vite follows that copy into the starter build,
+          # then emdash 1.7.1 asks for admin internals older admin packages lack.
+          bun add -d --cwd packages/mailer emdash@${{ matrix.emdash-version }} @emdash-cms/admin@${{ matrix.emdash-version }}
+          bun add -d --cwd packages/newsletter emdash@${{ matrix.emdash-version }} @emdash-cms/admin@${{ matrix.emdash-version }}
           bun add --cwd packages/starter emdash@${{ matrix.emdash-version }} @emdash-cms/cloudflare@${{ matrix.emdash-version }}
 
       - name: Typecheck core + create

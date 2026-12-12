@@ -81,6 +81,33 @@ createConsoleMailer();
 
 Pass `{ fetch }` into the HTTP adapters in tests. Pass `{ transport }` into SMTP to stub `sendMail`.
 
+## EmDash plugin and admin
+
+Register the plugin so store owners can pick a provider in the EmDash admin (Mailer tab):
+
+```ts
+import { mailer } from "@dashcommerce/mailer/plugin";
+
+emdash({
+  plugins: [mailer()],
+});
+```
+
+Saved API keys, tokens, and SMTP passwords are encrypted with Web Crypto AES-GCM. Set `DASHCOMMERCE_SECRET_KEY` on the server (or `EMDASH_AUTH_SECRET`, which EmDash already uses). The admin never returns raw secrets: it shows a preview such as `re_••••4x9k` and keeps the saved value if you leave the field blank.
+
+`resolveMailer(storage, env)` builds a mailer from that admin document, then env vars, then the console transport. Pass `ctx.storage` from a plugin route, or wrap it for EmDash's `ctx.email`:
+
+```ts
+import { asEmDashEmail, resolveMailer } from "@dashcommerce/mailer";
+
+const { mailer: transport } = await resolveMailer(ctx.storage, process.env, {
+  fetch: ctx.http.fetch,
+});
+const email = asEmDashEmail(transport);
+```
+
+Protected admin routes: `GET /settings`, `PUT /settings`, `POST /test` (send a test email). Editors can load settings; only Admins can save or send a test.
+
 ## License
 
 MIT

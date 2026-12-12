@@ -3,6 +3,7 @@ import {
 	GUDLETTER_FORM_MIN_DELAY_MS,
 	GudLetterConfigError,
 	createGudLetterProvider,
+	handshakeGudLetterForm,
 	normalizeGudLetterFormJsonUrl,
 	parseRetryAfterMs,
 } from "../src/providers/gudletter";
@@ -45,6 +46,22 @@ describe("parseRetryAfterMs", () => {
 
 	it("reads an HTTP-date relative to now", () => {
 		expect(parseRetryAfterMs("Thu, 01 Jan 1970 00:00:05 GMT", 0)).toBe(5000);
+	});
+});
+
+describe("handshakeGudLetterForm", () => {
+	it("GETs a token and does not POST", async () => {
+		const methods: string[] = [];
+		const result = await handshakeGudLetterForm(
+			"https://gudletter.com/f/abc",
+			async (url, init) => {
+				methods.push((init?.method ?? "GET").toUpperCase());
+				expect(String(url)).toBe("https://gudletter.com/f/abc/json");
+				return jsonRes({ token: "tok_1", fields: ["email"] });
+			},
+		);
+		expect(result).toEqual({ ok: true, fields: ["email"] });
+		expect(methods).toEqual(["GET"]);
 	});
 });
 

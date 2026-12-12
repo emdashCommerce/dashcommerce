@@ -43,8 +43,51 @@ export {
 
 export {
 	createMailerFromEnv,
+	inspectMailerEnv,
+	fromAddress,
+	detectProvider,
 	type CreateMailerFromEnvOptions,
 	type MailerEnv,
+	type MailerEnvStatus,
 } from "./env";
 
 export { signAwsRequest, type SigV4Input } from "./aws-sigv4";
+
+export {
+	encryptSecret,
+	decryptSecret,
+	maskSecret,
+	shouldPreserveSecret,
+	resolveEncryptionSecret,
+	ENCRYPTION_ENV_VARS,
+	MISSING_ENCRYPTION_KEY_MESSAGE,
+	SecretCryptoError,
+} from "./crypto";
+
+export {
+	resolveMailer,
+	fallbackConsoleMailer,
+	type MailerSource,
+	type ResolveMailerOptions,
+	type ResolvedMailer,
+} from "./resolve";
+
+export {
+	SETTINGS_COLLECTION,
+	SETTINGS_DOCUMENT_ID,
+	MAILER_PROVIDERS,
+	SECRET_FIELDS,
+	loadStoredSettings,
+	saveStoredSettings,
+	applySettingsPatch,
+	toPublicSettings,
+	formatFromAddress,
+	parseFromAddress,
+	type MailerStorage,
+	type StoredMailerSettings,
+	type PublicMailerSettings,
+	type MailerSettingsPatch,
+	type SecretPreview,
+} from "./settings";
+
+export { mailer, MAILER_PLUGIN_ID, MAILER_VERSION, type MailerPluginOptions } from "./plugin";

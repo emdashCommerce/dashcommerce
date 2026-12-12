@@ -182,7 +182,7 @@ const flashOk = newsletterFlash === "subscribed" || newsletterFlash === "pending
       </form>
       {import.meta.env.DEV && !newsletterReady && (
         <p class="newsletter-hint">
-          Set GUDLETTER_FORM_ENDPOINT or NEWSLETTER_WEBHOOK_URL to collect signups. Until then the form answers with a setup message instead of a 500.
+          Open Newsletter in the EmDash admin, or set GUDLETTER_FORM_ENDPOINT / NEWSLETTER_WEBHOOK_URL. Until then the form answers with a setup message instead of a 500.
         </p>
       )}
     </div>

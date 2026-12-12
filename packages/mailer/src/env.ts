@@ -45,11 +45,11 @@ function trim(value: string | undefined): string | undefined {
 	return next ? next : undefined;
 }
 
-function fromAddress(env: MailerEnv): string | undefined {
+export function fromAddress(env: MailerEnv): string | undefined {
 	return trim(env.MAIL_FROM) ?? trim(env.EMAIL_FROM) ?? trim(env.MAILER_FROM);
 }
 
-function detectProvider(env: MailerEnv): MailerProviderId | undefined {
+export function detectProvider(env: MailerEnv): MailerProviderId | undefined {
 	const explicit = trim(env.MAILER_PROVIDER)?.toLowerCase();
 	if (
 		explicit === "resend" ||
@@ -146,4 +146,36 @@ export function createMailerFromEnv(
 		}
 		throw err;
 	}
+}
+
+export interface MailerEnvStatus {
+	provider: MailerProviderId | undefined;
+	from: string | undefined;
+	hasResendKey: boolean;
+	hasPostmarkToken: boolean;
+	hasSesKeys: boolean;
+	hasSmtp: boolean;
+	configured: boolean;
+}
+
+/** What env vars would select, without constructing a mailer. */
+export function inspectMailerEnv(env: MailerEnv = {}): MailerEnvStatus {
+	const provider = detectProvider(env);
+	const from = fromAddress(env);
+	const hasResendKey = Boolean(trim(env.RESEND_API_KEY));
+	const hasPostmarkToken = Boolean(trim(env.POSTMARK_SERVER_TOKEN) || trim(env.POSTMARK_API_TOKEN));
+	const hasSesKeys = Boolean(
+		(trim(env.AWS_ACCESS_KEY_ID) || trim(env.SES_ACCESS_KEY_ID)) &&
+			(trim(env.AWS_SECRET_ACCESS_KEY) || trim(env.SES_SECRET_ACCESS_KEY)),
+	);
+	const hasSmtp = Boolean(trim(env.SMTP_URL) || trim(env.SMTP_HOST));
+	return {
+		provider,
+		from,
+		hasResendKey,
+		hasPostmarkToken,
+		hasSesKeys,
+		hasSmtp,
+		configured: Boolean(provider && provider !== "console"),
+	};
 }

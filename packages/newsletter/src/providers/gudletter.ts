@@ -346,6 +346,50 @@ async function fetchFormToken(
 	return waitMs !== undefined ? { token, waitMs } : { token };
 }
 
+/**
+ * Non-destructive GET against `/f/<id>/json`. Confirms the form issues a
+ * token without creating a subscriber.
+ */
+export async function handshakeGudLetterForm(
+	formEndpoint: string,
+	http: FetchLike = defaultFetch(),
+): Promise<{ ok: true; fields?: string[] } | { ok: false; error: string; status?: number }> {
+	const trimmed = formEndpoint.trim();
+	if (!trimmed) {
+		return { ok: false, error: "Enter a GudLetter form URL such as https://gudletter.com/f/<id>." };
+	}
+	let url: string;
+	try {
+		url = normalizeGudLetterFormJsonUrl(trimmed);
+	} catch {
+		return { ok: false, error: "Enter a GudLetter form URL such as https://gudletter.com/f/<id>." };
+	}
+	try {
+		const res = await http(url, { method: "GET", headers: { Accept: "application/json" } });
+		const body = jsonBody(await res.text());
+		if (!res.ok) {
+			return {
+				ok: false,
+				error: refusedMessage(body, `GudLetter responded with HTTP ${res.status}.`),
+				status: res.status,
+			};
+		}
+		const token = typeof body.token === "string" ? body.token.trim() : "";
+		if (!token) {
+			return { ok: false, error: "The form endpoint responded, but it did not return a token." };
+		}
+		const fields = Array.isArray(body.fields)
+			? body.fields.filter((item): item is string => typeof item === "string")
+			: undefined;
+		return fields && fields.length > 0 ? { ok: true, fields } : { ok: true };
+	} catch (err) {
+		return {
+			ok: false,
+			error: err instanceof Error ? err.message : "Could not reach the GudLetter form endpoint.",
+		};
+	}
+}
+
 function formPostInit(
 	email: string,
 	token: string,
