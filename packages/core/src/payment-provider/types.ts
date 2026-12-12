@@ -728,6 +728,13 @@ export interface PaymentProvider {
 	): Promise<ProviderSubscriptionInfo>;
 
 	/**
+	 * What a card-check free trial charges to check the card, in minor units,
+	 * by currency (see `capabilities.subscriptionTrials`). Read by the
+	 * storefront to tell the shopper before they pay.
+	 */
+	cardCheckAmounts?: Readonly<Record<string, number>>;
+
+	/**
 	 * Start the subscription for a card-check free trial (see
 	 * `capabilities.subscriptionTrials`), billing first at `trialEndsAt`.
 	 * Must be idempotent: called again for the same payment, return the

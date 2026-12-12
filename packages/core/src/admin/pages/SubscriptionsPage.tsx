@@ -279,8 +279,15 @@ export function SubscriptionsPage() {
 										}}
 									>
 										<StatusBadge status={s.status} />
+										{s.status === "trialing" && s.trialEndsAt && (
+											<span style={{ fontSize: 12, color: T.textMuted }}>
+												Trial until {new Date(s.trialEndsAt).toLocaleDateString()}
+											</span>
+										)}
 										{s.cancelAtPeriodEnd && (
-											<span style={{ fontSize: 12, color: T.warning }}>Cancels at period end</span>
+											<span style={{ fontSize: 12, color: T.warning }}>
+												{s.status === "trialing" ? "Cancels at trial end" : "Cancels at period end"}
+											</span>
 										)}
 									</div>
 								),

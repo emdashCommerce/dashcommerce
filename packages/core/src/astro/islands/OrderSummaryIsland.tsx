@@ -17,6 +17,14 @@ interface Order {
 	customerEmail: string;
 	total: Money;
 	currency: string;
+	/** A free trial started with a card check (routes/orders-public.ts). */
+	freeTrial?: {
+		cardCheck: Money;
+		refunded: boolean;
+		trialEndsAt: string;
+		started: boolean;
+		message?: string;
+	};
 }
 type PollResponse =
 	| { status: "ready"; order: Order; items: Item[] }
@@ -152,6 +160,7 @@ export default function OrderSummaryIsland({
 			<p className="dc-total">
 				<strong>Total:</strong> {formatMoney(order.total)}
 			</p>
+			{order.freeTrial && <FreeTrialNote trial={order.freeTrial} />}
 			<style>{`
         .dc-order-summary {
           max-width: 32rem;
@@ -171,6 +180,11 @@ export default function OrderSummaryIsland({
           border-bottom: 1px solid var(--border-mid, rgba(76, 175, 120, 0.25));
           color: var(--text, #111);
         }
+        .dc-trial {
+          margin-top: 1rem;
+          line-height: 1.5;
+          color: var(--text, #111);
+        }
         .dc-total {
           font-size: 1.2em;
           margin-top: 1rem;
@@ -178,5 +192,31 @@ export default function OrderSummaryIsland({
         }
       `}</style>
 		</section>
+	);
+}
+
+function FreeTrialNote({ trial }: { trial: NonNullable<Order["freeTrial"]> }) {
+	if (trial.message) {
+		return (
+			<p className="dc-trial" role="status">
+				{trial.message}
+			</p>
+		);
+	}
+	const ends = new Date(trial.trialEndsAt).toLocaleDateString(undefined, {
+		day: "numeric",
+		month: "long",
+		year: "numeric",
+	});
+	const check = formatMoney(trial.cardCheck);
+	return (
+		<p className="dc-trial" role="status">
+			{trial.started
+				? `Your free trial runs until ${ends}. Your first payment is taken then.`
+				: "We're still setting up your free trial. The shop will contact you if anything goes wrong."}{" "}
+			{trial.refunded
+				? `The ${check} card check has been refunded.`
+				: `The ${check} card check will be refunded.`}
+		</p>
 	);
 }
