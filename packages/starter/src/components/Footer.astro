@@ -17,6 +17,7 @@
  * to sensible defaults so the footer always renders.
  */
 import { getEmDashEntry, getMenu } from "emdash";
+import { newsletterIsConfigured } from "../lib/newsletter";
 import { getSiteMeta } from "../lib/site-meta";
 import SiteLogo from "./SiteLogo.astro";
 
@@ -81,6 +82,20 @@ const copyrightHtml = copyrightTemplate
 	.replace("{title}", meta.title);
 
 const { instagram, twitter, pinterest } = meta.social;
+
+const newsletterReady = newsletterIsConfigured();
+const newsletterFlash = Astro.url.searchParams.get("newsletter");
+const flashMessage =
+	newsletterFlash === "subscribed"
+		? "You're subscribed."
+		: newsletterFlash === "pending"
+			? "Check your inbox to confirm the subscription."
+			: newsletterFlash === "already"
+				? "You're already on the list."
+				: newsletterFlash === "error"
+					? "That email could not be subscribed. Try again."
+					: "";
+const flashOk = newsletterFlash === "subscribed" || newsletterFlash === "pending" || newsletterFlash === "already";
 ---
 
 <footer class="site-footer">
@@ -137,15 +152,39 @@ const { instagram, twitter, pinterest } = meta.social;
     <div class="footer-newsletter">
       <h3 class="footer-col-heading">{newsletterTitle}</h3>
       <p>{newsletterBody}</p>
-      <form class="newsletter-form" onsubmit="return false;">
+      <form
+        class="newsletter-form"
+        data-newsletter-form
+        action="/api/newsletter/subscribe"
+        method="POST"
+      >
         <input
           type="email"
+          name="email"
           placeholder={newsletterPlaceholder}
           aria-label="Email for newsletter"
           autocomplete="email"
+          required
         />
+        <div class="newsletter-hp" aria-hidden="true">
+          <label>
+            Leave blank
+            <input type="text" name="website" tabindex="-1" autocomplete="off" />
+          </label>
+        </div>
         <button type="submit">{newsletterCta}</button>
+        <p
+          class:list={["newsletter-status", flashOk && "is-ok", newsletterFlash === "error" && "is-error"]}
+          data-newsletter-status
+          role="status"
+          aria-live="polite"
+        >{flashMessage}</p>
       </form>
+      {import.meta.env.DEV && !newsletterReady && (
+        <p class="newsletter-hint">
+          Set GUDLETTER_FORM_ENDPOINT or NEWSLETTER_WEBHOOK_URL to collect signups. Until then the form answers with a setup message instead of a 500.
+        </p>
+      )}
     </div>
 
   </div>
@@ -275,6 +314,28 @@ const { instagram, twitter, pinterest } = meta.social;
     transition: background .2s;
   }
   .newsletter-form button:hover { background: var(--gold-light); }
+  .newsletter-form button:disabled { opacity: .6; cursor: wait; }
+  .newsletter-hp {
+    position: absolute;
+    left: -10000px;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .newsletter-status {
+    min-height: 1.2em;
+    margin: .35rem 0 0;
+    font-size: .8rem;
+    color: var(--text-muted);
+  }
+  .newsletter-status.is-ok { color: var(--gold); }
+  .newsletter-status.is-error { color: #c45c5c; }
+  .newsletter-hint {
+    margin-top: .75rem;
+    font-size: .75rem;
+    color: var(--text-subtle);
+    line-height: 1.5;
+  }
 
   .footer-bottom {
     border-top: 1px solid var(--border);
@@ -316,3 +377,40 @@ const { instagram, twitter, pinterest } = meta.social;
     .footer-bottom-row { flex-direction: column; align-items: flex-start; }
   }
 </style>
+
+<script>
+  const form = document.querySelector("[data-newsletter-form]");
+  if (form instanceof HTMLFormElement) {
+    const status = form.querySelector("[data-newsletter-status]");
+    const button = form.querySelector("button[type='submit']");
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (!(status instanceof HTMLElement) || !(button instanceof HTMLButtonElement)) return;
+      status.textContent = "";
+      status.classList.remove("is-ok", "is-error");
+      button.disabled = true;
+      try {
+        const body = new FormData(form);
+        const res = await fetch(form.action, {
+          method: "POST",
+          headers: { Accept: "application/json" },
+          body,
+        });
+        const data = (await res.json()) as { ok?: boolean; message?: string; error?: string };
+        if (data.ok) {
+          status.textContent = data.message ?? "You're subscribed.";
+          status.classList.add("is-ok");
+          form.reset();
+        } else {
+          status.textContent = data.error ?? "That email could not be subscribed. Try again.";
+          status.classList.add("is-error");
+        }
+      } catch {
+        status.textContent = "Network error. Try again in a moment.";
+        status.classList.add("is-error");
+      } finally {
+        button.disabled = false;
+      }
+    });
+  }
+</script>

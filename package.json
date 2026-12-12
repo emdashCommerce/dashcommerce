@@ -14,7 +14,7 @@
     "test": "bun run --filter '*' test",
     "format": "biome format --write .",
     "lint": "biome lint .",
-    "postinstall": "bun run --cwd packages/core build",
+    "postinstall": "bun run --cwd packages/core build && bun run --cwd packages/newsletter build && bun run --cwd packages/mailer build",
     "changeset": "changeset",
     "pack:check": "bun scripts/check-packed-imports.ts",
     "release": "bun run --filter '*' build && changeset publish"
