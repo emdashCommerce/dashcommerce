@@ -993,6 +993,28 @@ async function recordProviderSplitSettlement(
 	});
 }
 
+/**
+ * An order the return check created has no provider split yet (the status
+ * lookup doesn't report one). The webhook that follows does, so record it
+ * there; a duplicate is still answered as one.
+ */
+async function recordLateSplitSettlement(
+	ctx: PluginContext,
+	order: Order,
+	event: Extract<NormalizedPaymentEvent, { type: "charge.succeeded" }>,
+): Promise<void> {
+	if (!event.splitSettlement || order.providerSplits || order.providerId !== event.providerId) return;
+	try {
+		await recordProviderSplitSettlement(ctx, order, event);
+	} catch (err) {
+		ctx.log.warn("Could not record the provider split settlement", {
+			orderId: order.id,
+			providerId: event.providerId,
+			error: err instanceof Error ? err.message : String(err),
+		});
+	}
+}
+
 async function linkProviderOrderSubscription(
 	ctx: PluginContext,
 	order: Order,
@@ -1100,6 +1122,7 @@ async function handleNormalizedChargeSucceeded(
 			existing.subscriptionIds?.length ||
 			!(await loadOrderItems(ctx, existing.id)).some((item) => item.subscriptionConfig))
 	) {
+		await recordLateSplitSettlement(ctx, existing, event);
 		return duplicateChargeResponse();
 	}
 
