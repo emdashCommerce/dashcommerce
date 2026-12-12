@@ -63,6 +63,10 @@ interface FakePaystackOptions {
 	verifyDelayMs?: number;
 	/** Currencies the merchant's Paystack account is not enabled for. */
 	refusedCurrencies?: string[];
+	/** Whether the card's authorisation can be charged again. Defaults to true. */
+	reusable?: boolean;
+	/** Number of POST /subscription calls that fail with a 503 first. */
+	subscriptionOutages?: number;
 }
 
 /**
@@ -70,19 +74,148 @@ interface FakePaystackOptions {
  * requires the secret key on every call, and records what it charged.
  */
 function fakePaystack(options: FakePaystackOptions = {}) {
-	const transactions = new Map<string, { id: number; amount: number; currency: string }>();
+	const transactions = new Map<
+		string,
+		{
+			id: number;
+			amount: number;
+			currency: string;
+			plan?: string;
+			metadata?: unknown;
+			channels?: unknown;
+		}
+	>();
 	const refunds: Array<Record<string, unknown>> = [];
+	// Plans by code, and the subscription Paystack creates when a plan's
+	// first payment is initialised (the real API creates it once paid).
+	const plans = new Map<string, { id: number; body: Record<string, unknown> }>();
+	const subscriptions: Array<{
+		planId: number;
+		subscription_code: string;
+		email_token: string;
+		status: string;
+		amount: number;
+		next_payment_date: string;
+		createdAt: string;
+		payments_count?: number;
+		plan: { plan_code: string; interval: string; currency: string };
+	}> = [];
+	/** Bodies of POST /subscription (subscriptions created by API, with a start date). */
+	const subscriptionCreates: Array<Record<string, unknown>> = [];
+	let subscriptionOutagesLeft = options.subscriptionOutages ?? 0;
+	const subscriptionCalls: Array<{ action: string; code: unknown; token: unknown }> = [];
+	let requests = 0;
 	let nextId = 55443322;
 	let lastInit: Record<string, unknown> | null = null;
+	let lastCharge: Record<string, unknown> | null = null;
+	const paymentRequests = new Map<
+		string,
+		{
+			id: number;
+			request_code: string;
+			offline_reference: string;
+			amount: number;
+			currency: string;
+			metadata: unknown;
+			description: unknown;
+			status: string;
+			paid: boolean;
+		}
+	>();
+	const terminalEvents: Array<{ path: string; body: unknown }> = [];
+	/** Split groups created with POST /split, by code (counter sales must create none). */
+	const splits = new Map<string, Record<string, unknown>>();
 	let outagesLeft = options.verifyOutages ?? 0;
 	let verifyCalls = 0;
 
 	async function fetch(url: string, init?: RequestInit): Promise<Response> {
+		requests++;
 		const headers = new Headers(init?.headers);
 		if (headers.get("Authorization") !== `Bearer ${SECRET_KEY}`) {
 			return json({ status: false, message: "Invalid key" }, 401);
 		}
-		const { pathname } = new URL(url);
+		const { pathname, searchParams } = new URL(url);
+		if (pathname === "/plan" && init?.method !== "GET") {
+			const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+			const intervals = ["daily", "weekly", "monthly", "quarterly", "biannually", "annually"];
+			if (!intervals.includes(String(body.interval)) || !Number.isInteger(body.amount)) {
+				return json({ status: false, message: "Invalid plan" }, 400);
+			}
+			const code = `PLN_${plans.size + 1}fake`;
+			plans.set(code, { id: 9000 + plans.size, body });
+			return json({
+				status: true,
+				message: "Plan created",
+				data: { ...body, plan_code: code, id: plans.get(code)?.id },
+			});
+		}
+		if (pathname.startsWith("/plan/")) {
+			const plan = plans.get(decodeURIComponent(pathname.slice("/plan/".length)));
+			if (!plan) return json({ status: false, message: "Plan not found" }, 404);
+			return json({ status: true, message: "Plan retrieved", data: { ...plan.body, id: plan.id } });
+		}
+		if (pathname === "/subscription" && init?.method === "GET") {
+			// As the live API, the filter is the plan's numeric id, not its code.
+			const planId = Number(searchParams.get("plan"));
+			const rows = subscriptions.filter((row) => row.planId === planId);
+			return json({ status: true, message: "Subscriptions retrieved", data: rows });
+		}
+		if (pathname === "/subscription" && init?.method === "POST") {
+			const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+			subscriptionCreates.push(body);
+			if (subscriptionOutagesLeft > 0) {
+				subscriptionOutagesLeft--;
+				return json({ status: false, message: "Service unavailable" }, 503);
+			}
+			const plan = plans.get(String(body.plan));
+			if (!plan || !body.customer || !body.authorization) {
+				return json({ status: false, message: "Invalid subscription" }, 400);
+			}
+			const start = new Date(String(body.start_date));
+			if (body.start_date !== undefined && Number.isNaN(start.getTime())) {
+				return json({ status: false, message: "Invalid start date" }, 400);
+			}
+			// As the live API (checked 12 Dec 2026): "active" at once, first
+			// charge on the start date, nothing paid yet.
+			const row = {
+				planId: plan.id,
+				subscription_code: `SUB_${subscriptions.length + 1}fake`,
+				email_token: `token${subscriptions.length + 1}fake`,
+				status: "active",
+				amount: plan.body.amount as number,
+				next_payment_date: start.toISOString(),
+				createdAt: new Date().toISOString(),
+				payments_count: 0,
+				plan: {
+					plan_code: String(body.plan),
+					interval: String(plan.body.interval),
+					currency: String(plan.body.currency),
+				},
+			};
+			subscriptions.push(row);
+			return json({
+				status: true,
+				message: "Subscription successfully created",
+				data: { ...row, plan: plan.id },
+			});
+		}
+		if (pathname === "/subscription/disable" || pathname === "/subscription/enable") {
+			const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+			const action = pathname.endsWith("disable") ? "disable" : "enable";
+			subscriptionCalls.push({ action, code: body.code, token: body.token });
+			const row = subscriptions.find(
+				(r) => r.subscription_code === body.code && r.email_token === body.token,
+			);
+			if (!row) return json({ status: false, message: "Subscription not found" }, 404);
+			if (action === "disable" && row.status !== "active") {
+				return json(
+					{ status: false, message: "Subscription with code not found or already inactive" },
+					400,
+				);
+			}
+			row.status = action === "disable" ? "non-renewing" : "active";
+			return json({ status: true, message: `Subscription ${action}d successfully` });
+		}
 		if (pathname === "/transaction/initialize") {
 			const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
 			lastInit = body;
@@ -103,11 +236,33 @@ function fakePaystack(options: FakePaystackOptions = {}) {
 			if (!Number.isInteger(body.amount)) {
 				return json({ status: false, message: "Amount must be an integer in subunits" }, 400);
 			}
+			const planCode = typeof body.plan === "string" ? body.plan : undefined;
+			const plan = planCode ? plans.get(planCode) : undefined;
+			if (planCode && !plan) return json({ status: false, message: "Plan not found" }, 400);
 			transactions.set(reference, {
 				id: nextId++,
 				amount: options.chargedAmount ?? (body.amount as number),
 				currency: String(body.currency),
+				...(planCode ? { plan: planCode } : {}),
+				metadata: body.metadata,
+				channels: body.channels,
 			});
+			if (planCode && plan) {
+				subscriptions.push({
+					planId: plan.id,
+					subscription_code: `SUB_${subscriptions.length + 1}fake`,
+					email_token: `token${subscriptions.length + 1}fake`,
+					status: "active",
+					amount: plan.body.amount as number,
+					next_payment_date: "2026-12-27T09:00:00.000Z",
+					createdAt: "2026-11-27T09:00:00.000Z",
+					plan: {
+						plan_code: planCode,
+						interval: String(plan.body.interval),
+						currency: String(plan.body.currency),
+					},
+				});
+			}
 			return json({
 				status: true,
 				message: "Authorization URL created",
@@ -116,6 +271,100 @@ function fakePaystack(options: FakePaystackOptions = {}) {
 					access_code: "test-access-code",
 					reference,
 				},
+			});
+		}
+		if (pathname === "/terminal" && init?.method === "GET") {
+			// Paystack's live API refuses the documented `per_page` with this
+			// message and takes `perPage`, as its other list endpoints do.
+			if (searchParams.has("per_page")) {
+				return json(
+					{
+						status: false,
+						message: '"per_page" must be a string',
+						type: "validation_error",
+						code: "invalid_params",
+					},
+					400,
+				);
+			}
+			return json({
+				status: true,
+				message: "Terminals retrieved",
+				data: [{ terminal_id: "TERM_front", name: "Front till" }],
+			});
+		}
+		if (pathname === "/customer") {
+			return json({
+				status: true,
+				message: "Customer created",
+				data: { customer_code: "CUS_fake" },
+			});
+		}
+		if (pathname === "/paymentrequest") {
+			const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+			const code = `PRQ_fake${paymentRequests.size + 1}`;
+			const request = {
+				id: 7000 + paymentRequests.size,
+				request_code: code,
+				offline_reference: `46343${paymentRequests.size}`,
+				amount: body.amount as number,
+				currency: String(body.currency),
+				metadata: body.metadata,
+				description: body.description,
+				status: "pending",
+				paid: false,
+			};
+			paymentRequests.set(code, request);
+			return json({ status: true, message: "Payment request created", data: request });
+		}
+		if (/^\/terminal\/[^/]+\/event$/.test(pathname)) {
+			terminalEvents.push({ path: pathname, body: JSON.parse(String(init?.body)) });
+			return json({ status: true, message: "Event sent to Terminal", data: { id: "evt" } });
+		}
+		if (pathname.startsWith("/paymentrequest/verify/")) {
+			const request = paymentRequests.get(
+				decodeURIComponent(pathname.slice("/paymentrequest/verify/".length)),
+			);
+			if (!request) return json({ status: false, message: "Payment request not found" }, 404);
+			return json({ status: true, message: "Payment request retrieved", data: request });
+		}
+		if (pathname === "/split") {
+			const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+			const shares = body.subaccounts as Array<{ subaccount?: string; share?: number }> | undefined;
+			if (
+				!body.name ||
+				(body.type !== "flat" && body.type !== "percentage") ||
+				!body.currency ||
+				!Array.isArray(shares) ||
+				shares.some((s) => !s.subaccount || !Number.isInteger(s.share))
+			) {
+				return json({ status: false, message: "Invalid split" }, 400);
+			}
+			const code = `SPL_fake${splits.size + 1}`;
+			splits.set(code, body);
+			return json({ status: true, message: "Split created", data: { ...body, split_code: code } });
+		}
+		if (pathname === "/charge") {
+			// A counter sale's M-PESA prompt: the money arrives later, like initialize.
+			const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+			lastCharge = body;
+			const momo = body.mobile_money as { phone?: string; provider?: string } | undefined;
+			if (momo?.provider !== "mpesa" || !/^\+254\d{9}$/.test(String(momo.phone))) {
+				return json({ status: false, message: "Invalid mobile money details" }, 400);
+			}
+			if (body.split_code !== undefined && !splits.has(String(body.split_code))) {
+				return json({ status: false, message: "Split not found" }, 400);
+			}
+			const reference = String(body.reference);
+			transactions.set(reference, {
+				id: nextId++,
+				amount: body.amount as number,
+				currency: String(body.currency),
+			});
+			return json({
+				status: true,
+				message: "Charge attempted",
+				data: { reference, status: "pay_offline", display_text: "Please complete authorization" },
 			});
 		}
 		if (pathname.startsWith("/transaction/verify/")) {
@@ -138,6 +387,12 @@ function fakePaystack(options: FakePaystackOptions = {}) {
 					status: options.verifyStatus ?? "success",
 					reference,
 					channel: "mobile_money",
+					customer: { customer_code: "CUS_fake", email: "supporter@example.com" },
+					authorization: {
+						authorization_code: "AUTH_fake",
+						reusable: options.reusable ?? true,
+						channel: "card",
+					},
 				},
 			});
 		}
@@ -189,11 +444,36 @@ function fakePaystack(options: FakePaystackOptions = {}) {
 		return json({ status: false, message: "Not found" }, 404);
 	}
 
+	/** Paystack charging a renewal itself: a new reference on the same plan. */
+	function renew(planCode: string) {
+		const plan = plans.get(planCode);
+		if (!plan) throw new Error(`No plan ${planCode}`);
+		const reference = `renewal${transactions.size + 1}x`;
+		const tx = {
+			id: nextId++,
+			amount: plan.body.amount as number,
+			currency: String(plan.body.currency),
+			plan: planCode,
+		};
+		transactions.set(reference, tx);
+		return { reference, ...tx };
+	}
+
 	return {
 		fetch,
 		transactions,
 		refunds,
+		plans,
+		subscriptions,
+		subscriptionCalls,
+		subscriptionCreates,
+		renew,
+		getRequests: () => requests,
 		getLastInit: () => lastInit,
+		getLastCharge: () => lastCharge,
+		paymentRequests,
+		terminalEvents,
+		splits,
 		getVerifyCalls: () => verifyCalls,
 	};
 }
@@ -271,9 +551,25 @@ function makeContext(
 				data: {
 					title: "Matchday ticket",
 					type: "simple",
-					prices: { KES: { amount: 150000 } },
+					prices: { KES: { amount: 150000 }, NGN: { amount: 500000 } },
 					virtual: true,
 					manage_stock: false,
+				},
+			},
+		],
+		[
+			// A vendor's product, for counter sales that split the payment.
+			"prod_vendor_scarf",
+			{
+				id: "prod_vendor_scarf",
+				status: "published",
+				data: {
+					title: "Vendor scarf",
+					type: "simple",
+					prices: { KES: { amount: 200000 } },
+					virtual: true,
+					manage_stock: false,
+					vendor_id: "v1",
 				},
 			},
 		],
@@ -1034,5 +1330,1240 @@ describe("@dashcommerce/paystack multi-vendor through core", () => {
 			platformRemainder: { amount: 173250, currency: "KES" },
 			providerFee: { amount: 6750, currency: "KES" },
 		});
+	});
+});
+
+describe("@dashcommerce/paystack subscriptions through core", () => {
+	/** The ticket product sold monthly, KES 1,500 a month. */
+	function membershipCart(
+		sessionId: string,
+		config: Record<string, unknown> = { interval: "month", intervalCount: 1 },
+	): CartState {
+		const cart = ticketCart(sessionId) as unknown as { items: Array<Record<string, unknown>> };
+		cart.items = cart.items.map((item) => ({
+			...item,
+			subscriptionConfig: config,
+		}));
+		return cart as unknown as CartState;
+	}
+
+	async function startSubscription(sessionId: string, config?: Record<string, unknown>) {
+		const paystack = fakePaystack();
+		const harness = makeContext(paystackSettings, paystack.fetch);
+		await harness.ctx.kv.set(`cart:${sessionId}`, membershipCart(sessionId, config));
+		let res: Response;
+		try {
+			res = await startCheckout(harness.ctx, sessionId, { keepCart: true });
+		} catch (err) {
+			// EmDash turns a thrown route error into a 500.
+			res = json({ error: err instanceof Error ? err.message : String(err) }, 500);
+		}
+		return { paystack, ...harness, res };
+	}
+
+	/** Checkout, then Paystack's charge.success for the first payment. */
+	async function subscribed(sessionId: string) {
+		const started = await startSubscription(sessionId);
+		const { paystack, ctx } = started;
+		expect(started.res.status).toBe(200);
+		const { orderDraftId } = (await started.res.json()) as { orderDraftId: string };
+		const reference = String(paystack.getLastInit()?.reference);
+		const planCode = String(paystack.getLastInit()?.plan);
+		const tx = paystack.transactions.get(reference);
+		if (!tx) throw new Error("initialize did not register a transaction");
+		const charge = JSON.parse(chargeSuccess(reference, orderDraftId, tx.id)) as {
+			data: Record<string, unknown>;
+		};
+		charge.data.plan = { plan_code: planCode, interval: "monthly", currency: "KES" };
+		const payload = JSON.stringify(charge);
+		const res = await deliverWebhook(ctx, payload, await sign(SECRET_KEY, payload));
+		expect(res.status).toBe(200);
+		return { ...started, planCode };
+	}
+
+	async function deliverSigned(ctx: import("emdash").PluginContext, event: unknown) {
+		const payload = JSON.stringify(event);
+		return deliverWebhook(ctx, payload, await sign(SECRET_KEY, payload));
+	}
+
+	it("creates a plan for the cart and initialises the payment with it", async () => {
+		const { paystack, res } = await startSubscription("sess_sub_plan");
+		expect(res.status).toBe(200);
+		expect(paystack.plans.size).toBe(1);
+		const [code, plan] = Array.from(paystack.plans.entries())[0] ?? [];
+		expect(plan?.body).toMatchObject({
+			name: "Matchday ticket",
+			amount: 150000,
+			interval: "monthly",
+			currency: "KES",
+		});
+		expect(paystack.getLastInit()?.plan).toBe(code);
+		expect(paystack.getLastInit()?.amount).toBe(150000);
+	});
+
+	it("records the first plan charge as one order and one active subscription", async () => {
+		const { getCol, planCode } = await subscribed("sess_sub_first");
+		expect(getCol("orders").size).toBe(1);
+		const order = Array.from(getCol("orders").values())[0] as Order;
+		expect(order.providerId).toBe("paystack");
+		expect(getCol("subscriptions").size).toBe(1);
+		const sub = Array.from(getCol("subscriptions").values())[0] as Record<string, unknown>;
+		expect(sub).toMatchObject({
+			providerId: "paystack",
+			providerSubscriptionId: planCode,
+			customerId: order.customerId,
+			status: "active",
+			interval: "month",
+			intervalCount: 1,
+			cancelAtPeriodEnd: false,
+			// What each renewal charges: the plan amount.
+			renewalAmount: { currency: "KES", amount: 150000 },
+		});
+		expect(order.subscriptionIds).toEqual([sub.id as string]);
+		expect(getCol("subscription_invoices").size).toBe(0);
+	});
+
+	it("records a renewal as a paid invoice and extends the period, with no second order", async () => {
+		const { paystack, ctx, getCol, planCode } = await subscribed("sess_sub_renew");
+		const before = Array.from(getCol("subscriptions").values())[0] as {
+			currentPeriodEnd: string;
+		};
+
+		// Paystack's renewal: its own reference, no DashCommerce metadata.
+		const renewal = paystack.renew(planCode);
+		const res = await deliverSigned(ctx, {
+			event: "charge.success",
+			data: {
+				id: renewal.id,
+				reference: renewal.reference,
+				amount: renewal.amount,
+				currency: "KES",
+				status: "success",
+				customer: { email: "supporter@example.com" },
+				channel: "card",
+				plan: { plan_code: planCode, interval: "monthly", currency: "KES" },
+			},
+		});
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject({ renewal: true });
+
+		expect(getCol("orders").size).toBe(1);
+		const invoice = Array.from(getCol("subscription_invoices").values())[0] as Record<
+			string,
+			unknown
+		>;
+		expect(invoice).toMatchObject({
+			providerId: "paystack",
+			providerInvoiceId: renewal.reference,
+			status: "paid",
+			amount: { amount: 150000, currency: "KES" },
+		});
+		const after = Array.from(getCol("subscriptions").values())[0] as {
+			currentPeriodStart: string;
+			currentPeriodEnd: string;
+		};
+		expect(after.currentPeriodStart).toBe(before.currentPeriodEnd);
+		expect(new Date(after.currentPeriodEnd).getTime()).toBeGreaterThan(
+			new Date(before.currentPeriodEnd).getTime(),
+		);
+	});
+
+	it("cancels from the admin with the subscription's code and email token, and offers no resume", async () => {
+		const { paystack, ctx, getCol } = await subscribed("sess_sub_cancel");
+		const sub = Array.from(getCol("subscriptions").values())[0] as { id: string };
+		const paystackSub = paystack.subscriptions[0];
+		if (!paystackSub) throw new Error("Paystack has no subscription");
+
+		const action = async (name: string) =>
+			(await sandbox.routes["admin/subscriptions/action"].handler(
+				{
+					request: new Request(
+						`http://test/admin/subscriptions/action?id=${sub.id}&action=${name}`,
+						{ method: "POST" },
+					),
+					input: {},
+					user: ADMIN_USER,
+				} as unknown as import("emdash").RouteContext,
+				ctx,
+			)) as Response;
+
+		const cancelled = await action("cancel");
+		expect(cancelled.status).toBe(200);
+		expect(paystack.subscriptionCalls).toEqual([
+			{ action: "disable", code: paystackSub.subscription_code, token: paystackSub.email_token },
+		]);
+		// Paystack has no cancel at period end: the paid period stays.
+		expect(getCol("subscriptions").get(sub.id)).toMatchObject({
+			status: "active",
+			cancelAtPeriodEnd: true,
+			currentPeriodEnd: paystackSub.next_payment_date,
+		});
+
+		// Paystack can't re-enable a disabled subscription, so core refuses
+		// resume without calling Paystack.
+		const resumed = await action("resume");
+		expect(resumed.status).toBe(409);
+		expect(paystack.subscriptionCalls).toHaveLength(1);
+		expect(getCol("subscriptions").get(sub.id)).toMatchObject({ cancelAtPeriodEnd: true });
+	});
+
+	it("answers 409 with Paystack's reason when Paystack refuses to cancel", async () => {
+		const { paystack, ctx, getCol } = await subscribed("sess_sub_refused");
+		const sub = Array.from(getCol("subscriptions").values())[0] as { id: string };
+		const paystackSub = paystack.subscriptions[0];
+		if (!paystackSub) throw new Error("Paystack has no subscription");
+		// Already cancelled in the Paystack dashboard: Paystack refuses a second disable.
+		paystackSub.status = "non-renewing";
+
+		const res = (await sandbox.routes["admin/subscriptions/action"].handler(
+			{
+				request: new Request(`http://test/admin/subscriptions/action?id=${sub.id}&action=cancel`, {
+					method: "POST",
+				}),
+				input: {},
+				user: ADMIN_USER,
+			} as unknown as import("emdash").RouteContext,
+			ctx,
+		)) as Response;
+		expect(res.status).toBe(409);
+		expect(await res.json()).toMatchObject({
+			code: "subscription_action_refused",
+			error: expect.stringContaining("Paystack refused to cancel this subscription"),
+		});
+		expect(getCol("subscriptions").get(sub.id)).toMatchObject({ cancelAtPeriodEnd: false });
+	});
+
+	it("marks the subscription past due on invoice.payment_failed and cancelled on subscription.disable", async () => {
+		const { paystack, ctx, getCol, planCode } = await subscribed("sess_sub_events");
+		const sub = Array.from(getCol("subscriptions").values())[0] as { id: string };
+		const code = paystack.subscriptions[0]?.subscription_code;
+
+		const failed = await deliverSigned(ctx, {
+			event: "invoice.payment_failed",
+			data: {
+				invoice_code: "INV_1fake",
+				paid: false,
+				subscription: {
+					subscription_code: code,
+					status: "attention",
+					plan: { plan_code: planCode },
+				},
+			},
+		});
+		expect(failed.status).toBe(200);
+		expect(await failed.json()).toMatchObject({ subscriptionId: sub.id });
+		expect((getCol("subscriptions").get(sub.id) as { status: string }).status).toBe("past_due");
+
+		const disabled = await deliverSigned(ctx, {
+			event: "subscription.disable",
+			data: { subscription_code: code, status: "cancelled", plan: { plan_code: planCode } },
+		});
+		expect(disabled.status).toBe(200);
+		expect((getCol("subscriptions").get(sub.id) as { status: string }).status).toBe("canceled");
+	});
+
+	it("marks the subscription past due on a failed renewal that names no plan", async () => {
+		// Paystack's subscription.create can arrive before the first charge.success.
+		const started = await startSubscription("sess_sub_failed_noplan");
+		const { paystack, ctx, getCol } = started;
+		const { orderDraftId } = (await started.res.json()) as { orderDraftId: string };
+		const reference = String(paystack.getLastInit()?.reference);
+		const planCode = String(paystack.getLastInit()?.plan);
+		const code = paystack.subscriptions[0]?.subscription_code;
+		const created = await deliverSigned(ctx, {
+			event: "subscription.create",
+			data: {
+				subscription_code: code,
+				status: "active",
+				next_payment_date: "2026-12-27T09:00:00.000Z",
+				plan: { plan_code: planCode, interval: "monthly" },
+			},
+		});
+		expect(await created.json()).toMatchObject({ orphan: true });
+
+		const tx = paystack.transactions.get(reference);
+		if (!tx) throw new Error("initialize did not register a transaction");
+		const charge = JSON.parse(chargeSuccess(reference, orderDraftId, tx.id)) as {
+			data: Record<string, unknown>;
+		};
+		charge.data.plan = { plan_code: planCode, interval: "monthly", currency: "KES" };
+		expect((await deliverSigned(ctx, charge)).status).toBe(200);
+		const sub = Array.from(getCol("subscriptions").values())[0] as { id: string };
+
+		// As Paystack's documented invoice payloads: the subscription, no plan.
+		const failed = await deliverSigned(ctx, {
+			event: "invoice.payment_failed",
+			data: {
+				invoice_code: "INV_noplan",
+				paid: false,
+				subscription: {
+					subscription_code: code,
+					email_token: paystack.subscriptions[0]?.email_token,
+					status: "attention",
+					next_payment_date: "2026-12-27T09:00:00.000Z",
+				},
+			},
+		});
+		expect(failed.status).toBe(200);
+		expect(await failed.json()).toMatchObject({ subscriptionId: sub.id });
+		expect((getCol("subscriptions").get(sub.id) as { status: string }).status).toBe("past_due");
+	});
+
+	it("skips a redelivered event but applies one with a new next payment date", async () => {
+		const { paystack, ctx, getCol, planCode } = await subscribed("sess_sub_recancel");
+		const sub = Array.from(getCol("subscriptions").values())[0] as { id: string };
+		const code = paystack.subscriptions[0]?.subscription_code;
+		const notRenew = (nextPayment: string) => ({
+			event: "subscription.not_renew",
+			data: {
+				subscription_code: code,
+				status: "non-renewing",
+				next_payment_date: nextPayment,
+				plan: { plan_code: planCode },
+			},
+		});
+		const ending = () =>
+			(getCol("subscriptions").get(sub.id) as { cancelAtPeriodEnd: boolean }).cancelAtPeriodEnd;
+
+		await deliverSigned(ctx, notRenew("2026-12-27T09:00:00.000Z"));
+		expect(ending()).toBe(true);
+		const again = await deliverSigned(ctx, notRenew("2026-12-27T09:00:00.000Z"));
+		expect(await again.json()).toMatchObject({ duplicate: true });
+
+		// Same event, different payload: not a redelivery, so it's applied.
+		const second = await deliverSigned(ctx, notRenew("2027-01-27T09:00:00.000Z"));
+		expect(await second.json()).toMatchObject({ subscriptionId: sub.id });
+		expect(ending()).toBe(true);
+	});
+
+	it("keeps a subscription.create that arrives before the first payment and stores its code and token", async () => {
+		// As in the hand test: Paystack sent subscription.create in the same
+		// second as charge.success, and it landed first.
+		const started = await startSubscription("sess_sub_early_create");
+		const { paystack, ctx, getCol } = started;
+		const { orderDraftId } = (await started.res.json()) as { orderDraftId: string };
+		const reference = String(paystack.getLastInit()?.reference);
+		const planCode = String(paystack.getLastInit()?.plan);
+		const paystackSub = paystack.subscriptions[0];
+		if (!paystackSub) throw new Error("Paystack has no subscription");
+
+		const created = await deliverSigned(ctx, {
+			event: "subscription.create",
+			data: {
+				subscription_code: paystackSub.subscription_code,
+				email_token: paystackSub.email_token,
+				status: "active",
+				next_payment_date: "2026-12-27T09:00:00.000Z",
+				plan: { plan_code: planCode, interval: "monthly" },
+			},
+		});
+		expect(await created.json()).toMatchObject({ orphan: true, held: true });
+		expect(getCol("subscriptions").size).toBe(0);
+
+		const tx = paystack.transactions.get(reference);
+		if (!tx) throw new Error("initialize did not register a transaction");
+		const charge = JSON.parse(chargeSuccess(reference, orderDraftId, tx.id)) as {
+			data: Record<string, unknown>;
+		};
+		charge.data.plan = { plan_code: planCode, interval: "monthly", currency: "KES" };
+		expect((await deliverSigned(ctx, charge)).status).toBe(200);
+
+		expect(getCol("subscriptions").size).toBe(1);
+		const sub = Array.from(getCol("subscriptions").values())[0];
+		expect(sub).toMatchObject({
+			providerSubscriptionId: planCode,
+			providerSubscriptionRef: paystackSub.subscription_code,
+			providerSubscriptionToken: paystackSub.email_token,
+			status: "active",
+		});
+		// Applied once, then forgotten.
+		expect(await ctx.kv.get(`subscription:pending:paystack:${planCode}`)).toBeFalsy();
+	});
+
+	it("stores the code and token from a subscription.create that follows the first payment", async () => {
+		const { paystack, ctx, getCol, planCode } = await subscribed("sess_sub_late_create");
+		const paystackSub = paystack.subscriptions[0];
+		if (!paystackSub) throw new Error("Paystack has no subscription");
+		const res = await deliverSigned(ctx, {
+			event: "subscription.create",
+			data: {
+				subscription_code: paystackSub.subscription_code,
+				email_token: paystackSub.email_token,
+				status: "active",
+				plan: { plan_code: planCode, interval: "monthly" },
+			},
+		});
+		const sub = Array.from(getCol("subscriptions").values())[0] as { id: string };
+		expect(await res.json()).toMatchObject({ subscriptionId: sub.id });
+		expect(getCol("subscriptions").get(sub.id)).toMatchObject({
+			providerSubscriptionRef: paystackSub.subscription_code,
+			providerSubscriptionToken: paystackSub.email_token,
+		});
+	});
+
+	it("lists Paystack rows with the provider's label and end-of-period cancel, and no token", async () => {
+		const { paystack, ctx, planCode } = await subscribed("sess_sub_listing");
+		const paystackSub = paystack.subscriptions[0];
+		await deliverSigned(ctx, {
+			event: "subscription.create",
+			data: {
+				subscription_code: paystackSub?.subscription_code,
+				email_token: paystackSub?.email_token,
+				status: "active",
+				plan: { plan_code: planCode, interval: "monthly" },
+			},
+		});
+		const res = (await sandbox.routes["admin/subscriptions"].handler(
+			{
+				request: new Request("http://test/admin/subscriptions"),
+				input: {},
+				user: ADMIN_USER,
+			} as unknown as import("emdash").RouteContext,
+			ctx,
+		)) as Response;
+		expect(res.status).toBe(200);
+		const { items } = (await res.json()) as { items: Array<Record<string, unknown>> };
+		expect(items).toHaveLength(1);
+		expect(items[0]).toMatchObject({
+			providerId: "paystack",
+			providerLabel: "Paystack",
+			cancelOptions: ["at_period_end"],
+			providerSubscriptionRef: paystackSub?.subscription_code,
+		});
+		expect(items[0]).not.toHaveProperty("providerSubscriptionToken");
+	});
+
+	it("creates the plan with tax included when the shop charges tax", async () => {
+		// Core sends the tax line as recurring, next to the product line; it
+		// must not count as a second subscription.
+		const paystack = fakePaystack();
+		const { ctx } = makeContext(
+			{ ...paystackSettings, "settings:taxMode": "flat", "settings:flatTaxRatePercent": 16 },
+			paystack.fetch,
+		);
+		const sessionId = "sess_sub_vat";
+		// The cart as the shopper last saw it: KES 1,500 plus 16% tax.
+		const cart = membershipCart(sessionId) as unknown as Record<string, unknown>;
+		await ctx.kv.set(`cart:${sessionId}`, {
+			...cart,
+			taxLines: [{ label: "Tax", amount: { amount: 24000, currency: "KES" }, rate: 16 }],
+			taxTotal: { amount: 24000, currency: "KES" },
+			total: { amount: 174000, currency: "KES" },
+		});
+		const res = await startCheckout(ctx, sessionId, { keepCart: true });
+		expect(res.status).toBe(200);
+		const [, plan] = Array.from(paystack.plans.entries())[0] ?? [];
+		expect(plan?.body).toMatchObject({ amount: 174000, interval: "monthly" });
+		expect(paystack.getLastInit()?.amount).toBe(174000);
+	});
+
+	it("refuses an interval Paystack can't bill before calling Paystack", async () => {
+		const { paystack, res } = await startSubscription("sess_sub_fortnight", {
+			interval: "week",
+			intervalCount: 2,
+		});
+		// A 409 with the reason, which the checkout page shows the shopper.
+		expect(res.status).toBe(409);
+		expect(((await res.json()) as { error?: string }).error).toBe(
+			"This subscription can't be bought online yet: Paystack can't bill every 2 weeks. Please contact the shop.",
+		);
+		expect(paystack.getRequests()).toBe(0);
+	});
+
+	it("refuses a coupon on a subscription before calling Paystack", async () => {
+		// Paystack charges the plan amount for the first payment too, so a
+		// coupon (which discounts the first payment only) can't be honoured.
+		const paystack = fakePaystack();
+		const { ctx, getCol } = makeContext(paystackSettings, paystack.fetch);
+		const now = new Date().toISOString();
+		getCol("coupons").set("coupon_matchday", {
+			code: "MATCHDAY10",
+			discountType: "percent_cart",
+			discountValue: 10,
+			status: "active",
+			excludeSaleItems: false,
+			usageCount: 0,
+			individualUse: false,
+			createdAt: now,
+			updatedAt: now,
+		});
+		const sessionId = "sess_sub_coupon";
+		await ctx.kv.set(`cart:${sessionId}`, membershipCart(sessionId));
+		const applyCtx = {
+			...ctx,
+			request: new Request("http://test/cart/coupon", {
+				method: "POST",
+				headers: { "Content-Type": "application/json", Cookie: `dashcommerce_sid=${sessionId}` },
+			}),
+			input: { code: "matchday10" },
+		} as unknown as import("emdash").RouteContext;
+		expect(((await sandbox.routes["cart/coupon"].handler(applyCtx, ctx)) as Response).status).toBe(
+			200,
+		);
+
+		// A 409 with the message, which the checkout page shows the shopper.
+		const res = await startCheckout(ctx, sessionId, { keepCart: true });
+		expect(res.status).toBe(409);
+		expect(await res.json()).toEqual({
+			error: "Coupons can't be used on a Paystack subscription yet. Remove the code to subscribe.",
+			code: "checkout_refused",
+		});
+		expect(paystack.getRequests()).toBe(0);
+		expect(paystack.plans.size).toBe(0);
+	});
+});
+
+describe("@dashcommerce/paystack counter sales through core", () => {
+	const EDITOR_USER = { ...ADMIN_USER, id: "user_editor", email: "till@example.com", role: 40 };
+	const counterSettings = { ...paystackSettings, "settings:counterSalesEnabled": true };
+
+	async function counterCall(
+		ctx: import("emdash").PluginContext,
+		route: string,
+		opts: { method?: string; query?: string; input?: unknown } = {},
+	) {
+		const routeCtx = {
+			...ctx,
+			request: new Request(`http://test/${route}${opts.query ?? ""}`, {
+				method: opts.method ?? "POST",
+			}),
+			input: opts.input,
+			user: EDITOR_USER,
+		} as unknown as import("emdash").RouteContext;
+		const res = (await sandbox.routes[route].handler(routeCtx, ctx)) as Response;
+		return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+	}
+
+	it("sends an M-PESA prompt, then the signed webhook creates a counter-sale order", async () => {
+		const paystack = fakePaystack();
+		const { ctx, getCol } = makeContext(
+			{ ...counterSettings, "settings:defaultCurrency": "KES" },
+			paystack.fetch,
+		);
+
+		const started = await counterCall(ctx, "admin/counter/sale", {
+			input: {
+				lines: [{ productId: "prod_ticket", quantity: 1 }],
+				method: { type: "phone", phone: "0710 000 000" },
+			},
+		});
+		expect(started.status).toBe(200);
+		const draft = String(started.body.orderDraftId);
+		expect(started.body.status).toBe("pending");
+		expect(paystack.getLastCharge()).toMatchObject({
+			email: "till@example.com",
+			amount: 150000,
+			currency: "KES",
+			reference: `dc-${draft}`,
+			metadata: { orderDraftId: draft },
+			mobile_money: { phone: "+254710000000", provider: "mpesa" },
+		});
+
+		const payload = chargeSuccess(`dc-${draft}`, draft, 55443322);
+		const res = await deliverWebhook(ctx, payload, await sign(SECRET_KEY, payload));
+		expect(res.status).toBe(200);
+
+		const status = await counterCall(ctx, "admin/counter/status", {
+			method: "GET",
+			query: `?draft=${draft}`,
+		});
+		const order = Array.from(getCol("orders").values())[0] as Order;
+		expect(status.body).toMatchObject({ status: "paid", orderNumber: order.orderNumber });
+		expect(order.channel).toBe("in_person");
+		expect(order.soldBy).toBe("user_editor");
+		expect(order.paymentReference).toBe(`dc-${draft}`);
+	});
+
+	it("pushes a terminal sale, then paymentrequest.success creates the order", async () => {
+		const paystack = fakePaystack();
+		const { ctx, getCol } = makeContext(counterSettings, paystack.fetch);
+
+		const started = await counterCall(ctx, "admin/counter/sale", {
+			input: {
+				lines: [{ productId: "prod_ticket", quantity: 1 }],
+				method: { type: "terminal", terminalId: "TERM_front" },
+				currency: "NGN",
+			},
+		});
+		expect(started.status).toBe(200);
+		const draft = String(started.body.orderDraftId);
+		const request = paystack.paymentRequests.get("PRQ_fake1");
+		expect(request).toMatchObject({ amount: 500000, currency: "NGN" });
+		expect(paystack.terminalEvents).toEqual([
+			{
+				path: "/terminal/TERM_front/event",
+				body: {
+					type: "invoice",
+					action: "process",
+					data: { id: request?.id, reference: request?.offline_reference },
+				},
+			},
+		]);
+
+		// Paid on the terminal; Paystack sends the invoice details.
+		if (request) Object.assign(request, { status: "success", paid: true });
+		const payload = JSON.stringify({ event: "paymentrequest.success", data: request });
+		const res = await deliverWebhook(ctx, payload, await sign(SECRET_KEY, payload));
+		expect(res.status).toBe(200);
+
+		const orders = Array.from(getCol("orders").values()) as Order[];
+		expect(orders).toHaveLength(1);
+		expect(orders[0]).toMatchObject({
+			channel: "in_person",
+			soldBy: "user_editor",
+			paymentReference: "PRQ_fake1",
+			currency: "NGN",
+		});
+		const status = await counterCall(ctx, "admin/counter/status", {
+			method: "GET",
+			query: `?draft=${draft}`,
+		});
+		expect(status.body).toMatchObject({ status: "paid", orderNumber: orders[0]?.orderNumber });
+	});
+	/** A vendor paid through a Paystack subaccount, keeping 90% of their items. */
+	function vendorOnPaystack() {
+		return {
+			id: "v1",
+			name: "Scarf maker",
+			email: "scarves@example.com",
+			onboardingStatus: "active",
+			platformFeePercent: 10,
+			detailsSubmitted: false,
+			chargesEnabled: false,
+			payoutsEnabled: false,
+			paymentAccounts: {
+				paystack: {
+					accountReference: "ACCT_v1",
+					status: "active",
+					updatedAt: "2026-01-01T00:00:00Z",
+				},
+			},
+			createdAt: "2026-01-01T00:00:00Z",
+			updatedAt: "2026-01-01T00:00:00Z",
+		};
+	}
+
+	it("Pay on their phone: initializes the exact total and returns Paystack's page, then charge.success creates the order", async () => {
+		const paystack = fakePaystack();
+		const { ctx, getCol } = makeContext(counterSettings, paystack.fetch);
+
+		// No default currency set: the shop sells in USD, where there's no
+		// M-PESA prompt, so Pay on their phone comes first.
+		const setup = await counterCall(ctx, "admin/counter/setup", { method: "GET" });
+		expect(setup.body.methods).toEqual(["link", "terminal"]);
+
+		const started = await counterCall(ctx, "admin/counter/sale", {
+			input: {
+				lines: [{ productId: "prod_ticket", quantity: 2 }],
+				method: { type: "link" },
+				currency: "NGN",
+			},
+		});
+		expect(started.status).toBe(200);
+		const draft = String(started.body.orderDraftId);
+		expect(started.body).toMatchObject({
+			status: "pending",
+			method: "link",
+			paymentUrl: "https://checkout.paystack.com/test-access-code",
+		});
+		const init = paystack.getLastInit();
+		expect(init).toMatchObject({
+			email: "till@example.com",
+			amount: 1000000,
+			currency: "NGN",
+			reference: `dc-${draft}`,
+			callback_url: `https://test.dashcommerce.dev/thank-you/${draft}`,
+			metadata: {
+				orderDraftId: draft,
+				sessionId: "counter:user_editor",
+				kind: "payment",
+				channel: "in_person",
+			},
+		});
+		expect(init?.split).toBeUndefined();
+
+		const tx = paystack.transactions.get(`dc-${draft}`);
+		if (!tx) throw new Error("initialize did not register a transaction");
+		const charge = JSON.parse(chargeSuccess(`dc-${draft}`, draft, tx.id, 1000000)) as {
+			data: Record<string, unknown>;
+		};
+		charge.data.currency = "NGN";
+		charge.data.channel = "bank_transfer";
+		const payload = JSON.stringify(charge);
+		const res = await deliverWebhook(ctx, payload, await sign(SECRET_KEY, payload));
+		expect(res.status).toBe(200);
+		// Paystack retries the webhook: still one order.
+		await deliverWebhook(ctx, payload, await sign(SECRET_KEY, payload));
+
+		const orders = Array.from(getCol("orders").values()) as Order[];
+		expect(orders).toHaveLength(1);
+		expect(orders[0]).toMatchObject({
+			channel: "in_person",
+			soldBy: "user_editor",
+			paymentReference: `dc-${draft}`,
+			currency: "NGN",
+		});
+		const status = await counterCall(ctx, "admin/counter/status", {
+			method: "GET",
+			query: `?draft=${draft}`,
+		});
+		expect(status.body).toMatchObject({ status: "paid", orderNumber: orders[0]?.orderNumber });
+	});
+
+	for (const currency of ["GHS", "ZAR", "USD", "KES"]) {
+		it(`Pay on their phone initializes a ${currency} sale`, async () => {
+			const paystack = fakePaystack();
+			const { ctx } = makeContext(
+				{ ...counterSettings, "settings:defaultCurrency": currency },
+				paystack.fetch,
+			);
+			// The M-PESA prompt is for KES only; terminals take the others.
+			const setup = await counterCall(ctx, "admin/counter/setup", { method: "GET" });
+			expect(setup.body.methods).toEqual(
+				currency === "KES" ? ["phone", "link"] : ["link", "terminal"],
+			);
+			const provider = paystackPaymentProvider;
+			const result = await provider.startInPersonPayment?.(
+				ctx as never,
+				{
+					orderDraftId: "c".repeat(32),
+					amount: 12345,
+					currency,
+					customer: { email: "till@example.com" },
+					method: { type: "link" },
+				},
+				{ secretKey: SECRET_KEY },
+			);
+			expect(result).toMatchObject({
+				status: "pending",
+				paymentReference: `dc-${"c".repeat(32)}`,
+				paymentUrl: "https://checkout.paystack.com/test-access-code",
+			});
+			expect(paystack.getLastInit()).toMatchObject({ amount: 12345, currency });
+		});
+	}
+
+	it("Pay on their phone with a vendor's product sends the split and records the vendor's share", async () => {
+		const paystack = fakePaystack();
+		const { ctx, getCol } = makeContext(
+			{ ...counterSettings, "settings:defaultCurrency": "KES" },
+			paystack.fetch,
+		);
+		getCol("vendors").set("v1", vendorOnPaystack());
+
+		const started = await counterCall(ctx, "admin/counter/sale", {
+			input: {
+				lines: [
+					{ productId: "prod_vendor_scarf", quantity: 1 },
+					{ productId: "prod_ticket", quantity: 1 },
+				],
+				method: { type: "link" },
+			},
+		});
+		expect(started.status).toBe(200);
+		const draft = String(started.body.orderDraftId);
+		// KES 2,000 scarf less the vendor's 10% fee; the shop keeps its ticket and the fee.
+		expect(paystack.getLastInit()).toMatchObject({
+			amount: 350000,
+			split: {
+				type: "flat",
+				bearer_type: "account",
+				subaccounts: [{ subaccount: "ACCT_v1", share: 180000 }],
+			},
+		});
+
+		const tx = paystack.transactions.get(`dc-${draft}`);
+		if (!tx) throw new Error("initialize did not register a transaction");
+		const charge = JSON.parse(chargeSuccess(`dc-${draft}`, draft, tx.id, 350000)) as {
+			data: Record<string, unknown>;
+		};
+		charge.data.split = {
+			split_code: "SPL_dynamic",
+			shares: {
+				paystack: 5250,
+				integration: 164750,
+				subaccounts: [{ amount: 180000, subaccount_code: "ACCT_v1" }],
+			},
+		};
+		const payload = JSON.stringify(charge);
+		expect((await deliverWebhook(ctx, payload, await sign(SECRET_KEY, payload))).status).toBe(200);
+
+		const order = Array.from(getCol("orders").values())[0] as Order;
+		expect(order.channel).toBe("in_person");
+		expect(order.providerSplits).toMatchObject({
+			providerId: "paystack",
+			allocations: [
+				{
+					vendorId: "v1",
+					accountReference: "ACCT_v1",
+					amount: { amount: 180000, currency: "KES" },
+				},
+			],
+			platformRemainder: { amount: 164750, currency: "KES" },
+		});
+	});
+
+	it("records the vendor's share from the webhook that follows the status check", async () => {
+		const paystack = fakePaystack();
+		const { ctx, getCol } = makeContext(
+			{ ...counterSettings, "settings:defaultCurrency": "KES" },
+			paystack.fetch,
+		);
+		getCol("vendors").set("v1", vendorOnPaystack());
+
+		const started = await counterCall(ctx, "admin/counter/sale", {
+			input: {
+				lines: [
+					{ productId: "prod_vendor_scarf", quantity: 1 },
+					{ productId: "prod_ticket", quantity: 1 },
+				],
+				method: { type: "link" },
+			},
+		});
+		const draft = String(started.body.orderDraftId);
+		const tx = paystack.transactions.get(`dc-${draft}`);
+		if (!tx) throw new Error("initialize did not register a transaction");
+		// Paid; the status check finds it before any webhook arrives.
+		const status = await counterCall(ctx, "admin/counter/status", {
+			method: "GET",
+			query: `?draft=${draft}`,
+		});
+		expect(status.body.status).toBe("paid");
+		expect((Array.from(getCol("orders").values())[0] as Order).providerSplits).toBeUndefined();
+
+		// charge.success then reports what each party was paid.
+		const charge = JSON.parse(chargeSuccess(`dc-${draft}`, draft, tx.id, 350000)) as {
+			data: Record<string, unknown>;
+		};
+		charge.data.split = {
+			split_code: "SPL_dynamic",
+			shares: {
+				paystack: 5250,
+				integration: 164750,
+				subaccounts: [{ amount: 180000, subaccount_code: "ACCT_v1" }],
+			},
+		};
+		const payload = JSON.stringify(charge);
+		const res = await deliverWebhook(ctx, payload, await sign(SECRET_KEY, payload));
+		expect(res.status).toBe(200);
+
+		expect(getCol("orders").size).toBe(1);
+		const order = Array.from(getCol("orders").values())[0] as Order;
+		expect(order.providerSplits).toMatchObject({
+			providerId: "paystack",
+			allocations: [
+				{
+					vendorId: "v1",
+					accountReference: "ACCT_v1",
+					amount: { amount: 180000, currency: "KES" },
+				},
+			],
+			platformRemainder: { amount: 164750, currency: "KES" },
+			providerFee: { amount: 5250, currency: "KES" },
+		});
+	});
+
+	it("a vendor's product is offered by link only: no M-PESA prompt and no saved split", async () => {
+		const paystack = fakePaystack();
+		const { ctx, getCol } = makeContext(
+			{ ...counterSettings, "settings:defaultCurrency": "KES" },
+			paystack.fetch,
+		);
+		getCol("vendors").set("v1", vendorOnPaystack());
+
+		const setup = await counterCall(ctx, "admin/counter/setup", { method: "GET" });
+		expect(setup.body.splitMethods).toEqual(["link"]);
+		const started = await counterCall(ctx, "admin/counter/sale", {
+			input: {
+				lines: [{ productId: "prod_vendor_scarf", quantity: 1 }],
+				method: { type: "phone", phone: "0710 000 000" },
+			},
+		});
+		expect(started.status).toBe(409);
+		expect(String((started.body.error as { message: string }).message)).toBe(
+			"Vendor scarf belongs to a vendor; take payment by Pay on their phone.",
+		);
+		expect(paystack.splits.size).toBe(0);
+		expect(paystack.getLastCharge()).toBeNull();
+	});
+
+	it("a vendor's product can't go to a card terminal", async () => {
+		const paystack = fakePaystack();
+		const { ctx, getCol } = makeContext(counterSettings, paystack.fetch);
+		getCol("vendors").set("v1", vendorOnPaystack());
+		const started = await counterCall(ctx, "admin/counter/sale", {
+			input: {
+				lines: [{ productId: "prod_vendor_scarf", quantity: 1 }],
+				method: { type: "terminal", terminalId: "TERM_front" },
+				currency: "NGN",
+			},
+		});
+		expect(started.status).toBe(409);
+		expect(paystack.paymentRequests.size).toBe(0);
+	});
+});
+
+describe("@dashcommerce/paystack free trials through core", () => {
+	const DAY = 86_400_000;
+
+	/** The ticket product sold monthly with a 14-day free trial. */
+	function trialCart(sessionId: string): CartState {
+		const cart = ticketCart(sessionId) as unknown as { items: Array<Record<string, unknown>> };
+		cart.items = cart.items.map((item) => ({
+			...item,
+			subscriptionConfig: { interval: "month", intervalCount: 1, trialDays: 14 },
+		}));
+		return cart as unknown as CartState;
+	}
+
+	async function startTrial(sessionId: string, options: FakePaystackOptions = {}) {
+		const paystack = fakePaystack(options);
+		const harness = makeContext(paystackSettings, paystack.fetch);
+		await harness.ctx.kv.set(`cart:${sessionId}`, trialCart(sessionId));
+		const res = await startCheckout(harness.ctx, sessionId, { keepCart: true });
+		expect(res.status).toBe(200);
+		const { orderDraftId } = (await res.json()) as { orderDraftId: string };
+		const init = paystack.getLastInit() ?? {};
+		return { paystack, ...harness, orderDraftId, reference: String(init.reference), init };
+	}
+
+	/** Paystack's charge.success for the card check, as sent for a card payment. */
+	function cardCheckSuccess(reference: string, orderDraftId: string, id: number, planCode: string) {
+		return JSON.stringify({
+			event: "charge.success",
+			data: {
+				id,
+				reference,
+				amount: 1000,
+				currency: "KES",
+				status: "success",
+				channel: "card",
+				customer: { email: "supporter@example.com", customer_code: "CUS_fake" },
+				authorization: { authorization_code: "AUTH_fake", reusable: true, channel: "card" },
+				metadata: { orderDraftId, trialPlanCode: planCode },
+			},
+		});
+	}
+
+	async function payCheck(started: Awaited<ReturnType<typeof startTrial>>) {
+		const { paystack, ctx, reference, orderDraftId } = started;
+		const tx = paystack.transactions.get(reference);
+		if (!tx) throw new Error("initialize did not register the card check");
+		const planCode = (started.init.metadata as Record<string, string>).trialPlanCode as string;
+		const payload = cardCheckSuccess(reference, orderDraftId, tx.id, planCode);
+		const res = await deliverWebhook(ctx, payload, await sign(SECRET_KEY, payload));
+		return { res, planCode };
+	}
+
+	async function deliverSigned(ctx: import("emdash").PluginContext, event: unknown) {
+		const payload = JSON.stringify(event);
+		return deliverWebhook(ctx, payload, await sign(SECRET_KEY, payload));
+	}
+
+	function onlyOrder(getCol: (name: string) => Map<string, unknown>): Order & { id: string } {
+		const rows = Array.from(getCol("orders").entries());
+		expect(rows).toHaveLength(1);
+		const [id, order] = rows[0] as [string, Order];
+		return { ...order, id };
+	}
+
+	function cardCheck(order: Order): Record<string, unknown> {
+		return order.metadata?.cardCheck as Record<string, unknown>;
+	}
+
+	it("takes a KES 10 card-only check with no plan, and creates the plan for the renewal", async () => {
+		const { paystack, init } = await startTrial("sess_trial_init");
+		expect(paystack.plans.size).toBe(1);
+		const [code, plan] = Array.from(paystack.plans.entries())[0] ?? [];
+		expect(plan?.body).toMatchObject({ amount: 150000, interval: "monthly", currency: "KES" });
+		expect(init.amount).toBe(1000);
+		expect(init.channels).toEqual(["card"]);
+		expect(init.plan).toBeUndefined();
+		expect(init.metadata).toMatchObject({ trialPlanCode: code });
+		// Paystack makes no subscription until startTrialSubscription asks for one.
+		expect(paystack.subscriptions).toHaveLength(0);
+	});
+
+	it("starts a Paystack subscription at the trial's end, links it trialing, and refunds the check", async () => {
+		const started = await startTrial("sess_trial_ok");
+		const { paystack, getCol } = started;
+		const before = Date.now();
+		const { res, planCode } = await payCheck(started);
+		expect(res.status).toBe(200);
+
+		const order = onlyOrder(getCol);
+		expect(order.total.amount).toBe(0);
+		expect(order.refundedTotal.amount).toBe(0);
+		const check = cardCheck(order);
+		expect(check).toMatchObject({ amount: 1000, subscription: "started", refund: "requested" });
+		const trialEndsAt = String(check.trialEndsAt);
+		expect(Date.parse(trialEndsAt)).toBeGreaterThanOrEqual(before + 14 * DAY);
+
+		expect(paystack.subscriptionCreates).toEqual([
+			{ customer: "CUS_fake", plan: planCode, authorization: "AUTH_fake", start_date: trialEndsAt },
+		]);
+		expect(paystack.subscriptions[0]).toMatchObject({
+			next_payment_date: trialEndsAt,
+			payments_count: 0,
+		});
+
+		expect(paystack.refunds).toHaveLength(1);
+		expect(paystack.refunds[0]).toMatchObject({
+			transaction: started.reference,
+			amount: 1000,
+			currency: "KES",
+		});
+		expect(String(paystack.refunds[0]?.merchant_note)).toContain(`cardcheck-${order.id}`);
+
+		const sub = Array.from(getCol("subscriptions").values())[0] as Record<string, unknown>;
+		expect(sub).toMatchObject({
+			providerId: "paystack",
+			providerSubscriptionId: planCode,
+			providerSubscriptionRef: "SUB_1fake",
+			providerSubscriptionToken: "token1fake",
+			status: "trialing",
+			trialEndsAt,
+			currentPeriodEnd: trialEndsAt,
+			renewalAmount: { currency: "KES", amount: 150000 },
+		});
+	});
+
+	it("leaves one order, one subscription and one refund when Paystack and the thank-you page both confirm", async () => {
+		const started = await startTrial("sess_trial_twice");
+		const { paystack, ctx, getCol, orderDraftId } = started;
+
+		const poll = async () =>
+			(await sandbox.routes["orders/by-draft"].handler(
+				{
+					request: new Request(`http://test/orders/by-draft?id=${orderDraftId}`),
+				} as unknown as import("emdash").RouteContext,
+				ctx,
+			)) as Response;
+
+		const page = await poll();
+		const body = (await page.json()) as {
+			status: string;
+			order?: { freeTrial?: Record<string, unknown> };
+		};
+		expect(body.status).toBe("ready");
+		expect(body.order?.freeTrial).toMatchObject({
+			cardCheck: { amount: 1000, currency: "KES" },
+			refunded: true,
+			started: true,
+		});
+
+		const { res } = await payCheck(started);
+		expect(res.status).toBe(200);
+		expect(getCol("orders").size).toBe(1);
+		expect(getCol("subscriptions").size).toBe(1);
+		expect(paystack.subscriptionCreates).toHaveLength(1);
+		expect(paystack.refunds).toHaveLength(1);
+	});
+
+	it("leaves one of each when the webhook confirms first and the thank-you page polls after", async () => {
+		const started = await startTrial("sess_trial_webhook_first");
+		const { paystack, ctx, getCol, orderDraftId } = started;
+		const { res } = await payCheck(started);
+		expect(res.status).toBe(200);
+
+		const page = (await sandbox.routes["orders/by-draft"].handler(
+			{
+				request: new Request(`http://test/orders/by-draft?id=${orderDraftId}`),
+			} as unknown as import("emdash").RouteContext,
+			ctx,
+		)) as Response;
+		const body = (await page.json()) as {
+			status: string;
+			order?: { freeTrial?: Record<string, unknown> };
+		};
+		expect(body.status).toBe("ready");
+		expect(body.order?.freeTrial).toMatchObject({ started: true, refunded: true });
+		expect(getCol("orders").size).toBe(1);
+		expect(getCol("subscriptions").size).toBe(1);
+		expect(paystack.subscriptionCreates).toHaveLength(1);
+		expect(paystack.refunds).toHaveLength(1);
+	});
+
+	it("shows the thank-you page the trial order while Paystack can't create the subscription yet", async () => {
+		const started = await startTrial("sess_trial_page_outage", { subscriptionOutages: 1 });
+		const { paystack, ctx, orderDraftId } = started;
+		const page = (await sandbox.routes["orders/by-draft"].handler(
+			{
+				request: new Request(`http://test/orders/by-draft?id=${orderDraftId}`),
+			} as unknown as import("emdash").RouteContext,
+			ctx,
+		)) as Response;
+		expect(page.status).toBe(200);
+		const body = (await page.json()) as {
+			status: string;
+			order?: { freeTrial?: Record<string, unknown> };
+		};
+		expect(body.status).toBe("ready");
+		expect(body.order?.freeTrial).toMatchObject({ started: false, refunded: false });
+		expect(paystack.refunds).toHaveLength(0);
+
+		// Paystack's webhook then finishes it.
+		const { res } = await payCheck(started);
+		expect(res.status).toBe(200);
+		expect(paystack.subscriptions).toHaveLength(1);
+		expect(paystack.refunds).toHaveLength(1);
+	});
+
+	it("keeps the trial when subscription.create arrives, before or after the check", async () => {
+		const started = await startTrial("sess_trial_create_event");
+		const { paystack, ctx, getCol } = started;
+		const { planCode } = await payCheck(started);
+		const row = paystack.subscriptions[0];
+		if (!row) throw new Error("no Paystack subscription");
+		const res = await deliverSigned(ctx, {
+			event: "subscription.create",
+			data: {
+				subscription_code: row.subscription_code,
+				email_token: row.email_token,
+				status: "active",
+				next_payment_date: row.next_payment_date,
+				plan: { plan_code: planCode, interval: "monthly", currency: "KES" },
+			},
+		});
+		expect(res.status).toBe(200);
+		const sub = Array.from(getCol("subscriptions").values())[0] as { status: string };
+		expect(sub.status).toBe("trialing");
+	});
+
+	it("records the first plan charge after the trial as a renewal and makes the subscription active", async () => {
+		const started = await startTrial("sess_trial_first_charge");
+		const { paystack, ctx, getCol } = started;
+		const { planCode } = await payCheck(started);
+		const before = Array.from(getCol("subscriptions").values())[0] as { trialEndsAt: string };
+
+		const renewal = paystack.renew(planCode);
+		const res = await deliverSigned(ctx, {
+			event: "charge.success",
+			data: {
+				id: renewal.id,
+				reference: renewal.reference,
+				amount: renewal.amount,
+				currency: "KES",
+				status: "success",
+				customer: { email: "supporter@example.com" },
+				channel: "card",
+				plan: { plan_code: planCode, interval: "monthly", currency: "KES" },
+			},
+		});
+		expect(await res.json()).toMatchObject({ renewal: true });
+		const after = Array.from(getCol("subscriptions").values())[0] as {
+			status: string;
+			currentPeriodStart: string;
+		};
+		expect(after.status).toBe("active");
+		expect(after.currentPeriodStart).toBe(before.trialEndsAt);
+		expect(getCol("orders").size).toBe(1);
+		const invoice = Array.from(getCol("subscription_invoices").values())[0] as Record<string, unknown>;
+		expect(invoice).toMatchObject({
+			providerInvoiceId: renewal.reference,
+			status: "paid",
+			amount: { amount: 150000, currency: "KES" },
+			periodStart: before.trialEndsAt,
+		});
+	});
+
+	it("cancels during the trial with Paystack's disable, and stays trialing until it ends", async () => {
+		const started = await startTrial("sess_trial_cancel");
+		const { paystack, ctx, getCol } = started;
+		await payCheck(started);
+		const subId = Array.from(getCol("subscriptions").keys())[0] as string;
+
+		const res = (await sandbox.routes["admin/subscriptions/action"].handler(
+			{
+				request: new Request(`http://test/admin/subscriptions/action?id=${subId}&action=cancel`, {
+					method: "POST",
+				}),
+				input: {},
+				user: ADMIN_USER,
+			} as unknown as import("emdash").RouteContext,
+			ctx,
+		)) as Response;
+		expect(res.status).toBe(200);
+		expect(paystack.subscriptionCalls).toEqual([
+			{ action: "disable", code: "SUB_1fake", token: "token1fake" },
+		]);
+		const sub = getCol("subscriptions").get(subId) as {
+			status: string;
+			cancelAtPeriodEnd: boolean;
+		};
+		expect(sub.status).toBe("trialing");
+		expect(sub.cancelAtPeriodEnd).toBe(true);
+	});
+
+	it("refunds the check and cancels the order when the card can't be charged again", async () => {
+		const started = await startTrial("sess_trial_not_reusable", { reusable: false });
+		const { paystack, getCol } = started;
+		const { res } = await payCheck(started);
+		expect(res.status).toBe(200);
+		const order = onlyOrder(getCol);
+		expect(order.status).toBe("cancelled");
+		expect(cardCheck(order)).toMatchObject({ subscription: "not_possible", refund: "requested" });
+		expect(paystack.subscriptionCreates).toHaveLength(0);
+		expect(paystack.refunds).toHaveLength(1);
+		expect(getCol("subscriptions").size).toBe(0);
+	});
+
+	it("asks Paystack to redeliver when the subscription can't be created yet, and creates it once on the retry", async () => {
+		const started = await startTrial("sess_trial_outage", { subscriptionOutages: 1 });
+		const { paystack, getCol } = started;
+		const first = await payCheck(started);
+		expect(first.res.status).toBe(500);
+		expect(cardCheck(onlyOrder(getCol))).toMatchObject({
+			subscription: "pending",
+			refund: "pending",
+		});
+		expect(paystack.refunds).toHaveLength(0);
+
+		const retry = await payCheck(started);
+		expect(retry.res.status).toBe(200);
+		expect(paystack.subscriptions).toHaveLength(1);
+		expect(cardCheck(onlyOrder(getCol))).toMatchObject({
+			subscription: "started",
+			refund: "requested",
+		});
+		expect(paystack.refunds).toHaveLength(1);
+	});
+
+	it("reuses the subscription a lost reply already created instead of making a second", async () => {
+		const started = await startTrial("sess_trial_lost_reply");
+		const { paystack } = started;
+		const planCode = (started.init.metadata as Record<string, string>).trialPlanCode as string;
+		const input = {
+			paymentReference: started.reference,
+			trialEndsAt: new Date(Date.now() + 14 * DAY).toISOString(),
+			customerEmail: "supporter@example.com",
+			currency: "KES",
+		};
+		const ctxLike = { http: { fetch: paystack.fetch } } as unknown as Parameters<
+			NonNullable<typeof paystackPaymentProvider.startTrialSubscription>
+		>[0];
+		const start = paystackPaymentProvider.startTrialSubscription?.bind(paystackPaymentProvider);
+		if (!start) throw new Error("no startTrialSubscription");
+		const first = await start(ctxLike, input, { secretKey: SECRET_KEY });
+		const again = await start(ctxLike, input, { secretKey: SECRET_KEY });
+		expect(paystack.subscriptionCreates).toHaveLength(1);
+		expect(again.providerSubscriptionRef).toBe(first.providerSubscriptionRef);
+		expect(again).toMatchObject({ providerSubscriptionId: planCode, status: "trialing" });
+	});
+
+	it("records Paystack's refund.processed for the check on the check, not as an order refund", async () => {
+		const started = await startTrial("sess_trial_refund_event");
+		const { paystack, ctx, getCol } = started;
+		await payCheck(started);
+		const refund = paystack.refunds[0];
+		const res = await deliverSigned(ctx, {
+			event: "refund.processed",
+			data: { id: refund?.id, status: "processed", transaction_reference: started.reference },
+		});
+		expect(await res.json()).toEqual({ received: true, cardCheck: true });
+		const order = onlyOrder(getCol);
+		expect(cardCheck(order).refund).toBe("succeeded");
+		expect(order.refundedTotal.amount).toBe(0);
+		expect(getCol("refunds").size).toBe(0);
 	});
 });
