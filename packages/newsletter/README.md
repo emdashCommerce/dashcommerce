@@ -82,6 +82,22 @@ const provider = createWebhookProvider({
 
 Set `NEWSLETTER_PROVIDER=webhook` or `gudletter` when both are present.
 
+## EmDash plugin and admin
+
+```ts
+import { newsletter } from "@dashcommerce/newsletter/plugin";
+
+emdash({
+  plugins: [newsletter({ allowedHosts: ["hooks.example.com"] })],
+});
+```
+
+The Newsletter tab stores provider, form endpoint or webhook URL, optional tags, and encrypted `authHeader` / `signingSecret`. Set `DASHCOMMERCE_SECRET_KEY` (or `EMDASH_AUTH_SECRET`) before saving those secrets.
+
+`resolveNewsletterProvider(storage, env)` reads admin settings with env fallback (`GUDLETTER_FORM_ENDPOINT`, `NEWSLETTER_WEBHOOK_URL`, …). `createNewsletterHandlerFromResolved` wires that into `createNewsletterHandler`. The plugin also exposes a public `POST /subscribe` route.
+
+Protected admin routes: `GET /settings`, `PUT /settings`, `POST /test` (GudLetter token handshake, or webhook URL check). Add webhook hosts to `allowedHosts` so `ctx.http.fetch` may call them.
+
 ## Direct use
 
 ```ts

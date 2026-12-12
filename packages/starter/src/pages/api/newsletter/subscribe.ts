@@ -1,5 +1,9 @@
 import type { APIRoute } from "astro";
-import { handleNewsletterSubscribe, newsletterEnvFrom } from "../../../lib/newsletter";
+import {
+	handleNewsletterSubscribe,
+	newsletterEnvFrom,
+	newsletterStorageFrom,
+} from "../../../lib/newsletter";
 
 export const prerender = false;
 
@@ -10,5 +14,7 @@ function runtimeEnv(locals: unknown): Record<string, string | undefined> | undef
 }
 
 export const POST: APIRoute = async ({ request, locals }) => {
-	return handleNewsletterSubscribe(request, newsletterEnvFrom(runtimeEnv(locals)));
+	return handleNewsletterSubscribe(request, newsletterEnvFrom(runtimeEnv(locals)), {
+		storage: newsletterStorageFrom(locals),
+	});
 };
