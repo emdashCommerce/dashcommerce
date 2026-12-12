@@ -1,0 +1,15 @@
+{
+	"$schema": "../../schemas/dashcommerce-skin.schema.json",
+	"id": "calm",
+	"name": "Calm shelf",
+	"version": "0.1.0",
+	"core": ">=0.5.0 <0.7.0",
+	"tokenContract": 1,
+	"colorScheme": "light",
+	"fonts": "family=Inter:wght@400;500;600;700&family=Nunito+Sans:opsz,wght@6..12,300;6..12,400;6..12,600",
+	"swatch": ["#f3f2ed", "#121218", "#ffb020"],
+	"css": "skin.css",
+	"description": "Light, warm grey shelves, quiet type.",
+	"author": "DashCommerce",
+	"license": "MIT"
+}

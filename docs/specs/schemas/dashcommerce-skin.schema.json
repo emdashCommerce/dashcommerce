@@ -60,8 +60,8 @@
     },
     "fonts": {
       "type": "string",
-      "pattern": "^family=",
-      "description": "Google Fonts css2 query, families only, at most three families"
+      "pattern": "^family=[A-Za-z][A-Za-z0-9]*(?:\\+[A-Za-z][A-Za-z0-9]*)*(?::[a-z]{3,5}(?:,[a-z]{3,5})*@\\d+(?:\\.\\d+)?(?:\\.\\.\\d+(?:\\.\\d+)?)?(?:,\\d+(?:\\.\\d+)?(?:\\.\\.\\d+(?:\\.\\d+)?)?)*(?:;\\d+(?:\\.\\d+)?(?:\\.\\.\\d+(?:\\.\\d+)?)?(?:,\\d+(?:\\.\\d+)?(?:\\.\\.\\d+(?:\\.\\d+)?)?)*)*)?(?:&family=[A-Za-z][A-Za-z0-9]*(?:\\+[A-Za-z][A-Za-z0-9]*)*(?::[a-z]{3,5}(?:,[a-z]{3,5})*@\\d+(?:\\.\\d+)?(?:\\.\\.\\d+(?:\\.\\d+)?)?(?:,\\d+(?:\\.\\d+)?(?:\\.\\.\\d+(?:\\.\\d+)?)?)*(?:;\\d+(?:\\.\\d+)?(?:\\.\\.\\d+(?:\\.\\d+)?)?(?:,\\d+(?:\\.\\d+)?(?:\\.\\.\\d+(?:\\.\\d+)?)?)*)*)?){0,2}$",
+      "description": "Google Fonts css2 family= query only (anchored, at most three families). No extra query parameters."
     },
     "swatch": {
       "type": "array",
@@ -75,7 +75,9 @@
     },
     "css": {
       "type": "string",
-      "default": "skin.css"
+      "default": "skin.css",
+      "pattern": "^[A-Za-z0-9._-]+\\.css$",
+      "description": "CSS file name in the skin directory. No path separators, .., or absolute paths."
     },
     "preview": {
       "type": "string"
