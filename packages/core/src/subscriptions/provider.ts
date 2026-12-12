@@ -10,6 +10,7 @@
 
 import type { PluginContext, StorageCollection } from "emdash";
 import { money } from "../money";
+import type { NormalizedPaymentEvent } from "../payment-provider/types";
 import type {
 	CurrencyCode,
 	IsoDateTime,
@@ -76,6 +77,210 @@ export async function findProviderSubscription(
 	return sub;
 }
 
+function refKey(providerId: string, providerSubscriptionRef: string): string {
+	return `subscription-ref:${providerId}:${providerSubscriptionRef}`;
+}
+
+/**
+ * Remember that the provider's own subscription id (`ref`) belongs to the
+ * subscription core stores as `providerSubscriptionId`. Kept in KV rather
+ * than on the row so it can be learnt before the row exists (Paystack can
+ * send `subscription.create` before the first `charge.success`) and needs no
+ * new storage index.
+ */
+export async function rememberProviderSubscriptionRef(
+	ctx: PluginContext,
+	providerId: string,
+	providerSubscriptionRef: string,
+	providerSubscriptionId: string,
+): Promise<void> {
+	const key = refKey(providerId, providerSubscriptionRef);
+	if ((await ctx.kv.get<string>(key)) === providerSubscriptionId) return;
+	await ctx.kv.set(key, providerSubscriptionId);
+}
+
+/** The local subscription for the provider's own subscription id, if core has learnt it. */
+export async function findProviderSubscriptionByRef(
+	ctx: PluginContext,
+	providerId: string,
+	providerSubscriptionRef: string,
+): Promise<Subscription | null> {
+	const providerSubscriptionId = await ctx.kv.get<string>(
+		refKey(providerId, providerSubscriptionRef),
+	);
+	if (!providerSubscriptionId) return null;
+	return findProviderSubscription(ctx, providerId, providerSubscriptionId);
+}
+
+export type ProviderSubscriptionEvent = Extract<
+	NormalizedPaymentEvent,
+	{ type: "subscription.updated" }
+>;
+
+/**
+ * The local subscription an event is about: by the id core stores, else by
+ * the provider's own id learnt from an earlier event (a failed Paystack
+ * renewal names only the `SUB_…` code, not the plan).
+ */
+export async function findSubscriptionForEvent(
+	ctx: PluginContext,
+	event: ProviderSubscriptionEvent,
+): Promise<Subscription | null> {
+	const { providerId, providerSubscriptionId: id, providerSubscriptionRef: ref } = event;
+	if (id && ref) await rememberProviderSubscriptionRef(ctx, providerId, ref, id);
+	if (id) {
+		const sub = await findProviderSubscription(ctx, providerId, id);
+		if (sub) return sub;
+	}
+	return ref ? findProviderSubscriptionByRef(ctx, providerId, ref) : null;
+}
+
+/**
+ * Store what a subscription event says on the local row. A cancelled
+ * subscription stays cancelled (only an admin resume reopens it), and the
+ * write retries when another update lands first.
+ */
+export async function applyProviderSubscriptionEvent(
+	ctx: PluginContext,
+	sub: Subscription,
+	event: ProviderSubscriptionEvent,
+): Promise<Subscription> {
+	let result = sub;
+	await updateProviderSubscription(ctx, sub.id, (current) => {
+		result = { ...current, id: sub.id };
+		if (current.status === "canceled") return;
+		const canceledAt =
+			event.status === "canceled" ? (event.canceledAt ?? new Date().toISOString()) : undefined;
+		result = {
+			...current,
+			id: sub.id,
+			status: event.status,
+			...(event.currentPeriodStart ? { currentPeriodStart: event.currentPeriodStart } : {}),
+			...(event.currentPeriodEnd ? { currentPeriodEnd: event.currentPeriodEnd } : {}),
+			...(event.cancelAtPeriodEnd !== undefined
+				? { cancelAtPeriodEnd: event.cancelAtPeriodEnd }
+				: {}),
+			...(canceledAt ? { canceledAt } : {}),
+			...(event.providerSubscriptionRef
+				? { providerSubscriptionRef: event.providerSubscriptionRef }
+				: {}),
+			...(event.providerSubscriptionToken
+				? { providerSubscriptionToken: event.providerSubscriptionToken }
+				: {}),
+			updatedAt: new Date().toISOString(),
+		};
+		return result;
+	});
+	return result;
+}
+
+/** Subscription events that arrived before their subscription, by provider and id. */
+const PENDING_PREFIX = "subscription:pending:";
+/** Long enough for any first payment to land; then the subscription isn't ours. */
+const PENDING_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+interface PendingSubscriptionEvents {
+	events: ProviderSubscriptionEvent[];
+	createdAt: string;
+	expiresAt: string;
+}
+
+function pendingKey(providerId: string, providerSubscriptionId: string): string {
+	return `${PENDING_PREFIX}${providerId}:${providerSubscriptionId}`;
+}
+
+/**
+ * Keep a subscription event whose subscription doesn't exist yet. Paystack
+ * sends `subscription.create` in the same second as the first
+ * `charge.success`, and core creates the subscription from that charge, so
+ * the event can come first; dropping it loses the `SUB_…` code and token.
+ * Kept under the id the charge also carries (the plan code), learnt from the
+ * ref when the event names only that. Returns false when the event names no
+ * id core can match, so it can't be kept.
+ */
+export async function holdProviderSubscriptionEvent(
+	ctx: PluginContext,
+	event: ProviderSubscriptionEvent,
+): Promise<boolean> {
+	const id =
+		event.providerSubscriptionId ??
+		(event.providerSubscriptionRef
+			? await ctx.kv.get<string>(refKey(event.providerId, event.providerSubscriptionRef))
+			: null);
+	if (!id) return false;
+	const key = pendingKey(event.providerId, id);
+	const now = Date.now();
+	const held = await ctx.kv.get<PendingSubscriptionEvents>(key);
+	const live = held && Date.parse(held.expiresAt) > now ? held : null;
+	const events = live?.events ?? [];
+	if (!events.some((e) => e.providerEventId === event.providerEventId)) {
+		// The provider's raw payload isn't needed to apply the event.
+		events.push({ ...event, providerSubscriptionId: id, raw: null });
+	}
+	await ctx.kv.set(key, {
+		events,
+		createdAt: live?.createdAt ?? new Date(now).toISOString(),
+		expiresAt: new Date(now + PENDING_TTL_MS).toISOString(),
+	} satisfies PendingSubscriptionEvents);
+	ctx.log.warn("Subscription event before its subscription; kept until the first payment", {
+		providerId: event.providerId,
+		providerSubscriptionId: id,
+		providerEventId: event.providerEventId,
+	});
+
+	// The first payment may have created the subscription while this was
+	// being kept, after it looked for kept events. Look once more.
+	const late = await findProviderSubscription(ctx, event.providerId, id);
+	if (late) await applyPendingProviderSubscriptionEvents(ctx, late);
+	return true;
+}
+
+/**
+ * Apply the events that arrived before this subscription, in the order they
+ * came, then forget them. Never throws: a failure is logged and the events
+ * are kept for a later attempt. Returns the row as it now is.
+ */
+export async function applyPendingProviderSubscriptionEvents(
+	ctx: PluginContext,
+	sub: Subscription,
+): Promise<Subscription> {
+	const providerId = sub.providerId ?? "stripe";
+	const id = sub.providerSubscriptionId;
+	if (!id) return sub;
+	const key = pendingKey(providerId, id);
+	let current = sub;
+	try {
+		const held = await ctx.kv.get<PendingSubscriptionEvents>(key);
+		if (!held) return sub;
+		if (Date.parse(held.expiresAt) > Date.now()) {
+			for (const event of held.events) {
+				current = await applyProviderSubscriptionEvent(ctx, current, event);
+			}
+		}
+		await ctx.kv.delete(key);
+	} catch (err) {
+		ctx.log.error("Could not apply a subscription event that arrived before its subscription", {
+			providerId,
+			providerSubscriptionId: id,
+			error: err instanceof Error ? err.message : String(err),
+		});
+	}
+	return current;
+}
+
+/** Forget kept subscription events whose subscription never appeared. */
+export async function sweepExpiredPendingSubscriptionEvents(ctx: PluginContext): Promise<number> {
+	const now = Date.now();
+	let swept = 0;
+	for (const row of await ctx.kv.list(PENDING_PREFIX)) {
+		const held = row.value as PendingSubscriptionEvents | null;
+		if (held && Date.parse(held.expiresAt) > now) continue;
+		await ctx.kv.delete(row.key);
+		swept += 1;
+	}
+	return swept;
+}
+
 export interface UpsertProviderSubscriptionInput {
 	providerId: string;
 	providerSubscriptionId: string;
@@ -138,6 +343,13 @@ export async function upsertProviderSubscription(
 		currentPeriodEnd,
 		cancelAtPeriodEnd: input.cancelAtPeriodEnd ?? existing?.cancelAtPeriodEnd ?? false,
 		...(input.canceledAt ? { canceledAt: input.canceledAt } : {}),
+		// Learnt from subscription events, not from the charge: keep them.
+		...(existing?.providerSubscriptionRef
+			? { providerSubscriptionRef: existing.providerSubscriptionRef }
+			: {}),
+		...(existing?.providerSubscriptionToken
+			? { providerSubscriptionToken: existing.providerSubscriptionToken }
+			: {}),
 		createdAt: existing?.createdAt ?? now,
 		updatedAt: now,
 	};
