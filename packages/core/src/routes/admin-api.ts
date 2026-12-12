@@ -17,6 +17,7 @@ import type {
 	Customer,
 	Order,
 	OrderItem,
+	PickupDetails,
 	Refund,
 	Review,
 	ShippingClass,
@@ -44,11 +45,17 @@ import {
 } from "../inventory/stock";
 import { issueGrantsForOrder } from "../downloads/grant";
 import { refundOrder } from "../orders/refund";
+import {
+	type UnconfirmedRefund,
+	clearUnconfirmedRefund,
+	loadUnconfirmedRefund,
+	markRefundUnconfirmed,
+} from "../orders/refund-unconfirmed";
 import { sendReviewRequest } from "../emails";
 import { normalizeProductFields } from "../products/normalize";
 import { recomputeSummary } from "../reviews/moderate";
 import { moderateReview } from "../reviews/moderate";
-import { cancel, pause, resume } from "../subscriptions/lifecycle";
+import { cancel, pause, providerCanResume, resume } from "../subscriptions/lifecycle";
 import type { StripeClientOptions } from "../stripe/client";
 import { call as stripeCall } from "../stripe/client";
 import { startOnboarding } from "../vendors/onboarding";
@@ -65,6 +72,8 @@ import { normalizeCurrencyList } from "../data/currencies";
 import {
 	type PaymentProvider,
 	getPaymentProvider,
+	isSubscriptionActionRefusedError,
+	isRefundRefusedError,
 	listPaymentProviders,
 	loadPaymentProviderCredentials,
 	providerCheckoutStyles,
@@ -213,6 +222,16 @@ const VENDOR_PAYOUT_SETTINGS_KEYS: ReadonlySet<string> = new Set<string>([
 	"connectPlatformFeePercent",
 ]);
 
+/**
+ * Turning counter sales on, how soon the counter closes and the email a
+ * walk-in sale gives the provider: admin-only.
+ */
+const COUNTER_SETTINGS_KEYS: ReadonlySet<string> = new Set<string>([
+	"counterSalesEnabled",
+	"counterIdleMinutes",
+	"storeEmail",
+]);
+
 // ────────────────────────────────────────────────────────────────────────────
 // Settings — GET/POST with secret masking (validation lives in settings/schema)
 // ────────────────────────────────────────────────────────────────────────────
@@ -321,6 +340,7 @@ async function queryOrders(ctx: PluginContext, req: Request): Promise<Response> 
 	const status = url.searchParams.get("status");
 	const paymentStatus = url.searchParams.get("paymentStatus");
 	const currency = url.searchParams.get("currency");
+	const channel = url.searchParams.get("channel");
 	const email = url.searchParams.get("email")?.trim().toLowerCase();
 	const from = url.searchParams.get("from");
 	const to = url.searchParams.get("to");
@@ -368,6 +388,9 @@ async function queryOrders(ctx: PluginContext, req: Request): Promise<Response> 
 			return dateB - dateA; // desc
 		});
 		if (currency) items = items.filter((o) => o.currency === currency);
+		// Unset channel means the online shop (orders from before counter sales).
+		if (channel === "in_person") items = items.filter((o) => o.channel === "in_person");
+		if (channel === "online") items = items.filter((o) => o.channel !== "in_person");
 		if (email) {
 			items = items.filter((o) => o.customerEmail.toLowerCase().includes(email));
 		}
@@ -416,7 +439,13 @@ async function getOrderDetail(
 			limit: 100,
 		})
 	).items.map((r) => ({ ...(r.data as Refund), id: r.id }));
-	return json({ order: { ...order, id: orderId }, items, refunds, canRefund });
+	return json({
+		order: { ...order, id: orderId },
+		items,
+		refunds,
+		canRefund,
+		unconfirmedRefund: await loadUnconfirmedRefund(ctx, orderId),
+	});
 }
 
 async function postOrderRefund(
@@ -448,6 +477,20 @@ async function postOrderRefund(
 			400,
 		);
 	}
+	const order = await storeOf<Order>(ctx, "orders").get(orderId);
+	if (!order) return json({ error: "Order not found" }, 404);
+	const refundRequestId = requestedRefundId || `refund:${orderId}:${randomId()}`;
+	const held = await loadUnconfirmedRefund(ctx, orderId);
+	if (
+		held &&
+		(held.refundRequestId !== refundRequestId ||
+			held.amount !== input.amount ||
+			held.currency !== input.currency)
+	) {
+		// Another refund for this order may already have gone through: settle
+		// that one before any other is sent.
+		return refundUnconfirmed(held);
+	}
 	try {
 		const refund = await refundOrder(ctx, {
 			orderId,
@@ -463,11 +506,59 @@ async function postOrderRefund(
 						})),
 					}
 				: {}),
-			idempotencyKey: requestedRefundId || `refund:${orderId}:${randomId()}`,
+			idempotencyKey: refundRequestId,
 		});
+		if (held) await releaseHold(ctx, orderId, refundRequestId);
 		return json({ refund });
 	} catch (err) {
-		return json({ error: err instanceof Error ? err.message : "Refund failed" }, 400);
+		if (isRefundRefusedError(err)) {
+			if (held) await releaseHold(ctx, orderId, refundRequestId);
+			return json({ error: { code: "REFUND_REFUSED", message: err.message } }, 422);
+		}
+		const marker: UnconfirmedRefund = held ?? {
+			refundRequestId,
+			amount: input.amount,
+			currency: input.currency,
+			...(input.reason ? { reason: input.reason } : {}),
+			...(input.restock ? { restock: true } : {}),
+			at: new Date().toISOString(),
+		};
+		ctx.log.warn("Refund outcome unconfirmed; holding the order until it is checked", {
+			orderId,
+			refundRequestId,
+			error: err instanceof Error ? err.message : String(err),
+		});
+		try {
+			if (!held) await markRefundUnconfirmed(ctx, orderId, marker);
+		} catch (markErr) {
+			ctx.log.error("Could not record the unconfirmed refund", {
+				orderId,
+				refundRequestId,
+				error: markErr instanceof Error ? markErr.message : String(markErr),
+			});
+		}
+		return refundUnconfirmed(marker);
+	}
+}
+
+/**
+ * Ends the hold once its refund is recorded or refused. A failure here leaves
+ * the hold in place, which is safe: the next retry of the same id settles it
+ * again. So it's logged, not allowed to change the answer.
+ */
+async function releaseHold(
+	ctx: PluginContext,
+	orderId: string,
+	refundRequestId: string,
+): Promise<void> {
+	try {
+		await clearUnconfirmedRefund(ctx, orderId);
+	} catch (err) {
+		ctx.log.error("Could not clear the unconfirmed refund hold", {
+			orderId,
+			refundRequestId,
+			error: err instanceof Error ? err.message : String(err),
+		});
 	}
 }
 
@@ -475,6 +566,25 @@ const REFUNDED_STATUSES: ReadonlySet<Order["status"]> = new Set<Order["status"]>
 	"refunded",
 	"partially-refunded",
 ]);
+
+/** 409 for a refund whose outcome isn't known yet; the card keeps it locked. */
+function refundUnconfirmed(marker: UnconfirmedRefund): Response {
+	return json(
+		{
+			error: {
+				code: "REFUND_UNCONFIRMED",
+				message:
+					"We couldn't confirm whether this refund went through. Check its status before refunding again.",
+				refundRequestId: marker.refundRequestId,
+				amount: marker.amount,
+				currency: marker.currency,
+				...(marker.reason ? { reason: marker.reason } : {}),
+				...(marker.restock ? { restock: true } : {}),
+			},
+		},
+		409,
+	);
+}
 
 async function postOrderStatus(
 	ctx: PluginContext,
@@ -667,10 +777,9 @@ async function getCustomerDetail(ctx: PluginContext, customerId: string): Promis
 	return json({
 		customer: { ...customer, id: customerId },
 		orders: orders.items.map((r) => ({ ...(r.data as Order), id: r.id })),
-		subscriptions: subs.items.map((r) => ({
-			...(r.data as Subscription),
-			id: r.id,
-		})),
+		subscriptions: subs.items.map((r) =>
+			adminSubscriptionRow({ ...(r.data as Subscription), id: r.id }),
+		),
 	});
 }
 
@@ -916,7 +1025,12 @@ function validateShippingZone(
 				if (!Array.isArray(l.regions) || l.regions.some((r) => typeof r !== "string")) {
 					return { ok: false, error: "regions must be an array of strings" };
 				}
-				locations.push({ country: l.country, regions: l.regions as string[] });
+				const regions = [
+					...new Set((l.regions as string[]).map((r) => r.trim()).filter(Boolean)),
+				];
+				locations.push(
+					regions.length > 0 ? { country: l.country, regions } : { country: l.country },
+				);
 			} else {
 				locations.push({ country: l.country });
 			}
@@ -1050,9 +1164,65 @@ function validateShippingMethod(
 		if (input.config === null || typeof input.config !== "object") {
 			return { ok: false, error: "config is required" };
 		}
-		out.config = input.config as ShippingMethodConfig;
+		const config = input.config as ShippingMethodConfig;
+		if (config.type === "local_pickup") {
+			const pickup = validatePickupDetails((config as { pickup?: unknown }).pickup);
+			if (!pickup.ok) return pickup;
+			const { pickup: _raw, ...rest } = config;
+			out.config = {
+				...rest,
+				...(Object.keys(pickup.value).length > 0 ? { pickup: pickup.value } : {}),
+			};
+		} else {
+			out.config = config;
+		}
 	}
 	return { ok: true, value: out };
+}
+
+/** Longest text the merchant can store for each pickup field. */
+export const PICKUP_FIELD_LIMITS = {
+	location: 300,
+	instructions: 1000,
+	hours: 300,
+} as const;
+
+/**
+ * Pickup details are plain text shown to shoppers. Drop control characters,
+ * keep line breaks, trim, and refuse anything over its limit. Angle brackets
+ * are kept as typed ("Gate <B>", "<5 min walk"): every place that shows the
+ * text escapes it (receipt email, checkout, admin).
+ */
+function plainText(value: string): string {
+	return value
+		.replace(/\r\n?/g, "\n")
+		.replace(/[\u0000-\u0009\u000B-\u001F\u007F]/g, "")
+		.replace(/\n{3,}/g, "\n\n")
+		.trim();
+}
+
+function validatePickupDetails(
+	raw: unknown,
+): { ok: true; value: PickupDetails } | { ok: false; error: string } {
+	if (raw === undefined || raw === null) return { ok: true, value: {} };
+	if (typeof raw !== "object" || Array.isArray(raw)) {
+		return { ok: false, error: "pickup must be an object" };
+	}
+	const value: PickupDetails = {};
+	for (const field of Object.keys(PICKUP_FIELD_LIMITS) as Array<keyof PickupDetails>) {
+		const v = (raw as Record<string, unknown>)[field];
+		if (v === undefined || v === null) continue;
+		if (typeof v !== "string") return { ok: false, error: `pickup.${field} must be text` };
+		const text = plainText(v);
+		if (text.length > PICKUP_FIELD_LIMITS[field]) {
+			return {
+				ok: false,
+				error: `pickup.${field} must be ${PICKUP_FIELD_LIMITS[field]} characters or fewer`,
+			};
+		}
+		if (text) value[field] = text;
+	}
+	return { ok: true, value };
 }
 
 async function postShippingMethod(ctx: PluginContext, routeCtx: RouteContext): Promise<Response> {
@@ -1187,6 +1357,43 @@ async function deleteShippingClass(ctx: PluginContext, id: string): Promise<Resp
 	return json({ ok: true });
 }
 
+/** How the admin can cancel a subscription: at period end, at once, or either. */
+type SubscriptionCancelOption = "at_period_end" | "immediate";
+
+/**
+ * A subscription as the admin sees it: the provider's label, how it can be
+ * cancelled and whether a cancelled one can be resumed. The provider's
+ * token stays on the server.
+ */
+type AdminSubscriptionRow = Omit<Subscription, "providerSubscriptionToken"> & {
+	providerLabel: string;
+	cancelOptions: SubscriptionCancelOption[];
+	canResume: boolean;
+};
+
+function adminSubscriptionRow(sub: Subscription): AdminSubscriptionRow {
+	const { providerSubscriptionToken: _token, ...row } = sub;
+	const providerId = sub.providerId ?? "stripe";
+	const provider = getPaymentProvider(providerId);
+	if (providerId === "stripe") {
+		return {
+			...row,
+			providerLabel: provider?.label ?? "Stripe",
+			cancelOptions: ["at_period_end", "immediate"],
+			canResume: true,
+		};
+	}
+	return {
+		...row,
+		providerLabel: provider?.label ?? providerId,
+		cancelOptions:
+			provider?.capabilities?.subscriptionCancel === "period_end"
+				? ["at_period_end"]
+				: ["immediate"],
+		canResume: providerCanResume(sub),
+	};
+}
+
 async function listSubscriptions(ctx: PluginContext, req: Request): Promise<Response> {
 	const url = new URL(req.url);
 	const status = url.searchParams.get("status");
@@ -1242,13 +1449,7 @@ async function listSubscriptions(ctx: PluginContext, req: Request): Promise<Resp
 			items = items.filter((s) => (emailById.get(s.customerId) ?? "").includes(email));
 		}
 		return json({
-			items: items.map((subscription) => {
-				const providerId = subscription.providerId ?? "stripe";
-				return {
-					...subscription,
-					providerLabel: getPaymentProvider(providerId)?.label ?? providerId,
-				};
-			}),
+			items: items.map(adminSubscriptionRow),
 			cursor: result.cursor,
 			hasMore: result.hasMore,
 		});
@@ -1303,6 +1504,11 @@ async function postSubscriptionAction(
 		}
 		return json({ error: `Unknown action ${action}` }, 400);
 	} catch (err) {
+		// The provider said no (already inactive, not supported): nothing
+		// broke, so tell the admin why instead of answering 500.
+		if (isSubscriptionActionRefusedError(err)) {
+			return json({ error: err.message, code: err.code }, 409);
+		}
 		return json({ error: err instanceof Error ? err.message : "Action failed" }, 500);
 	}
 }
@@ -2163,7 +2369,14 @@ async function widgetFailedSubscriptions(ctx: PluginContext): Promise<Response> 
 		subscriptions.count(where),
 		subscriptions.query({ where, limit: 5 }),
 	]);
-	return json({ count, items: result.items.map(({ data, id }) => ({ ...data, id })) });
+	// The provider's token stays on the server.
+	return json({
+		count,
+		items: result.items.map(({ data: { providerSubscriptionToken: _token, ...row }, id }) => ({
+			...row,
+			id,
+		})),
+	});
 }
 
 /**
@@ -2620,6 +2833,9 @@ export const adminApiRoutes = {
 					Object.keys(body).some((k) => VENDOR_PAYOUT_SETTINGS_KEYS.has(k))
 				) {
 					return adminOnly("Only an admin can change vendor payout settings.");
+				}
+				if (!isAdmin(routeCtx) && Object.keys(body).some((k) => COUNTER_SETTINGS_KEYS.has(k))) {
+					return adminOnly("Only an admin can change counter sale settings.");
 				}
 				const currentEnabled = await ctx.kv.get<string[]>("settings:enabledCurrencies");
 				const report = validateSettings(body, {

@@ -11,7 +11,10 @@
 
 import { describe, expect, it } from "bun:test";
 import { createHmac } from "node:crypto";
-import type { PaymentProviderRuntimeContext } from "@dashcommerce/core/payment-provider";
+import {
+	type PaymentProviderRuntimeContext,
+	isRefundRefusedError,
+} from "@dashcommerce/core/payment-provider";
 import { paystackPaymentProvider } from "../src/provider";
 import { verifyPaystackSignature } from "../src/webhook-verify";
 import refundList from "./fixtures/refund-list-by-transaction.json";
@@ -566,6 +569,73 @@ describe("Paystack-Signature verification", () => {
 			secret: credentials.secretKey,
 		});
 		expect(result.ok).toBe(true);
+	});
+});
+
+describe("refund: refused or unconfirmed", () => {
+	const input = {
+		refundRequestId: "refund:order1:abc",
+		paymentReference: "T877626421263494",
+		amount: 100,
+		currency: "KES",
+	};
+
+	async function refundWith(post: () => Response | Promise<Response>): Promise<unknown> {
+		const { ctx } = fakePaystack({
+			"GET /transaction/verify/T877626421263494": () => json(verifyReversalPending),
+			"GET /refund": () => json(emptyRefundList),
+			"POST /refund": post,
+		});
+		return paystackPaymentProvider.refund(ctx, input, credentials).then(
+			() => {
+				throw new Error("expected the refund to fail");
+			},
+			(err: unknown) => err,
+		);
+	}
+
+	it("reports Paystack's refusal of POST /refund as refused, with its message", async () => {
+		// Paystack's answer to a KES 1 refund in test mode, 6 Dec 2026.
+		const err = await refundWith(() =>
+			json(
+				{
+					status: false,
+					message: "The minimum amount you may send in a single refund at this time is: KES5.00",
+				},
+				400,
+			),
+		);
+		expect(isRefundRefusedError(err)).toBe(true);
+		expect((err as Error).message).toBe(
+			"The minimum amount you may send in a single refund at this time is: KES5.00",
+		);
+	});
+
+	for (const status of [401, 403, 404, 422]) {
+		it(`reports a ${status} refusal as refused`, async () => {
+			const err = await refundWith(() => json({ status: false, message: "No" }, status));
+			expect(isRefundRefusedError(err)).toBe(true);
+		});
+	}
+
+	for (const status of [429, 500, 502]) {
+		it(`leaves a ${status} unconfirmed`, async () => {
+			const err = await refundWith(() => json({ status: false, message: "Try again" }, status));
+			expect(err).toBeInstanceOf(Error);
+			expect(isRefundRefusedError(err)).toBe(false);
+		});
+	}
+
+	it("leaves an unreadable 400 unconfirmed", async () => {
+		const err = await refundWith(() => new Response("<html>Bad gateway</html>", { status: 400 }));
+		expect(isRefundRefusedError(err)).toBe(false);
+	});
+
+	it("leaves a network failure unconfirmed", async () => {
+		const err = await refundWith(() => {
+			throw new Error("network timeout");
+		});
+		expect(isRefundRefusedError(err)).toBe(false);
 	});
 });
 
