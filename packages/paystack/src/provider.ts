@@ -20,8 +20,12 @@ import type {
 	PaymentProviderBank,
 	PaymentProviderCredentials,
 	PaymentProviderRuntimeContext,
+	PaymentProviderTerminal,
+	PaymentStatusResult,
 	RefundResult,
 	ResolvePayoutAccountInput,
+	StartInPersonPaymentInput,
+	StartInPersonPaymentResult,
 	VerifyWebhookInput,
 	VerifyWebhookResult,
 } from "@dashcommerce/core/payment-provider";
@@ -412,7 +416,7 @@ function isMerchantShareRefusal(err: unknown): err is PaystackApiError {
  * (`bearer_type: "account"`), as with Stripe Connect. Validated first: a
  * bad share must fail checkout rather than settle everything to the shop.
  */
-function splitFor(input: InitCheckoutInput):
+function splitFor(input: Pick<InitCheckoutInput, "allocations" | "amount">):
 	| {
 			type: "flat";
 			bearer_type: "account";
@@ -641,6 +645,275 @@ function lastFour(accountNumber: string): string {
 	return `****${accountNumber.slice(-4)}`;
 }
 
+// ────────────────────────────────────────────────────────────────────────────
+// In-person (counter) payments
+// ────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Charge API `mobile_money.provider` for a phone prompt, by currency. Only
+ * M-PESA for now: Ghana's networks each need their own code, which the
+ * counter page does not ask for yet.
+ */
+const PHONE_PROVIDER: Record<string, string> = { KES: "mpesa" };
+
+/** Paystack's payment requests (and so terminals) take these currencies only. */
+const TERMINAL_CURRENCIES = new Set(["NGN", "GHS", "ZAR", "USD"]);
+
+/**
+ * "Pay on their phone": a transaction for the exact sale total, with the
+ * same reference, metadata and vendor split as online checkout. Its
+ * `authorization_url` is Paystack's own checkout page, offering whatever
+ * channels the merchant has on for that currency. The `charge.success`
+ * webhook or the counter page's status check confirms it.
+ */
+async function startLinkPayment(
+	ctx: PaymentProviderRuntimeContext,
+	input: StartInPersonPaymentInput,
+	client: PaystackClientOptions,
+	currency: string,
+): Promise<StartInPersonPaymentResult> {
+	if (!SUPPORTED_CURRENCIES.has(currency)) throw new CurrencyNotSupportedError(currency);
+	const split = splitFor(input);
+	let data: PaystackInitializeData;
+	try {
+		data = await call<PaystackInitializeData>(ctx, {
+			client,
+			path: "/transaction/initialize",
+			body: {
+				email: input.customer.email,
+				amount: input.amount,
+				currency,
+				reference: paystackReferenceFor(input.orderDraftId),
+				...(input.returnUrl ? { callback_url: paystackCallbackUrl(input.returnUrl) } : {}),
+				metadata: {
+					...input.metadata,
+					orderDraftId: input.orderDraftId,
+					channel: "in_person",
+				},
+				...(split ? { split } : {}),
+			},
+		});
+	} catch (err) {
+		if (err instanceof PaystackApiError && err.body.code === "unsupported_currency") {
+			throw new CurrencyNotSupportedError(currency);
+		}
+		throw err;
+	}
+	if (!data.authorization_url) throw new Error("Paystack returned no payment page");
+	return {
+		paymentReference: data.reference,
+		status: "pending",
+		paymentUrl: data.authorization_url,
+	};
+}
+
+/** Payment request codes; a counter terminal sale's payment reference. */
+const PAYMENT_REQUEST_PREFIX = "PRQ_";
+
+/** Paystack asks for M-PESA numbers with the country code: +2547…, +2541…. */
+export function paystackPhone(phone: string, currency: string): string {
+	const digits = phone.replace(/[^\d+]/g, "");
+	if (currency === "KES") {
+		if (/^0[17]\d{8}$/.test(digits)) return `+254${digits.slice(1)}`;
+		if (/^254[17]\d{8}$/.test(digits)) return `+${digits}`;
+	}
+	return digits;
+}
+
+/** Charge statuses from https://paystack.com/docs/api/charge. */
+function chargeStatus(status: string | undefined): StartInPersonPaymentResult["status"] {
+	if (status === "success") return "succeeded";
+	if (status === "failed") return "failed";
+	return "pending";
+}
+
+interface PaystackChargeData {
+	reference?: string;
+	status?: string;
+	display_text?: string;
+	message?: string;
+	gateway_response?: string;
+}
+
+interface PaystackPaymentRequestData {
+	id: number;
+	request_code: string;
+	offline_reference?: string;
+	status?: string;
+	paid?: boolean;
+	amount?: number;
+	currency?: string;
+}
+
+interface PaystackTerminalRow {
+	terminal_id?: string;
+	name?: string | null;
+	serial_number?: string | null;
+}
+
+async function startPhonePayment(
+	ctx: PaymentProviderRuntimeContext,
+	input: StartInPersonPaymentInput & { method: { type: "phone"; phone: string } },
+	client: PaystackClientOptions,
+	currency: string,
+): Promise<StartInPersonPaymentResult> {
+	const provider = PHONE_PROVIDER[currency];
+	if (!provider) {
+		throw new Error("Paystack phone prompts are for M-PESA in Kenya (KES) only for now");
+	}
+	const reference = paystackReferenceFor(input.orderDraftId);
+	// /charge takes no inline split (only a saved split_code or a single
+	// subaccount), so core offers vendor products by link only.
+	if (input.allocations && input.allocations.length > 0) {
+		throw new Error("An M-PESA prompt can't be split between vendors; use Pay on their phone");
+	}
+	const data = await call<PaystackChargeData>(ctx, {
+		client,
+		path: "/charge",
+		body: {
+			email: input.customer.email,
+			amount: input.amount,
+			currency,
+			reference,
+			metadata: { ...input.metadata, orderDraftId: input.orderDraftId, channel: "in_person" },
+			mobile_money: { phone: paystackPhone(input.method.phone, currency), provider },
+		},
+	});
+	const status = chargeStatus(data.status);
+	const reason = data.message ?? data.gateway_response;
+	return {
+		// The webhook and /transaction/verify use the same reference.
+		paymentReference: data.reference ?? reference,
+		status,
+		...(status === "failed" && reason ? { reason } : {}),
+	};
+}
+
+/**
+ * A payment request (invoice) pushed to the terminal. Paystack's
+ * `paymentrequest.success` webhook, or the counter page's status check
+ * through /paymentrequest/verify, confirms it, whichever comes first.
+ */
+async function startTerminalPayment(
+	ctx: PaymentProviderRuntimeContext,
+	input: StartInPersonPaymentInput & { method: { type: "terminal"; terminalId: string } },
+	client: PaystackClientOptions,
+	currency: string,
+): Promise<StartInPersonPaymentResult> {
+	if (!TERMINAL_CURRENCIES.has(currency)) throw new CurrencyNotSupportedError(currency);
+	const customer = await call<{ customer_code?: string }>(ctx, {
+		client,
+		path: "/customer",
+		body: {
+			email: input.customer.email,
+			...(input.customer.phone ? { phone: input.customer.phone } : {}),
+		},
+	});
+	if (!customer.customer_code) throw new Error("Paystack returned no customer code");
+	const request = await call<PaystackPaymentRequestData>(ctx, {
+		client,
+		path: "/paymentrequest",
+		body: {
+			customer: customer.customer_code,
+			amount: input.amount,
+			currency,
+			description: `Counter sale, order draft ${input.orderDraftId}`,
+			send_notification: false,
+			// Paystack takes payment request metadata as a JSON string.
+			metadata: JSON.stringify({ orderDraftId: input.orderDraftId, channel: "in_person" }),
+		},
+	});
+	if (!request.request_code || !request.offline_reference) {
+		throw new Error("Paystack returned no payment request to send to the terminal");
+	}
+	await call(ctx, {
+		client,
+		path: `/terminal/${encodeURIComponent(input.method.terminalId)}/event`,
+		body: {
+			type: "invoice",
+			action: "process",
+			data: { id: request.id, reference: request.offline_reference },
+		},
+	});
+	return { paymentReference: request.request_code, status: "pending" };
+}
+
+/**
+ * `paymentrequest.success`: a counter sale paid on a terminal. Paystack's
+ * docs say only that it "contains the invoice details", the same object the
+ * Payment Request API returns, so every field is read defensively: the draft
+ * from `metadata.orderDraftId` (sent as a JSON string, read either way), or
+ * from the description this package writes; the amount as a number or a
+ * numeric string. Core confirms it through /paymentrequest/verify before
+ * creating the order, so the amount and currency come from Paystack's record.
+ */
+function paymentRequestSuccessEvent(data: unknown, raw: unknown): NormalizedPaymentEvent {
+	const unhandled: NormalizedPaymentEvent = {
+		type: "unhandled",
+		providerEventType: "paymentrequest.success",
+		raw,
+	};
+	if (!data || typeof data !== "object") return unhandled;
+	const d = data as Record<string, unknown>;
+	const code = typeof d.request_code === "string" ? d.request_code.trim() : "";
+	if (!code.startsWith(PAYMENT_REQUEST_PREFIX)) return unhandled;
+	const metaDraft = metadataOf(d.metadata)?.orderDraftId;
+	const described =
+		typeof d.description === "string"
+			? /order draft ([0-9a-f]{32})\b/.exec(d.description)?.[1]
+			: undefined;
+	const orderDraftId =
+		typeof metaDraft === "string" && /^[0-9a-f]{32}$/.test(metaDraft) ? metaDraft : described;
+	const amount =
+		typeof d.amount === "number"
+			? d.amount
+			: typeof d.amount === "string" && /^\d+$/.test(d.amount)
+				? Number(d.amount)
+				: undefined;
+	const currency = typeof d.currency === "string" ? d.currency.trim().toUpperCase() : "";
+	if (!orderDraftId || amount === undefined || !currency) return unhandled;
+	const customer =
+		d.customer && typeof d.customer === "object" ? (d.customer as Record<string, unknown>) : {};
+	return {
+		type: "charge.succeeded",
+		orderDraftId,
+		providerId: "paystack",
+		providerEventId: `paymentrequest.success:${code}`,
+		checkoutReference: code,
+		paymentReference: code,
+		amount,
+		currency,
+		customer: { email: typeof customer.email === "string" ? customer.email : "" },
+		channel: "Terminal",
+		raw,
+	};
+}
+
+async function paymentRequestStatus(
+	ctx: PaymentProviderRuntimeContext,
+	client: PaystackClientOptions,
+	requestCode: string,
+): Promise<PaymentStatusResult> {
+	const data = await call<PaystackPaymentRequestData>(ctx, {
+		client,
+		method: "GET",
+		path: `/paymentrequest/verify/${encodeURIComponent(requestCode)}`,
+	});
+	const status =
+		data.paid === true || data.status === "success"
+			? "succeeded"
+			: data.status === "cancelled" || data.status === "failed"
+				? "failed"
+				: "pending";
+	return {
+		status,
+		paymentReference: requestCode,
+		...(typeof data.amount === "number" ? { amount: data.amount } : {}),
+		...(data.currency ? { currency: data.currency.toUpperCase() } : {}),
+		...(status === "failed" ? { reason: `Payment request ${data.status}` } : {}),
+	};
+}
+
 export const paystackPaymentProvider: PaymentProvider = {
 	id: "paystack",
 	label: "Paystack",
@@ -662,6 +935,20 @@ export const paystackPaymentProvider: PaymentProvider = {
 	// In Kenya and South Africa a vendor's payout account is created
 	// without a confirmed name and saved unverified.
 	payoutVerificationCountries: ["NG", "GH"],
+
+	// Counter sales: an M-PESA prompt on the customer's phone, Paystack's
+	// own checkout page opened on their phone (a QR code or shared link), or
+	// a card terminal (core offers terminals only when listTerminals returns
+	// some). A vendor's product is sold by link only: initialize takes an
+	// inline split, while /charge takes only a saved split_code (which would
+	// leave a split group per sale in the dashboard) and a terminal's
+	// payment request takes none.
+	inPersonMethods: ["phone", "terminal", "link"],
+	inPersonSplitMethods: ["link"],
+	inPersonCurrencies: {
+		phone: Object.keys(PHONE_PROVIDER),
+		terminal: [...TERMINAL_CURRENCIES],
+	},
 
 	// Current scheme first; see ./webhook-verify for both.
 	webhookHeaders: ["paystack-signature", "x-paystack-signature"],
@@ -795,6 +1082,10 @@ export const paystackPaymentProvider: PaymentProvider = {
 
 		// Paystack documents `charge.success` for completed payments. It has no
 		// `charge.failed` webhook, so failures are left to the draft expiring.
+		if (event.event === "paymentrequest.success") {
+			return paymentRequestSuccessEvent(event.data, event);
+		}
+
 		if (event.event === "charge.success") {
 			const d = event.data;
 			const metaDraftId = metadataOf(d?.metadata)?.orderDraftId;
@@ -901,19 +1192,17 @@ export const paystackPaymentProvider: PaymentProvider = {
 		ctx: PaymentProviderRuntimeContext,
 		paymentOrCheckoutReference: string,
 		credentials: PaymentProviderCredentials,
-	): Promise<{
-		status: "pending" | "succeeded" | "failed";
-		paymentReference?: string;
-		amount?: number;
-		currency?: string;
-		reason?: string;
-	}> {
+	): Promise<PaymentStatusResult> {
 		const client = toPaystackClient(credentials);
 		if (!paymentOrCheckoutReference) {
 			return {
 				status: "failed",
 				reason: "No reference provided for payment status lookup",
 			};
+		}
+
+		if (paymentOrCheckoutReference.startsWith(PAYMENT_REQUEST_PREFIX)) {
+			return paymentRequestStatus(ctx, client, paymentOrCheckoutReference);
 		}
 
 		const data = await call<PaystackVerifyData>(ctx, {
@@ -966,6 +1255,11 @@ export const paystackPaymentProvider: PaymentProvider = {
 		if (!transactionRef) {
 			throw new Error("Paystack refund requires paymentReference");
 		}
+		if (transactionRef.startsWith(PAYMENT_REQUEST_PREFIX)) {
+			throw new Error(
+				"This counter sale was paid on a Paystack terminal; refund it in your Paystack dashboard",
+			);
+		}
 
 		// Paystack accepts an identical second refund as a new one (tested on
 		// 19 Nov 2026), so a retry with the same refundRequestId must find the
@@ -991,6 +1285,51 @@ export const paystackPaymentProvider: PaymentProvider = {
 			amount: data.amount,
 			currency: (data.currency ?? input.currency).toUpperCase(),
 		};
+	},
+
+	async listTerminals(
+		ctx: PaymentProviderRuntimeContext,
+		credentials: PaymentProviderCredentials,
+	): Promise<PaymentProviderTerminal[]> {
+		const rows = await call<PaystackTerminalRow[]>(ctx, {
+			client: toPaystackClient(credentials),
+			method: "GET",
+			// Paystack's docs say `per_page`, but the live API refuses it
+			// ('"per_page" must be a string') and takes `perPage`.
+			path: "/terminal?perPage=100",
+		});
+		const terminals: PaymentProviderTerminal[] = [];
+		for (const row of Array.isArray(rows) ? rows : []) {
+			const id = row?.terminal_id?.trim();
+			if (!id) continue;
+			terminals.push({ id, name: row.name?.trim() || row.serial_number?.trim() || id });
+		}
+		return terminals;
+	},
+
+	async startInPersonPayment(
+		ctx: PaymentProviderRuntimeContext,
+		input: StartInPersonPaymentInput,
+		credentials: PaymentProviderCredentials,
+	): Promise<StartInPersonPaymentResult> {
+		const email = input.customer.email?.trim();
+		if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+			throw new Error("Paystack needs an email for every payment");
+		}
+		const currency = input.currency.trim().toUpperCase();
+		const client = toPaystackClient(credentials);
+		const withEmail = { ...input, customer: { ...input.customer, email } };
+		const method = input.method;
+		if (method.type === "phone") {
+			return startPhonePayment(ctx, { ...withEmail, method }, client, currency);
+		}
+		if (method.type === "link") {
+			return startLinkPayment(ctx, withEmail, client, currency);
+		}
+		if (input.allocations && input.allocations.length > 0) {
+			throw new Error("A card terminal payment can't be split between vendors");
+		}
+		return startTerminalPayment(ctx, { ...withEmail, method }, client, currency);
 	},
 
 	/**

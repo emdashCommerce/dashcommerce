@@ -482,6 +482,70 @@ export interface CreatedPayoutAccount {
 	metadata?: Record<string, string>;
 }
 
+/**
+ * How staff take payment at a counter: a prompt on the customer's phone
+ * (M-PESA and other mobile money), a card terminal, or a payment link the
+ * customer opens on their own phone (shown as a QR code, or shared by
+ * WhatsApp, SMS or email).
+ */
+export type InPersonMethodType = "phone" | "terminal" | "link";
+
+/** A provider's card terminal the merchant can push a payment to. */
+export interface PaymentProviderTerminal {
+	id: string;
+	name: string;
+}
+
+/**
+ * An in-person (counter) payment. Core has already priced the sale, held the
+ * stock and stored the order draft; the provider only asks for the money.
+ */
+export interface StartInPersonPaymentInput {
+	orderDraftId: string;
+	/** Integer minor units. */
+	amount: number;
+	currency: string;
+	/**
+	 * `email` is always set: the customer's, else the shop's email from
+	 * Settings, else the signed-in staff member's (some providers refuse a
+	 * charge without one).
+	 */
+	customer: { email: string; phone?: string };
+	method:
+		| { type: "phone"; phone: string }
+		| { type: "terminal"; terminalId: string }
+		| { type: "link" };
+	/**
+	 * Per-vendor shares, as for online checkout. Present only for a sale
+	 * with vendor-owned items, and only for a method the provider lists in
+	 * `inPersonSplitMethods`. Sums to `amount - platformRemainderMinor`.
+	 */
+	allocations?: PaymentProviderSplitAllocation[];
+	platformRemainderMinor?: number;
+	/** The same draft metadata online checkout sends (`orderDraftId`, `sessionId`, …). */
+	metadata?: Record<string, string>;
+	/** Where the provider's page sends the customer after paying (`link` only). */
+	returnUrl?: string;
+}
+
+export interface StartInPersonPaymentResult {
+	/**
+	 * What core passes to `getPaymentStatus` while it waits, and stores on
+	 * the order. A `charge.succeeded` webhook for the payment must carry the
+	 * same `paymentReference`.
+	 */
+	paymentReference: string;
+	/** Usually `pending`: the customer still has to approve. */
+	status: "pending" | "succeeded" | "failed";
+	/** The provider's reason, when it refused at once. */
+	reason?: string;
+	/**
+	 * `link` only: the provider's own payment page for this sale. Core shows
+	 * it as a QR code and offers it to share; it must be an https URL.
+	 */
+	paymentUrl?: string;
+}
+
 export interface PaymentProvider {
 	readonly id: string;
 	readonly label: string;
@@ -605,6 +669,41 @@ export interface PaymentProvider {
 		ctx: PaymentProviderRuntimeContext,
 		credentials: PaymentProviderCredentials,
 	): Promise<ConnectionCheckResult>;
+
+	/**
+	 * In-person (counter) payments. Declare the methods the provider can take
+	 * and implement `startInPersonPayment`; core polls `getPaymentStatus`
+	 * (required for counter sales) until the payment is settled. The order is
+	 * created through the same path as an online one, from the webhook or
+	 * from that status check, whichever comes first.
+	 */
+	readonly inPersonMethods?: readonly InPersonMethodType[];
+
+	/**
+	 * The in-person methods that can carry a vendor split (`allocations`).
+	 * A counter sale with vendor-owned items is offered only these; with
+	 * none, such a sale is refused and has to be sold online.
+	 */
+	readonly inPersonSplitMethods?: readonly InPersonMethodType[];
+
+	/**
+	 * Currencies a method is limited to, e.g. `{ phone: ["KES"] }` for an
+	 * M-PESA prompt. A method not listed takes every currency the provider
+	 * supports. Core offers only the methods that fit the sale's currency.
+	 */
+	readonly inPersonCurrencies?: Readonly<Partial<Record<InPersonMethodType, readonly string[]>>>;
+
+	/** The merchant's card terminals, for the `terminal` method. */
+	listTerminals?(
+		ctx: PaymentProviderRuntimeContext,
+		credentials: PaymentProviderCredentials,
+	): Promise<PaymentProviderTerminal[]>;
+
+	startInPersonPayment?(
+		ctx: PaymentProviderRuntimeContext,
+		input: StartInPersonPaymentInput,
+		credentials: PaymentProviderCredentials,
+	): Promise<StartInPersonPaymentResult>;
 
 	/**
 	 * Provider-managed payout onboarding. When a provider implements these,

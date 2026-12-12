@@ -79,7 +79,13 @@ export const SETTINGS_KEYS = [
 	"stripeWebhookSecret",
 	"checkoutMode",
 	"paymentProvider",
+	"counterSalesEnabled",
+	"counterIdleMinutes",
+	"storeEmail",
 ] as const;
+
+/** Minutes without use before the Counter sale page closes the counter. */
+export const DEFAULT_COUNTER_IDLE_MINUTES = 15;
 
 export type SettingsKey = (typeof SETTINGS_KEYS)[number];
 
@@ -162,7 +168,21 @@ export function validateSettingsKey(
 		case "reviewsRequireApproval":
 		case "reviewsRequirePurchase":
 		case "connectEnabled":
+		case "counterSalesEnabled":
 			return asBool(value, key);
+		case "counterIdleMinutes":
+			return asInt(value, key, 1, 240);
+		case "storeEmail": {
+			// The shop's own address. A counter sale with no customer email
+			// gives it to the provider. Optional; null or "" clears it.
+			if (value === null || value === "") return ok(null);
+			if (typeof value !== "string") return bad("storeEmail must be a string");
+			const email = value.trim().toLowerCase();
+			if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+				return bad("Enter a valid email address, for example shop@example.com");
+			}
+			return ok(email);
+		}
 		case "downloadTokenTtlHours":
 			return asInt(value, key, 1, 24 * 365);
 		case "downloadMaxUses":

@@ -77,11 +77,14 @@ For provider authors, `PaymentProvider` can declare:
 - `splitSettlement` on a `charge.succeeded` event: optional provider-reported per-account amounts, platform remainder and fee. Core stores it on `Order.providerSplits` for reconciliation; it never changes the shares core computed.
 - `capabilities.subscriptions` plus optional `getSubscription`, `cancelSubscription` and `resumeSubscription`: core stores the provider's subscription/plan id from the first `charge.succeeded` that carries `subscription`, records later charges as invoices, and dispatches cancel/resume. Return `ProviderSubscriptionInfo`. A provider that cannot pause or change plans in place can omit those methods; core refuses the action with a readable error.
 - `parseWebhookEvent` may return `subscription.updated` for a cancellation or status change outside a charge. Core updates the local row and does not create an order.
+- `inPersonMethods`, `listTerminals` and `startInPersonPayment`: counter sales (see "Counter sales" below). Declare any of `"phone"` (a payment prompt on the customer's phone), `"terminal"` (a card terminal) and `"link"` (the provider's own payment page, opened on the customer's phone). `startInPersonPayment` gets `{ orderDraftId, amount, currency, customer: { email, phone? }, method, allocations?, platformRemainderMinor?, metadata?, returnUrl? }` and returns `{ paymentReference, status }`, plus `paymentUrl` (an https page on the provider) for `link`; `returnUrl` is where the provider's page sends the customer after paying. Core then asks `getPaymentStatus(paymentReference)` until the sale settles, so a counter provider must implement it. A `charge.succeeded` webhook for the payment must carry the same `paymentReference` and `orderDraftId`. `listTerminals` returns the account's terminals (`{ id, name }`). Optional: `inPersonCurrencies` limits a method to some currencies (for example `{ phone: ["KES"] }`), and `inPersonSplitMethods` lists the methods that can carry a vendor split (`allocations` and `platformRemainderMinor`, worked out as for online checkout).
 - Keep your own transaction fee on the platform (Paystack's `bearer_type: account`, Flutterwave's default) so each vendor receives exactly the share core computed.
 
 `parseWebhookEvent` may return `refund.updated` to move a pending refund to `succeeded` or `failed`. A failed refund stops counting against its order: the refunded total, payment status and order status are worked out again, and stock the refund put back is taken back off.
 
 Event-level dedup skips a repeated delivery even if the first one failed, so a duplicate side effect never runs. The exception is a failure to confirm the payment with the provider (`getPaymentStatus` throwing or not reporting paid). That failure happens before any side effect, so the provider's retry is processed.
+
+A hosted order doesn't wait on the webhook alone. While the thank-you page polls `orders/by-draft`, core asks the provider (`getPaymentStatus`, at most once every 10 seconds per checkout) whether the payment went through, checks the reference, amount and currency against the saved checkout, and records a paid one exactly as the webhook would: same order, stock, emails and subscription. Order creation claims the payment first (an `order-create:<paymentReference>` row in the webhook dedup log), so when the webhook and the return check arrive together only one creates the order and the other is answered as a duplicate. A claim left by a caller that died mid-way is taken over after two minutes. A mismatch or failed payment creates no order and is logged. Stripe still waits for its webhook.
 
 If the provider refuses the cart's currency (an account not enabled for it, say), throw `CurrencyNotSupportedError` from `initCheckout`. Core answers `create-session` with a 400 that tells the customer to choose another currency, instead of a 500.
 
@@ -249,7 +252,8 @@ email-throttle:{category}:* per-customer email de-duplication keys
 
 React pages served at `/_emdash/admin/plugins/dashcommerce/*`:
 
-- Orders (list, detail, refund, status transitions)
+- Orders (list, detail, refund, status transitions, online or counter filter)
+- Counter sale (sell in person: phone prompt, Pay on their phone, or card terminal; off until an admin turns it on)
 - Customers (list, detail, order history)
 - Coupons (CRUD + usage reports)
 - Shipping (zones + methods + classes)
@@ -264,11 +268,12 @@ React pages served at `/_emdash/admin/plugins/dashcommerce/*`:
 
 Editors run the shop day to day; refunds and payment settings are for EmDash Admins only.
 
-EmDash refuses a private plugin route to anyone without the route's `permission`, and a route that declares none needs `plugins:manage`, which only Admins hold. The admin routes behind the Orders, Customers, Coupons, Shipping, Tax, Subscriptions, Reviews, Vendors, Reports and Settings pages, and the dashboard widgets, declare `plugins:read` (Editors and up), the permission EmDash's admin uses to show plugins and their pages. EmDash checks one permission per route, not per method, so DashCommerce checks the caller's role (`ctx.user.role`) itself on the money actions:
+EmDash refuses a private plugin route to anyone without the route's `permission`, and a route that declares none needs `plugins:manage`, which only Admins hold. The admin routes behind the Orders, Customers, Coupons, Shipping, Tax, Subscriptions, Reviews, Vendors, Reports, Settings and Counter sale pages, and the dashboard widgets, declare `plugins:read` (Editors and up), the permission EmDash's admin uses to show plugins and their pages. EmDash checks one permission per route, not per method, so DashCommerce checks the caller's role (`ctx.user.role`) itself on the money actions:
 
 - `POST /admin/orders/refund` — 403 "Only an admin can issue refunds."
 - `POST /admin/settings` with the payment provider, checkout mode, Stripe keys or a provider's keys — 403 "Only an admin can change payment settings." Other settings save as before.
 - `POST /admin/settings` with the marketplace switch (`connectEnabled`) or the platform fee (`connectPlatformFeePercent`) — 403 "Only an admin can change vendor payout settings."
+- `POST /admin/settings` with counter sales on or off, the counter's idle time or the shop email for walk-in sales — 403 "Only an admin can change counter sale settings."
 - `POST /admin/orders/status` to Refunded or Partially refunded — 403 "Only an admin can mark an order refunded." A refunded status should come from a real refund; an admin can still set one by hand for a refund made in the provider's dashboard. The order page hides those two statuses from non-admins.
 - `POST /admin/stripe/ping` and `POST /admin/payments/check-connection` — admin-only, since only an admin can set the keys they test.
 - `POST /admin/subscriptions/action` (cancel, resume) — 403 "Only an admin can change a subscription."
@@ -283,6 +288,30 @@ A call with no signed-in user is refused. The order detail and settings response
 The admin follows the EmDash admin's light or dark mode: its colours come from EmDash's theme tokens, with light fallbacks for hosts without them. It uses CSS `color-mix()`, so it needs a browser from 2023 or later (Chrome 111, Safari 16.2, Firefox 113).
 
 To restyle it, set any of these CSS variables in your admin: `--dc-card-bg`, `--dc-card-fg`, `--dc-text-muted`, `--dc-text-subtle`, `--dc-label`, `--dc-input-bg`, `--dc-input-fg`, `--dc-border`, `--dc-hairline`. Status badges, destructive buttons, dialog backdrops and shadows use fixed colours that read the same in both modes.
+
+### Counter sales
+
+Counter sales are **off until an admin turns them on** (Settings → Counter sales → "Turn on counter sales"; `settings:counterSalesEnabled`). While off, every counter route answers 404. Counter sale is always in the sidebar, because EmDash's sidebar can't hide an entry at runtime; while off, the page says so and points to Settings. Only Admins can turn it on or change its settings.
+
+The **Counter sale** page sells in person from the same products and stock as the shop. Staff find products, then choose how the customer pays: a prompt on the customer's phone, **Pay on their phone**, or a card terminal when the provider lists one. Only methods the provider declares for the sale's currency are offered. Stock is held while the customer pays (one hold per staff member, 15 minutes at most). The page checks `admin/counter/status` every 3 seconds and shows "Paid. Order 1042", or "Cancelled or declined" / "Timed out" (after 5 minutes) with a Retry button; a failed or timed-out sale releases the stock.
+
+**Pay on their phone** shows the provider's own payment page (with whatever channels the shop has turned on there: card, bank transfer, mobile money and so on) as a QR code for the customer to scan. The QR code is drawn by the page itself (`src/admin/qr.ts`), with no outside service. Staff can also tap **Share on WhatsApp** (a `wa.me` link with the message filled in, to the customer's number when one with a country code was typed, or a local number in the shop's country), **Send by SMS** (an `sms:` link) or **Copy link**; nothing is sent until staff tap send in their own app. When staff enter the customer's email, the link is emailed with the shop's EmDash email. The message holds only the total, the shop's name and the link. The link is shown only while the sale waits; a customer who pays after the time-out still gets their order. A card declined on the provider's page doesn't end the sale, since the customer can try again there.
+
+**Vendors' products** can be sold by the methods the provider lists in `inPersonSplitMethods`. Core works out each vendor's share exactly as for online checkout and the provider sends it with the payment. A sale with a vendor's product is offered only those methods; where none applies it is refused with "sell it online", and the product list leaves vendors' products out. The provider's own record of the split is saved on the order from its webhook, as for online orders, also when the status check created the order first.
+
+The order is created through the same path as an online order (stock, coupons, receipt email), from the signed webhook or from the status check, whichever confirms first. The status check uses the hosted-return verification above: it asks the provider, checks the reference, amount and currency against the sale, and claims the payment before creating the order, so the two paths never make two orders. A mismatch creates no order and is logged. If the customer still pays after a time-out, the order is still created; the page keeps checking a failed terminal sale (a card can be tapped late), warns before "New sale" drops a sale that may still be paid, and Retry sends `retryOf`: the route refuses with 409 if the earlier attempt was paid or is still waiting.
+
+The customer's email and phone are optional. With an email, the order, the customer record and the receipt use it. Without one, the order goes to a shared walk-in customer (`walk-in@counter.invalid`, which keeps no phone number) and no receipt is sent. The provider still needs an email to take the payment: the shop email for walk-in sales from Settings (`settings:storeEmail`) is used, or else the seller's own. Every counter screen says a sale is paid only when the screen says **Paid**, never because of a customer's SMS or screenshot. After a set time without use (15 minutes by default, 1 to 240, `settings:counterIdleMinutes`) the page clears the sale on screen and closes the counter; a payment already started still becomes an order.
+
+Orders carry `channel: "in_person"`, `soldBy` (the seller's EmDash user id) and `soldByName`; the order page shows "Counter sale by …" and `GET /admin/orders?channel=in_person` (or `online`) filters by it. Subscription products are sold online only for now, and the product list covers simple prices (not variant pickers).
+
+```
+GET    /admin/counter/setup               Provider, methods, splitMethods, terminals, currency, currencies, country, idleMinutes
+GET    /admin/counter/products?q=         Products priced in the sale's currency (vendor: true on a vendor's)
+POST   /admin/counter/sale                { lines, method, customerEmail?, customerPhone?, currency?, retryOf? }
+                                          method: { type: "phone", phone } | { type: "terminal", terminalId } | { type: "link" }
+GET    /admin/counter/status?draft={id}   pending (paymentUrl for a link) | paid (orderNumber) | failed (declined | timed_out)
+```
 
 Field widgets (for use in any collection via `widget: "dashcommerce:<name>"`):
 
