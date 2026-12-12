@@ -13,7 +13,7 @@
 import type { PluginContext } from "emdash";
 import { loadStorefrontTextOverridesFromKv, t, type StorefrontTextMap } from "../astro/storefront-text";
 import type { Order, OrderItem } from "../types";
-import { greet } from "./format";
+import { greetAddress } from "./format";
 import { escapeHtml, renderHtml } from "./layout";
 import type { ComposedEmail } from "./receipt";
 
@@ -38,7 +38,7 @@ export function composeReviewRequest(
 	const subject = t("email.review.subject", text, vars);
 
 	const textBody = [
-		greet(order.billingAddress.firstName, text),
+		greetAddress(order.billingAddress, text),
 		"",
 		t("email.review.body", text),
 		"",
@@ -59,7 +59,7 @@ export function composeReviewRequest(
 
 	const body = `
 	<h1>${escapeHtml(t("email.review.heading", text))}</h1>
-	<p>${escapeHtml(greet(order.billingAddress.firstName, text))}</p>
+	<p>${escapeHtml(greetAddress(order.billingAddress, text))}</p>
 	<p>${escapeHtml(t("email.review.bodyHtml", text))}</p>
 	<ul style="margin:12px 0 18px 20px; padding:0; color:#3f3f46; font-size:14px; line-height:1.6;">${listHtml}</ul>
 	${reviewCtaUrl ? `<p><a class="btn" href="${escapeHtml(reviewCtaUrl)}">${escapeHtml(t("email.review.cta", text))}</a></p>` : ""}

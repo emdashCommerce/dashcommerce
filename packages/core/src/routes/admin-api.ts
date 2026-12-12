@@ -262,6 +262,16 @@ async function knownSkinIds(ctx: PluginContext): Promise<Set<string>> {
 	return ids;
 }
 
+/**
+ * Turning counter sales on, how soon the counter closes and the email a
+ * walk-in sale gives the provider: admin-only.
+ */
+const COUNTER_SETTINGS_KEYS: ReadonlySet<string> = new Set<string>([
+	"counterSalesEnabled",
+	"counterIdleMinutes",
+	"storeEmail",
+]);
+
 // ────────────────────────────────────────────────────────────────────────────
 // Settings — GET/POST with secret masking (validation lives in settings/schema)
 // ────────────────────────────────────────────────────────────────────────────
@@ -370,6 +380,7 @@ async function queryOrders(ctx: PluginContext, req: Request): Promise<Response> 
 	const status = url.searchParams.get("status");
 	const paymentStatus = url.searchParams.get("paymentStatus");
 	const currency = url.searchParams.get("currency");
+	const channel = url.searchParams.get("channel");
 	const email = url.searchParams.get("email")?.trim().toLowerCase();
 	const from = url.searchParams.get("from");
 	const to = url.searchParams.get("to");
@@ -417,6 +428,9 @@ async function queryOrders(ctx: PluginContext, req: Request): Promise<Response> 
 			return dateB - dateA; // desc
 		});
 		if (currency) items = items.filter((o) => o.currency === currency);
+		// Unset channel means the online shop (orders from before counter sales).
+		if (channel === "in_person") items = items.filter((o) => o.channel === "in_person");
+		if (channel === "online") items = items.filter((o) => o.channel !== "in_person");
 		if (email) {
 			items = items.filter((o) => o.customerEmail.toLowerCase().includes(email));
 		}
@@ -2934,6 +2948,9 @@ export const adminApiRoutes = {
 				}
 				if (!isAdmin(routeCtx) && Object.keys(body).some((k) => EXTENSION_SETTINGS_KEYS.has(k))) {
 					return adminOnly("Only an admin can change the extension secret.");
+				}
+				if (!isAdmin(routeCtx) && Object.keys(body).some((k) => COUNTER_SETTINGS_KEYS.has(k))) {
+					return adminOnly("Only an admin can change counter sale settings.");
 				}
 				const currentEnabled = await ctx.kv.get<string[]>("settings:enabledCurrencies");
 				const skinIds =

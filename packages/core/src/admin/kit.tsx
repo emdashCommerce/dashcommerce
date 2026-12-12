@@ -39,6 +39,7 @@ export {
 import { CURRENCY_TABLE, getCurrencyInfo, type CurrencyInfo } from "../data/currencies";
 
 export { getCurrencyInfo } from "../data/currencies";
+export { AdminApiError } from "./response-error";
 import { COUNTRY_TABLE, type CountryInfo } from "../data/countries";
 import { format as formatMoney, type Money as MoneyValue } from "../money";
 import { T, TONES } from "./theme";
