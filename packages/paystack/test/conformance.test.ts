@@ -70,6 +70,70 @@ function paystackOk(data: unknown, meta?: Record<string, unknown>): Response {
 	);
 }
 
+const TRIAL_PLAN = "PLN_trial_conformance";
+const TRIAL_ENDS_AT = "2027-01-12T09:00:00.000Z";
+
+/**
+ * Paystack for the free-trial check. It remembers subscriptions, so a second
+ * start on the same card check finds the first one instead of creating it.
+ */
+function trialPaystack() {
+	const subscriptions: Array<Record<string, unknown>> = [];
+	return ({ url, method, body }: { url: string; method: string; body?: unknown }): Response => {
+		const parsed = new URL(url);
+		if (parsed.pathname === "/plan" && method === "POST") {
+			return paystackOk({ id: 77, plan_code: TRIAL_PLAN });
+		}
+		if (parsed.pathname === "/transaction/initialize") {
+			const sent = body as { reference?: string; amount?: number; plan?: string };
+			if (sent.plan) throw new Error("a card check must not be initialised on a plan");
+			return paystackOk({
+				authorization_url: "https://checkout.paystack.com/conformance-trial",
+				access_code: "conformance-trial",
+				reference: sent.reference ?? REFERENCE,
+			});
+		}
+		if (parsed.pathname.startsWith("/transaction/verify/")) {
+			const reference = decodeURIComponent(parsed.pathname.split("/").pop() ?? "");
+			return paystackOk({
+				id: 1003,
+				reference,
+				amount: 1000,
+				currency: "KES",
+				status: "success",
+				channel: "card",
+				metadata: { trialPlanCode: TRIAL_PLAN },
+				customer: { customer_code: "CUS_conformance", email: "conformance@example.com" },
+				authorization: {
+					authorization_code: "AUTH_conformance",
+					reusable: reference !== "ref_check_not_reusable",
+					channel: "card",
+				},
+			});
+		}
+		if (parsed.pathname === `/plan/${TRIAL_PLAN}`) {
+			return paystackOk({ id: 77, plan_code: TRIAL_PLAN });
+		}
+		if (parsed.pathname === "/subscription" && method === "GET") {
+			return paystackOk(subscriptions);
+		}
+		if (parsed.pathname === "/subscription" && method === "POST") {
+			const sent = body as { start_date: string };
+			const row = {
+				subscription_code: `SUB_trial_${subscriptions.length + 1}`,
+				email_token: `tok_trial_${subscriptions.length + 1}`,
+				status: "active",
+				payments_count: 0,
+				next_payment_date: sent.start_date,
+				plan: { plan_code: TRIAL_PLAN, interval: "monthly", currency: "KES", amount: 2500 },
+			};
+			subscriptions.push(row);
+			return paystackOk(row);
+		}
+		throw new Error(`Paystack trial fixture has no response for ${method} ${url}`);
+	};
+}
+
 describePaymentProviderConformance("PaymentProvider conformance (Paystack)", () => ({
 	createProvider: () => paystackPaymentProvider,
 	credentials: { secretKey: SECRET_KEY, webhookSecret: WEBHOOK_SECRET },
@@ -159,6 +223,22 @@ describePaymentProviderConformance("PaymentProvider conformance (Paystack)", () 
 					recurring: { interval: "week", intervalCount: 1 },
 				},
 			],
+		},
+	},
+	subscriptionTrials: {
+		respond: trialPaystack(),
+		checkoutInput: { currency: "KES", amount: 2500 },
+		start: {
+			paymentReference: "ref_check_ok",
+			trialEndsAt: TRIAL_ENDS_AT,
+			customerEmail: "conformance@example.com",
+			currency: "KES",
+		},
+		notPossible: {
+			paymentReference: "ref_check_not_reusable",
+			trialEndsAt: TRIAL_ENDS_AT,
+			customerEmail: "conformance@example.com",
+			currency: "KES",
 		},
 	},
 	knownGaps: {
