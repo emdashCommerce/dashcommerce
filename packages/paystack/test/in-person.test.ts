@@ -328,7 +328,14 @@ describe("Paystack counter sales", () => {
 					credentials,
 				),
 			).rejects.toThrow(/dashboard/);
-			// Nothing was sent to Paystack.
+			// Nothing was sent, so the admin can act on it straight away.
+			await expect(
+				paystackPaymentProvider.refund(
+					ctx,
+					{ paymentReference: "PRQ_counter1", refundRequestId: "rr1", currency: "NGN" },
+					credentials,
+				),
+			).rejects.toMatchObject({ code: "refund_refused" });
 			expect(calls).toHaveLength(0);
 		});
 	});

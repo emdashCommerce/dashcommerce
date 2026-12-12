@@ -7,7 +7,10 @@
 
 import { createHmac } from "node:crypto";
 import { getPaymentProvider, resetPaymentProviders } from "@dashcommerce/core/payment-provider";
-import { describePaymentProviderConformance } from "../../core/test/helpers/payment-provider-conformance";
+import {
+	type PaymentProviderConformanceHttpRequest,
+	describePaymentProviderConformance,
+} from "../../core/test/helpers/payment-provider-conformance";
 import { registerPaystackProvider } from "../src/index";
 import { paystackPaymentProvider } from "../src/provider";
 
@@ -134,6 +137,45 @@ function trialPaystack() {
 	};
 }
 
+function respond({ url, method, body }: PaymentProviderConformanceHttpRequest): Response {
+	const parsed = new URL(url);
+	if (parsed.pathname === "/transaction/initialize") {
+		const reference =
+			body && typeof body === "object" && "reference" in body
+				? String((body as { reference: string }).reference)
+				: REFERENCE;
+		return paystackOk({
+			authorization_url: "https://checkout.paystack.com/conformance",
+			access_code: "conformance",
+			reference,
+		});
+	}
+	if (parsed.pathname.startsWith("/transaction/verify/")) {
+		return paystackOk({
+			id: 1001,
+			reference: decodeURIComponent(parsed.pathname.split("/").pop() ?? REFERENCE),
+			amount: 2500,
+			currency: "KES",
+			status: "success",
+		});
+	}
+	if (parsed.pathname === "/subscription/disable") {
+		return paystackOk({});
+	}
+	if (parsed.pathname === "/refund" && method === "GET") {
+		return paystackOk([], { pageCount: 1 });
+	}
+	if (parsed.pathname === "/refund") {
+		return paystackOk({
+			id: 2002,
+			status: "processed",
+			amount: 2500,
+			currency: "KES",
+		});
+	}
+	throw new Error(`Paystack conformance fixture has no response for ${method} ${url}`);
+}
+
 describePaymentProviderConformance("PaymentProvider conformance (Paystack)", () => ({
 	createProvider: () => paystackPaymentProvider,
 	credentials: { secretKey: SECRET_KEY, webhookSecret: WEBHOOK_SECRET },
@@ -149,44 +191,18 @@ describePaymentProviderConformance("PaymentProvider conformance (Paystack)", () 
 		},
 		headers: (signatureHeader) => new Headers({ "paystack-signature": signatureHeader }),
 	},
-	respond: ({ url, method, body }) => {
-		const parsed = new URL(url);
-		if (parsed.pathname === "/transaction/initialize") {
-			const reference =
-				body && typeof body === "object" && "reference" in body
-					? String((body as { reference: string }).reference)
-					: REFERENCE;
-			return paystackOk({
-				authorization_url: "https://checkout.paystack.com/conformance",
-				access_code: "conformance",
-				reference,
-			});
-		}
-		if (parsed.pathname.startsWith("/transaction/verify/")) {
-			return paystackOk({
-				id: 1001,
-				reference: decodeURIComponent(parsed.pathname.split("/").pop() ?? REFERENCE),
-				amount: 2500,
-				currency: "KES",
-				status: "success",
-			});
-		}
-		if (parsed.pathname === "/subscription/disable") {
-			return paystackOk({});
-		}
-		if (parsed.pathname === "/refund" && method === "GET") {
-			return paystackOk([], { pageCount: 1 });
-		}
-		if (parsed.pathname === "/refund") {
-			return paystackOk({
-				id: 2002,
-				status: "processed",
-				amount: 2500,
-				currency: "KES",
-			});
-		}
-		throw new Error(`Paystack conformance fixture has no response for ${method} ${url}`);
-	},
+	respond,
+	// Paystack answers a refund below its minimum with a readable 400.
+	refundRefusal: (request) =>
+		request.method === "POST" && new URL(request.url).pathname === "/refund"
+			? new Response(
+					JSON.stringify({
+						status: false,
+						message: "The minimum amount you may send in a single refund at this time is: KES5.00",
+					}),
+					{ status: 400, headers: { "Content-Type": "application/json" } },
+				)
+			: respond(request),
 	registry: {
 		register: () => {
 			registerPaystackProvider();

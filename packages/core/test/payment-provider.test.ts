@@ -10,6 +10,7 @@ import { refundOrder } from "../src/orders/refund";
 import {
 	type InitCheckoutInput,
 	createMockPaymentProvider,
+	isRefundRefusedError,
 	registerPaymentProvider,
 	requirePaymentProvider,
 	resetPaymentProviders,
@@ -28,10 +29,17 @@ afterEach(() => {
 	resetPaymentProviders();
 });
 
+/**
+ * A fake Stripe answering every call with `handler`, except the refund list
+ * the adapter reads before creating a refund: that has no refunds.
+ */
 function runtimeCtx(handler: (url: string, init?: RequestInit) => Record<string, unknown>) {
 	return {
 		http: {
 			fetch: async (url: string, init?: RequestInit) => {
+				if ((init?.method ?? "GET") === "GET" && new URL(url).pathname === "/v1/refunds") {
+					return new Response(JSON.stringify({ object: "list", data: [], has_more: false }));
+				}
 				const body = handler(url, init);
 				return new Response(JSON.stringify(body), { status: 200 });
 			},
@@ -207,6 +215,153 @@ describe("checkoutReference vs paymentReference", () => {
 		expect(form.reason).toBe("requested_by_customer");
 		expect(form["metadata[orderId]"]).toBe("ord_1");
 		expect(form["metadata[orderNumber]"]).toBe("1001");
+		expect(form["metadata[refundRequestId]"]).toBe("refund_req_meta");
+	});
+});
+
+describe("Stripe refund: refused, unconfirmed or already made", () => {
+	const input = {
+		paymentReference: "pi_1",
+		refundRequestId: "refund:order:attempt-a",
+		currency: "USD",
+		amount: 100,
+	};
+
+	/** A fake Stripe with these refunds on pi_1 and this answer to refund create. */
+	function stripe(
+		existing: Array<Record<string, unknown>>,
+		create: () => Response = () =>
+			new Response(
+				JSON.stringify({ id: "re_new", amount: 100, currency: "usd", status: "succeeded" }),
+			),
+	) {
+		const calls: string[] = [];
+		const ctx = {
+			http: {
+				fetch: async (url: string, init?: RequestInit) => {
+					const method = init?.method ?? "GET";
+					const parsed = new URL(url);
+					calls.push(`${method} ${parsed.pathname}`);
+					if (method === "GET" && parsed.pathname === "/v1/refunds") {
+						const after = parsed.searchParams.get("starting_after");
+						const page = after
+							? existing.slice(existing.findIndex((r) => r.id === after) + 1)
+							: existing;
+						return new Response(
+							JSON.stringify({ object: "list", data: page.slice(0, 1), has_more: page.length > 1 }),
+						);
+					}
+					if (method === "POST" && parsed.pathname === "/v1/refunds") return create();
+					throw new Error(`Unexpected Stripe call: ${method} ${url}`);
+				},
+			},
+			log: { info() {}, warn() {}, error() {} },
+		};
+		return { ctx, calls };
+	}
+
+	const refund = (ctx: ReturnType<typeof stripe>["ctx"]) =>
+		stripePaymentProvider
+			.refund(ctx, input, { secretKey: "sk_test_x" })
+			.catch((err: unknown) => err);
+
+	const stripeError = (status: number, error: Record<string, unknown>) => () =>
+		new Response(JSON.stringify({ error }), { status });
+
+	it("returns the refund already made for this request id, on any page, without creating one", async () => {
+		const { ctx, calls } = stripe([
+			{ id: "re_other", status: "succeeded", amount: 50, currency: "usd", metadata: {} },
+			{
+				id: "re_failed",
+				status: "failed",
+				amount: 100,
+				currency: "usd",
+				metadata: { refundRequestId: input.refundRequestId },
+			},
+			{
+				id: "re_first",
+				status: "pending",
+				amount: 100,
+				currency: "usd",
+				metadata: { refundRequestId: input.refundRequestId },
+			},
+		]);
+		const result = await stripePaymentProvider.refund(ctx, input, { secretKey: "sk_test_x" });
+		expect(result).toMatchObject({ providerRefundId: "re_first", status: "pending" });
+		expect(calls).not.toContain("POST /v1/refunds");
+	});
+
+	it("creates a refund when none carries this request id", async () => {
+		const { ctx, calls } = stripe([
+			{
+				id: "re_failed",
+				status: "failed",
+				amount: 100,
+				currency: "usd",
+				metadata: { refundRequestId: input.refundRequestId },
+			},
+		]);
+		const result = await stripePaymentProvider.refund(ctx, input, { secretKey: "sk_test_x" });
+		expect(result.providerRefundId).toBe("re_new");
+		expect(calls).toContain("POST /v1/refunds");
+	});
+
+	it("reports a clear refusal as refused, with Stripe's message", async () => {
+		const { ctx } = stripe(
+			[],
+			stripeError(400, {
+				type: "invalid_request_error",
+				code: "charge_already_refunded",
+				message: "Charge ch_1 has already been refunded.",
+			}),
+		);
+		const err = await refund(ctx);
+		expect(isRefundRefusedError(err)).toBe(true);
+		expect((err as Error).message).toBe("Charge ch_1 has already been refunded.");
+	});
+
+	for (const status of [401, 402, 403, 404]) {
+		it(`reports a ${status} as refused`, async () => {
+			const { ctx } = stripe(
+				[],
+				stripeError(status, { type: "invalid_request_error", message: "No" }),
+			);
+			expect(isRefundRefusedError(await refund(ctx))).toBe(true);
+		});
+	}
+
+	it("leaves an idempotency_error unconfirmed", async () => {
+		const { ctx } = stripe(
+			[],
+			stripeError(400, {
+				type: "idempotency_error",
+				message: "Keys for idempotent requests can only be used with the same parameters",
+			}),
+		);
+		const err = await refund(ctx);
+		expect(err).toBeInstanceOf(Error);
+		expect(isRefundRefusedError(err)).toBe(false);
+	});
+
+	for (const status of [429, 500, 503]) {
+		it(`leaves a ${status} unconfirmed`, async () => {
+			const { ctx } = stripe([], stripeError(status, { type: "api_error", message: "Try again" }));
+			expect(isRefundRefusedError(await refund(ctx))).toBe(false);
+		});
+	}
+
+	it("leaves an unreadable answer unconfirmed", async () => {
+		const { ctx } = stripe([], () => new Response("<html>Bad gateway</html>", { status: 400 }));
+		expect(isRefundRefusedError(await refund(ctx))).toBe(false);
+	});
+
+	it("refuses a Checkout Session id without calling Stripe", async () => {
+		const { ctx, calls } = stripe([]);
+		const err = await stripePaymentProvider
+			.refund(ctx, { ...input, paymentReference: "cs_test_1" }, { secretKey: "sk_test_x" })
+			.catch((e: unknown) => e);
+		expect(isRefundRefusedError(err)).toBe(true);
+		expect(calls).toEqual([]);
 	});
 });
 

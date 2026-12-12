@@ -67,6 +67,10 @@ interface FakePaystackOptions {
 	reusable?: boolean;
 	/** Number of POST /subscription calls that fail with a 503 first. */
 	subscriptionOutages?: number;
+	/** Smallest refund Paystack accepts, in subunits; smaller ones get its 400. */
+	minimumRefund?: number;
+	/** Number of refunds Paystack creates but whose answer is lost (a 503). */
+	lostRefundAnswers?: number;
 }
 
 /**
@@ -126,6 +130,7 @@ function fakePaystack(options: FakePaystackOptions = {}) {
 	/** Split groups created with POST /split, by code (counter sales must create none). */
 	const splits = new Map<string, Record<string, unknown>>();
 	let outagesLeft = options.verifyOutages ?? 0;
+	let lostRefundAnswers = options.lostRefundAnswers ?? 0;
 	let verifyCalls = 0;
 
 	async function fetch(url: string, init?: RequestInit): Promise<Response> {
@@ -421,6 +426,15 @@ function fakePaystack(options: FakePaystackOptions = {}) {
 			const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
 			const tx = transactions.get(String(body.transaction));
 			if (!tx) return json({ status: false, message: "Transaction not found" }, 404);
+			if (options.minimumRefund && Number(body.amount) < options.minimumRefund) {
+				return json(
+					{
+						status: false,
+						message: `The minimum amount you may send in a single refund at this time is: KES${(options.minimumRefund / 100).toFixed(2)}`,
+					},
+					400,
+				);
+			}
 			const id = 887766 + refunds.length;
 			refunds.push({
 				...body,
@@ -430,6 +444,10 @@ function fakePaystack(options: FakePaystackOptions = {}) {
 				currency: tx.currency,
 				createdAt: new Date(Date.UTC(2026, 10, 19, 2, refunds.length)).toISOString(),
 			});
+			if (lostRefundAnswers > 0) {
+				lostRefundAnswers -= 1;
+				return json({ status: false, message: "Service unavailable" }, 503);
+			}
 			return json({
 				status: true,
 				message: "Refund has been queued for processing",
@@ -980,6 +998,84 @@ describe("@dashcommerce/paystack through core", () => {
 			{ secretKey: SECRET_KEY },
 		);
 		expect(paystack.refunds).toHaveLength(2);
+	});
+});
+
+describe("admin refunds: refused or unconfirmed", () => {
+	async function paidOrder(options: FakePaystackOptions, session: string) {
+		const paystack = fakePaystack(options);
+		const { ctx, getCol } = makeContext(paystackSettings, paystack.fetch);
+		const initRes = await startCheckout(ctx, session);
+		const { orderDraftId } = (await initRes.json()) as { orderDraftId: string };
+		const reference = String(paystack.getLastInit()?.reference);
+		const tx = paystack.transactions.get(reference);
+		if (!tx) throw new Error("initialize did not register a transaction");
+		const charge = chargeSuccess(reference, orderDraftId, tx.id);
+		await deliverWebhook(ctx, charge, await sign(SECRET_KEY, charge));
+		const order = Array.from(getCol("orders").values())[0] as Order;
+		const route = async (name: "admin/orders/refund" | "admin/orders/item", input?: unknown) => {
+			const res = (await sandbox.routes[name].handler(
+				{
+					request: new Request(`http://test/${name}?id=${order.id}`, {
+						method: input ? "POST" : "GET",
+					}),
+					input,
+					user: ADMIN_USER,
+				} as unknown as import("emdash").RouteContext,
+				ctx,
+			)) as Response;
+			return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+		};
+		return { paystack, getCol, route };
+	}
+
+	it("answers 422 with Paystack's reason when it refuses the refund", async () => {
+		const { paystack, getCol, route } = await paidOrder({ minimumRefund: 500 }, "sess_refund_min");
+		const res = await route("admin/orders/refund", {
+			amount: 100,
+			currency: "KES",
+			refundRequestId: "refund:min",
+		});
+		expect(res.status).toBe(422);
+		expect(res.body.error).toEqual({
+			code: "REFUND_REFUSED",
+			message: "The minimum amount you may send in a single refund at this time is: KES5.00",
+		});
+		expect(paystack.refunds).toHaveLength(0);
+		expect(getCol("refunds").size).toBe(0);
+		expect((await route("admin/orders/item")).body.unconfirmedRefund).toBeNull();
+	});
+
+	it("holds the order after a lost answer and records the refund once on retry", async () => {
+		const { paystack, getCol, route } = await paidOrder(
+			{ lostRefundAnswers: 1 },
+			"sess_refund_lost",
+		);
+		const input = { amount: 50000, currency: "KES", refundRequestId: "refund:lost" };
+
+		const first = await route("admin/orders/refund", input);
+		expect(first.status).toBe(409);
+		expect(first.body.error).toMatchObject({
+			code: "REFUND_UNCONFIRMED",
+			refundRequestId: "refund:lost",
+		});
+		expect(paystack.refunds).toHaveLength(1);
+		expect((await route("admin/orders/item")).body.unconfirmedRefund).toMatchObject({
+			refundRequestId: "refund:lost",
+			amount: 50000,
+		});
+
+		// A fresh attempt (say after a reload) is held back: no second refund at Paystack.
+		const fresh = await route("admin/orders/refund", { ...input, refundRequestId: "refund:fresh" });
+		expect(fresh.status).toBe(409);
+		expect(paystack.refunds).toHaveLength(1);
+
+		// "Check refund status" finds the refund Paystack made and records it.
+		const retry = await route("admin/orders/refund", input);
+		expect(retry.status).toBe(200);
+		expect(paystack.refunds).toHaveLength(1);
+		expect(getCol("refunds").size).toBe(1);
+		expect((await route("admin/orders/item")).body.unconfirmedRefund).toBeNull();
 	});
 });
 

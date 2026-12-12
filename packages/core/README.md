@@ -97,6 +97,8 @@ Each step is recorded on the order and safe to repeat. If the provider can't sta
 
 If the provider can't take this cart and the shopper can change it (a coupon on a subscription the provider bills at a fixed amount, say), throw `CheckoutRefusedError` from `initCheckout` with a message for the shopper. Core answers `create-session` with a 409 and that message.
 
+In `refund`, throw `RefundRefusedError` only when it's certain no refund was made: the provider answered refund create with a readable refusal (Paystack's minimum amount, a payment already refunded). Let anything unclear (a timeout, a 5xx, a rate limit, an unreadable answer) throw as a plain error: core then holds the order as unconfirmed (see "Refund outcomes"), which can't refund twice. Before creating a refund, return the one already made for `refundRequestId`, so a retry settles an unconfirmed refund. Core recognises `RefundRefusedError` by its `code`, so a package bundled with its own copy of core works.
+
 If the provider refuses the cart's currency (an account not enabled for it, say), throw `CurrencyNotSupportedError` from `initCheckout`. Core answers `create-session` with a 400 that tells the customer to choose another currency, instead of a 500.
 
 ## Seed merge CLI
@@ -335,6 +337,22 @@ Portable Text blocks (for any rich-text field):
 - `product-embed` — single product card by slug
 - `product-grid` — N products from a category slug
 - `review-quote` — inline quote of an approved review
+
+### Refund outcomes
+
+`POST /admin/orders/refund` answers one of three ways:
+
+| Outcome | HTTP | Body | When |
+|---|---|---|---|
+| Recorded | 200 | `{ refund }` | The provider returned a refund: `succeeded`, `pending` or `failed` |
+| Refused | 422 | `{ error: { code: "REFUND_REFUSED", message } }` | Nothing was refunded: core's own checks stopped it (over the balance, wrong currency, no payment reference, a split the provider can't refund, provider not configured), or the provider clearly refused |
+| Unconfirmed | 409 | `{ error: { code: "REFUND_UNCONFIRMED", message, refundRequestId, amount, currency, reason?, restock? } }` | Anything else: a timeout, a provider 5xx, an unreadable answer, a failure after the provider answered |
+
+Bad input (no amount or currency, a malformed `refundRequestId`) stays 400, and an unknown order 404.
+
+After a 409, core holds the order (`refund-unconfirmed:<orderId>` in KV) until the same `refundRequestId` ends recorded or refused. While it's held, any other refund for that order, or the same id with another amount or currency, gets the same 409 and no provider call. The order detail returns the hold as `unconfirmedRefund` (or `null`), so the admin's refund card stays locked to it after a reload, in another tab, or for another admin, and offers "Check refund status", which resends the same request id. Each provider finds a refund it already made for that id rather than make another: Paystack by the tag in its merchant note, Stripe by `metadata.refundRequestId` (its Idempotency-Key lasts only 24 hours), Flutterwave by its tag and dispatch reservation.
+
+If the provider's refund webhook records the refund before the retry (Stripe's `charge.refunded`), the retry finds that row and returns it without counting the refund twice. The two limits are an unconfirmed Stripe refund made before refunds carried `metadata.refundRequestId`, which is matched by its Stripe refund id instead, and two different refunds submitted at the same instant: the hold is written only after an unclear answer, so both can reach the provider.
 
 ## Events & emails
 

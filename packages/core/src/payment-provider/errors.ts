@@ -131,3 +131,36 @@ export function isTrialNotPossibleError(err: unknown): err is TrialNotPossibleEr
 		typeof (err as { message?: unknown }).message === "string"
 	);
 }
+
+/**
+ * Thrown when a refund was refused and nothing was refunded: core's own
+ * checks stopped it before any provider call, or the provider clearly
+ * refused to create it (for example Paystack's minimum refund amount).
+ * The admin refund route answers 422 `REFUND_REFUSED` with this message,
+ * so the merchant can change the refund and try again.
+ *
+ * Throw it only when it's certain no refund exists. Anything unclear (a
+ * timeout, a 5xx, an unreadable answer) must stay a plain error: the route
+ * then answers 409 `REFUND_UNCONFIRMED` and holds the order until that
+ * refund is checked.
+ *
+ * Recognised by `code`, as {@link CurrencyNotSupportedError} is.
+ */
+export class RefundRefusedError extends Error {
+	readonly code = "refund_refused";
+
+	constructor(message: string, options?: { cause?: unknown }) {
+		super(message, options);
+		this.name = "RefundRefusedError";
+	}
+}
+
+/** True for a {@link RefundRefusedError}, from any copy of core. */
+export function isRefundRefusedError(err: unknown): err is RefundRefusedError {
+	return (
+		typeof err === "object" &&
+		err !== null &&
+		(err as { code?: unknown }).code === "refund_refused" &&
+		typeof (err as { message?: unknown }).message === "string"
+	);
+}

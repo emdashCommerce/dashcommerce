@@ -45,6 +45,12 @@ import {
 } from "../inventory/stock";
 import { issueGrantsForOrder } from "../downloads/grant";
 import { refundOrder } from "../orders/refund";
+import {
+	type UnconfirmedRefund,
+	clearUnconfirmedRefund,
+	loadUnconfirmedRefund,
+	markRefundUnconfirmed,
+} from "../orders/refund-unconfirmed";
 import { sendReviewRequest } from "../emails";
 import { normalizeProductFields } from "../products/normalize";
 import { recomputeSummary } from "../reviews/moderate";
@@ -67,6 +73,7 @@ import {
 	type PaymentProvider,
 	getPaymentProvider,
 	isSubscriptionActionRefusedError,
+	isRefundRefusedError,
 	listPaymentProviders,
 	loadPaymentProviderCredentials,
 	providerCheckoutStyles,
@@ -432,7 +439,13 @@ async function getOrderDetail(
 			limit: 100,
 		})
 	).items.map((r) => ({ ...(r.data as Refund), id: r.id }));
-	return json({ order: { ...order, id: orderId }, items, refunds, canRefund });
+	return json({
+		order: { ...order, id: orderId },
+		items,
+		refunds,
+		canRefund,
+		unconfirmedRefund: await loadUnconfirmedRefund(ctx, orderId),
+	});
 }
 
 async function postOrderRefund(
@@ -464,6 +477,20 @@ async function postOrderRefund(
 			400,
 		);
 	}
+	const order = await storeOf<Order>(ctx, "orders").get(orderId);
+	if (!order) return json({ error: "Order not found" }, 404);
+	const refundRequestId = requestedRefundId || `refund:${orderId}:${randomId()}`;
+	const held = await loadUnconfirmedRefund(ctx, orderId);
+	if (
+		held &&
+		(held.refundRequestId !== refundRequestId ||
+			held.amount !== input.amount ||
+			held.currency !== input.currency)
+	) {
+		// Another refund for this order may already have gone through: settle
+		// that one before any other is sent.
+		return refundUnconfirmed(held);
+	}
 	try {
 		const refund = await refundOrder(ctx, {
 			orderId,
@@ -479,11 +506,59 @@ async function postOrderRefund(
 						})),
 					}
 				: {}),
-			idempotencyKey: requestedRefundId || `refund:${orderId}:${randomId()}`,
+			idempotencyKey: refundRequestId,
 		});
+		if (held) await releaseHold(ctx, orderId, refundRequestId);
 		return json({ refund });
 	} catch (err) {
-		return json({ error: err instanceof Error ? err.message : "Refund failed" }, 400);
+		if (isRefundRefusedError(err)) {
+			if (held) await releaseHold(ctx, orderId, refundRequestId);
+			return json({ error: { code: "REFUND_REFUSED", message: err.message } }, 422);
+		}
+		const marker: UnconfirmedRefund = held ?? {
+			refundRequestId,
+			amount: input.amount,
+			currency: input.currency,
+			...(input.reason ? { reason: input.reason } : {}),
+			...(input.restock ? { restock: true } : {}),
+			at: new Date().toISOString(),
+		};
+		ctx.log.warn("Refund outcome unconfirmed; holding the order until it is checked", {
+			orderId,
+			refundRequestId,
+			error: err instanceof Error ? err.message : String(err),
+		});
+		try {
+			if (!held) await markRefundUnconfirmed(ctx, orderId, marker);
+		} catch (markErr) {
+			ctx.log.error("Could not record the unconfirmed refund", {
+				orderId,
+				refundRequestId,
+				error: markErr instanceof Error ? markErr.message : String(markErr),
+			});
+		}
+		return refundUnconfirmed(marker);
+	}
+}
+
+/**
+ * Ends the hold once its refund is recorded or refused. A failure here leaves
+ * the hold in place, which is safe: the next retry of the same id settles it
+ * again. So it's logged, not allowed to change the answer.
+ */
+async function releaseHold(
+	ctx: PluginContext,
+	orderId: string,
+	refundRequestId: string,
+): Promise<void> {
+	try {
+		await clearUnconfirmedRefund(ctx, orderId);
+	} catch (err) {
+		ctx.log.error("Could not clear the unconfirmed refund hold", {
+			orderId,
+			refundRequestId,
+			error: err instanceof Error ? err.message : String(err),
+		});
 	}
 }
 
@@ -491,6 +566,25 @@ const REFUNDED_STATUSES: ReadonlySet<Order["status"]> = new Set<Order["status"]>
 	"refunded",
 	"partially-refunded",
 ]);
+
+/** 409 for a refund whose outcome isn't known yet; the card keeps it locked. */
+function refundUnconfirmed(marker: UnconfirmedRefund): Response {
+	return json(
+		{
+			error: {
+				code: "REFUND_UNCONFIRMED",
+				message:
+					"We couldn't confirm whether this refund went through. Check its status before refunding again.",
+				refundRequestId: marker.refundRequestId,
+				amount: marker.amount,
+				currency: marker.currency,
+				...(marker.reason ? { reason: marker.reason } : {}),
+				...(marker.restock ? { restock: true } : {}),
+			},
+		},
+		409,
+	);
+}
 
 async function postOrderStatus(
 	ctx: PluginContext,

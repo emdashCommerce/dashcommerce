@@ -35,6 +35,7 @@ import type {
 import {
 	CheckoutRefusedError,
 	CurrencyNotSupportedError,
+	RefundRefusedError,
 	SubscriptionActionRefusedError,
 	TrialNotPossibleError,
 } from "@dashcommerce/core/payment-provider";
@@ -237,6 +238,27 @@ const REVERSED = new Set(["reversed", "reversal-pending"]);
 
 const REFUND_PAGE_SIZE = 100;
 const MAX_REFUND_PAGES = 20;
+
+/**
+ * Statuses on which Paystack answered `POST /refund` with a readable refusal,
+ * so no refund was created (for example "The minimum amount you may send in
+ * a single refund at this time is: KES5.00"). A 429, a 5xx, a network error
+ * or an unreadable body could hide a refund that was made, so they stay
+ * plain errors and core treats the outcome as unconfirmed.
+ */
+const REFUND_REFUSED_STATUSES = new Set([400, 401, 403, 404, 422]);
+
+/** A clear refusal of `POST /refund` as a {@link RefundRefusedError}; anything else as it was. */
+function refundRefusal(err: unknown): unknown {
+	if (
+		err instanceof PaystackApiError &&
+		REFUND_REFUSED_STATUSES.has(err.status) &&
+		!("raw" in err.body)
+	) {
+		return new RefundRefusedError(err.message, { cause: err });
+	}
+	return err;
+}
 
 /**
  * Find a refund on this transaction already made for `refundRequestId`.
@@ -1835,7 +1857,7 @@ export const paystackPaymentProvider: PaymentProvider = {
 			throw new Error("Paystack refund requires paymentReference");
 		}
 		if (transactionRef.startsWith(PAYMENT_REQUEST_PREFIX)) {
-			throw new Error(
+			throw new RefundRefusedError(
 				"This counter sale was paid on a Paystack terminal; refund it in your Paystack dashboard",
 			);
 		}
@@ -1855,6 +1877,8 @@ export const paystackPaymentProvider: PaymentProvider = {
 					currency: input.currency.toUpperCase(),
 					merchant_note: merchantNoteFor(input.refundRequestId, input.reason),
 				},
+			}).catch((err: unknown) => {
+				throw refundRefusal(err);
 			}));
 
 		return {

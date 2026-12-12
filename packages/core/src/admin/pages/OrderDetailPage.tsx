@@ -10,6 +10,7 @@
 import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
 import { format as formatMoney, minorUnitsFactor } from "../../money";
 import {
+	AdminApiError,
 	Alert,
 	Button,
 	Card,
@@ -91,6 +92,8 @@ interface OrderDetail {
 	refunds: Refund[];
 	/** False for non-admins. Absent from older servers: treat as allowed. */
 	canRefund?: boolean;
+	/** A refund whose outcome isn't confirmed yet; no other refund until it is. */
+	unconfirmedRefund?: UnconfirmedRefund | null;
 }
 
 export function OrderDetailPage() {
@@ -140,7 +143,7 @@ export function OrderDetailPage() {
 		);
 	}
 
-	const { order, items, refunds, canRefund } = data;
+	const { order, items, refunds, canRefund, unconfirmedRefund } = data;
 
 	return (
 		<div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -156,7 +159,14 @@ export function OrderDetailPage() {
 					</Alert>
 				</Card>
 			) : (
-				<RefundCard key={order.id} order={order} items={items} onRefunded={reload} />
+				<RefundCard
+					// A new server-side hold (or its end) starts the card afresh.
+					key={`${order.id}:${unconfirmedRefund?.refundRequestId ?? ""}`}
+					order={order}
+					items={items}
+					unconfirmedRefund={unconfirmedRefund ?? null}
+					onRefunded={reload}
+				/>
 			)}
 			<RefundHistoryCard refunds={refunds} />
 		</div>
@@ -488,13 +498,75 @@ interface RefundAttempt {
 	providerPending: boolean;
 }
 
-function RefundCard({
+/** The server's hold on a refund whose outcome isn't known (`REFUND_UNCONFIRMED`). */
+interface UnconfirmedRefund {
+	refundRequestId: string;
+	amount: number;
+	currency: string;
+	reason?: string;
+	restock?: boolean;
+}
+
+function attemptFromHold(hold: UnconfirmedRefund): RefundAttempt {
+	return {
+		request: {
+			amount: hold.amount,
+			currency: hold.currency,
+			...(hold.reason ? { reason: hold.reason } : {}),
+			...(hold.restock ? { restock: true } : {}),
+			refundRequestId: hold.refundRequestId,
+		},
+		providerPending: false,
+	};
+}
+
+/** The hold a 409 `REFUND_UNCONFIRMED` names, if its details are complete. */
+export function holdFromError(err: AdminApiError): UnconfirmedRefund | null {
+	const { refundRequestId, amount, currency, reason, restock } = err.details;
+	if (typeof refundRequestId !== "string" || typeof amount !== "number") return null;
+	if (typeof currency !== "string") return null;
+	return {
+		refundRequestId,
+		amount,
+		currency,
+		...(typeof reason === "string" ? { reason } : {}),
+		...(restock === true ? { restock: true } : {}),
+	};
+}
+
+/** "Refund refused: <reason>. Nothing was refunded." without a doubled full stop. */
+/**
+ * How the card treats a failed refund request:
+ * - "refused": the server says nothing was refunded;
+ * - "not_sent": answered before anything reached the provider (bad input,
+ *   no permission, no such order), so there's nothing to settle;
+ * - "unconfirmed": anything else, including no answer at all, so the card
+ *   stays locked to the same refund.
+ */
+export function refundFailure(err: unknown): "refused" | "not_sent" | "unconfirmed" {
+	if (!(err instanceof AdminApiError)) return "unconfirmed";
+	if (err.code === "REFUND_REFUSED") return "refused";
+	if ([400, 403, 404].includes(err.status)) return "not_sent";
+	return "unconfirmed";
+}
+
+function errorMessage(err: unknown): string {
+	return err instanceof Error ? err.message : String(err);
+}
+
+export function refusedMessage(reason: string): string {
+	return `${reason.trim().replace(/[.\s]+$/, "")}. Nothing was refunded.`;
+}
+
+export function RefundCard({
 	order,
 	items,
+	unconfirmedRefund,
 	onRefunded,
 }: {
 	order: Order;
 	items: OrderItem[];
+	unconfirmedRefund: UnconfirmedRefund | null;
 	onRefunded: () => Promise<void> | void;
 }) {
 	const api = usePluginAPI();
@@ -503,11 +575,16 @@ function RefundCard({
 	const remainingMajor = remainingMinor / factor;
 	const decimalPlaces = Math.log10(factor);
 
-	const [amountMajor, setAmountMajor] = useState<number | undefined>(undefined);
-	const [reason, setReason] = useState("");
-	const [restock, setRestock] = useState(false);
+	const [amountMajor, setAmountMajor] = useState<number | undefined>(
+		unconfirmedRefund ? unconfirmedRefund.amount / factor : undefined,
+	);
+	const [reason, setReason] = useState(unconfirmedRefund?.reason ?? "");
+	const [restock, setRestock] = useState(Boolean(unconfirmedRefund?.restock));
 	const [pending, setPending] = useState(false);
-	const [attempt, setAttempt] = useState<RefundAttempt | null>(null);
+	const [attempt, setAttempt] = useState<RefundAttempt | null>(() =>
+		unconfirmedRefund ? attemptFromHold(unconfirmedRefund) : null,
+	);
+	const [refused, setRefused] = useState<string | null>(null);
 	const submitting = useRef(false);
 	const fieldsLocked = pending || attempt !== null;
 
@@ -528,6 +605,7 @@ function RefundCard({
 
 		submitting.current = true;
 		setPending(true);
+		setRefused(null);
 		try {
 			let activeAttempt = attempt;
 			if (!activeAttempt) {
@@ -580,7 +658,34 @@ function RefundCard({
 			setAttempt(null);
 			await onRefunded();
 		} catch (err) {
-			toast.error("Refund status unavailable", err instanceof Error ? err.message : String(err));
+			const outcome = refundFailure(err);
+			if (outcome === "refused") {
+				// Nothing was refunded: unlock, keep the amount, and send the next
+				// try under a new request id.
+				setAttempt(null);
+				setRefused(refusedMessage(errorMessage(err)));
+				toast.error("Refund refused", errorMessage(err));
+				return;
+			}
+			if (outcome === "not_sent") {
+				setAttempt(null);
+				toast.error("Refund not sent", errorMessage(err));
+				return;
+			}
+			const hold =
+				err instanceof AdminApiError && err.code === "REFUND_UNCONFIRMED"
+					? holdFromError(err)
+					: null;
+			if (hold) {
+				// Maybe another tab's refund: lock to whichever one the server holds.
+				setAttempt(attemptFromHold(hold));
+				setAmountMajor(hold.amount / factor);
+				setReason(hold.reason ?? "");
+				setRestock(Boolean(hold.restock));
+			}
+			// Anything else (no answer, a 5xx) is just as unknown: the attempt
+			// stays locked so a retry checks the same refund.
+			toast.info("Refund not confirmed", "Check its status before refunding again.");
 		} finally {
 			submitting.current = false;
 			setPending(false);
@@ -596,14 +701,22 @@ function RefundCard({
 				</Alert>
 			) : (
 				<div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+					{refused && !attempt && (
+						<Alert type="error" title="Refund refused">
+							{refused}
+						</Alert>
+					)}
 					{attempt && !pending && (
 						<Alert
 							type="info"
-							title={attempt.providerPending ? "Refund pending" : "Refund status unavailable"}
+							title={attempt.providerPending ? "Refund pending" : "Refund not confirmed"}
 						>
 							{attempt.providerPending
 								? "Check again for the provider’s final result."
-								: "Retry to check or submit the original refund with the same details."}
+								: `We couldn’t confirm whether the refund of ${formatMoney({
+										amount: attempt.request.amount,
+										currency: attempt.request.currency,
+									})} went through. Check its status before refunding again.`}
 						</Alert>
 					)}
 					<div style={{ fontSize: 13, color: T.text }}>
@@ -651,13 +764,7 @@ function RefundCard({
 							disabled={pending || (!attempt && !amountMajor)}
 							onClick={issueRefund}
 						>
-							{pending
-								? "Checking refund…"
-								: attempt?.providerPending
-									? "Check refund status"
-									: attempt
-										? "Retry refund"
-										: "Issue refund"}
+							{pending ? "Checking refund…" : attempt ? "Check refund status" : "Issue refund"}
 						</Button>
 						<Button
 							variant="secondary"

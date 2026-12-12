@@ -27,7 +27,9 @@ export async function responseErrorMessage(res: Response, fallback: string): Pro
  * A failed admin request. Keeps the HTTP status and, for structured errors
  * (`{ "error": { "code": "…", "message": "…", … } }`), the code and the other
  * fields, so a page can act on them: the Counter sale page tells "counter
- * sales are off" (404) from a sale it can't start (409).
+ * sales are off" (404) from a sale it can't start (409), and the refund
+ * card unlocks after `REFUND_REFUSED` and stays locked to the refund after
+ * `REFUND_UNCONFIRMED`.
  */
 export class AdminApiError extends Error {
 	constructor(
