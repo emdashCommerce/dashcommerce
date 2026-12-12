@@ -36,7 +36,10 @@ const paid: StatusFn = async () => ({
 	currency: "KES",
 });
 
-function chargeEvent(subscription?: ProviderSubscriptionInfo): NormalizedPaymentEvent {
+function chargeEvent(
+	subscription?: ProviderSubscriptionInfo,
+	splitSettlement?: Extract<NormalizedPaymentEvent, { type: "charge.succeeded" }>["splitSettlement"],
+): NormalizedPaymentEvent {
 	return {
 		type: "charge.succeeded",
 		orderDraftId: DRAFT_ID,
@@ -48,6 +51,7 @@ function chargeEvent(subscription?: ProviderSubscriptionInfo): NormalizedPayment
 		currency: "KES",
 		customer: { email: "supporter@example.com" },
 		...(subscription ? { subscription } : {}),
+		...(splitSettlement ? { splitSettlement } : {}),
 		raw: {},
 	};
 }
@@ -71,7 +75,11 @@ function subscriptionCart(sessionId: string): CartState {
 function setup(
 	status: StatusFn,
 	providerId = "flw",
-	opts: { cart?: CartState; webhookSubscription?: ProviderSubscriptionInfo } = {},
+	opts: {
+		cart?: CartState;
+		webhookSubscription?: ProviderSubscriptionInfo;
+		webhookSplit?: Extract<NormalizedPaymentEvent, { type: "charge.succeeded" }>["splitSettlement"];
+	} = {},
 ) {
 	const calls = { status: 0 };
 	resetPaymentProviders();
@@ -79,7 +87,7 @@ function setup(
 	registerPaymentProvider({
 		...base,
 		webhookHeaders: ["verif-hash"],
-		parseWebhookEvent: () => chargeEvent(opts.webhookSubscription),
+		parseWebhookEvent: () => chargeEvent(opts.webhookSubscription, opts.webhookSplit),
 		async getPaymentStatus() {
 			calls.status += 1;
 			return status();
@@ -142,6 +150,31 @@ describe("hosted payment settled on return", () => {
 		expect(res.status).toBe(200);
 		expect(await res.json()).toMatchObject({ duplicate: true });
 		expect(orders(getCol)).toHaveLength(1);
+	});
+
+	it("records the provider's split from a webhook that arrives after the return check", async () => {
+		const split = {
+			allocations: [{ accountReference: "RS_V1", amountMinor: 90_000 }],
+			platformRemainderMinor: 60_000,
+			currency: "KES",
+		};
+		const { ctx, getCol } = setup(paid, "flw", { webhookSplit: split });
+		await poll(ctx);
+		expect(orders(getCol)[0]?.providerSplits).toBeUndefined();
+
+		const res = await webhook(ctx);
+
+		expect(await res.json()).toMatchObject({ duplicate: true });
+		const [order] = orders(getCol);
+		expect(orders(getCol)).toHaveLength(1);
+		expect(order?.providerSplits?.allocations).toEqual([
+			{ accountReference: "RS_V1", amount: { amount: 90_000, currency: "KES" } },
+		]);
+		expect(order?.providerSplits?.platformRemainder).toEqual({ amount: 60_000, currency: "KES" });
+
+		// A repeat delivery leaves the recorded split as it is.
+		await webhook(ctx);
+		expect(orders(getCol)[0]?.providerSplits?.capturedAt).toBe(order?.providerSplits?.capturedAt);
 	});
 
 	it("creates one order when the webhook and the poll settle together", async () => {
