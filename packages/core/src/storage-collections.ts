@@ -130,6 +130,14 @@ export const DASHCOMMERCE_STORAGE: StorageConfig = {
 	 * those protect resource creation, but handler-level event dedup
 	 * also prevents re-running operations like dunning emails on
 	 * duplicate deliveries.
+	 *
+	 * Upgrade note (pre-0.6.0 stores): retried webhooks could leave
+	 * duplicate `stripeEventId` rows. EmDash 1.7.1 syncs unique indexes
+	 * before any non-GET plugin route, and `plugin:activate` does not
+	 * run again for an already-installed plugin, so DashCommerce cannot
+	 * delete those rows at boot. If index creation fails, every cart
+	 * POST answers 503 STORAGE_INDEXES_NOT_READY. Deduplicate in SQL
+	 * first (see packages/core/README.md, "Upgrading to 0.6.x").
 	 */
 	stripe_events: {
 		indexes: ["type", "createdAt"],

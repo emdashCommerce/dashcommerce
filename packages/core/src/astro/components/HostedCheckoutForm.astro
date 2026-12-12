@@ -392,14 +392,29 @@ const payHint = hasProviderChoice
 
   /**
    * A readable message from an error response. DashCommerce routes answer
-   * `{ error: "…" }`; EmDash wraps a crashed route as
-   * `{ error: { code, message: "Plugin route error" } }`, which is no use to
-   * a customer, so that falls back to `fallback`.
+   * `{ error: "…" }`; EmDash answers `{ error: { code, message } }` (for
+   * example STORAGE_INDEXES_NOT_READY). Keep this in sync with
+   * `extractErrorMessage` in src/astro/extract-error-message.ts — this
+   * script is inline, so it cannot import that helper.
    */
+  function extractErrorMessage(err: unknown, fallback: string): string {
+    if (typeof err === "string" && err.trim()) return err.trim();
+    if (err && typeof err === "object") {
+      const nested = (err as { error?: unknown }).error;
+      if (typeof nested === "string" && nested.trim()) return nested.trim();
+      if (nested && typeof nested === "object") {
+        const message = (nested as { message?: unknown }).message;
+        if (typeof message === "string" && message.trim()) return message.trim();
+      }
+      const message = (err as { message?: unknown }).message;
+      if (typeof message === "string" && message.trim()) return message.trim();
+    }
+    return fallback;
+  }
+
   async function errorMessage(res: Response, fallback: string): Promise<string> {
     const body = (await res.json().catch(() => ({}))) as { error?: unknown };
-    if (typeof body.error === "string" && body.error) return body.error;
-    return fallback;
+    return extractErrorMessage(body, fallback);
   }
 
   function setError(el: HTMLElement | null, msg: string | null) {

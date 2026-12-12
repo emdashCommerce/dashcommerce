@@ -21,6 +21,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { extractErrorMessage } from "../extract-error-message";
 
 export interface CheckoutFormIslandProps {
 	publishableKey: string;
@@ -89,17 +90,17 @@ export default function CheckoutFormIsland({
 					body: "{}",
 				},
 			);
-			const body = (await res.json()) as IntentResponse | { error?: string };
+			const body = (await res.json()) as IntentResponse | { error?: unknown };
 			if (!res.ok) {
 				// Let the customer retry once they fix whatever's missing.
 				startedRef.current = false;
-				setError(("error" in body && body.error) || "Could not start checkout");
+				setError(extractErrorMessage(body, "Could not start checkout"));
 				return;
 			}
 			setIntent(body as IntentResponse);
 		} catch (err) {
 			startedRef.current = false;
-			setError(err instanceof Error ? err.message : "Could not start checkout");
+			setError(extractErrorMessage(err, "Could not start checkout"));
 		}
 	}, [publishableKey]);
 
@@ -165,7 +166,7 @@ function InnerForm({
 			confirmParams: { return_url: returnUrl },
 		});
 		if (error) {
-			setError(error.message ?? "Payment failed");
+			setError(extractErrorMessage(error, "Payment failed"));
 		}
 		setSubmitting(false);
 	}

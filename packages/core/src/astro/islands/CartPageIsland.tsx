@@ -9,6 +9,7 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
+import { extractErrorMessage } from "../extract-error-message";
 import { type TaxLineLike, taxRows } from "../tax-rows";
 import CouponBox, { type AppliedCoupon } from "./CouponBox";
 
@@ -72,14 +73,15 @@ export default function CartPageIsland({
 		try {
 			const res = await fetch(`${API}/cart`, { credentials: "include" });
 			if (!res.ok) {
-				setError(`Failed to load cart (${res.status})`);
+				const body = (await res.json().catch(() => ({}))) as { error?: unknown };
+				setError(extractErrorMessage(body, `Failed to load cart (${res.status})`));
 				return;
 			}
 			const body = (await res.json()) as { cart: CartState };
 			setCart(body.cart);
 			setError(null);
 		} catch (err) {
-			setError(err instanceof Error ? err.message : "Network error");
+			setError(extractErrorMessage(err, "Network error"));
 		}
 	}, []);
 
@@ -106,14 +108,14 @@ export default function CartPageIsland({
 				},
 			);
 			if (!res.ok) {
-				const body = (await res.json().catch(() => ({}))) as { error?: string };
-				setError(body.error ?? `Update failed (${res.status})`);
+				const body = (await res.json().catch(() => ({}))) as { error?: unknown };
+				setError(extractErrorMessage(body, `Update failed (${res.status})`));
 				return;
 			}
 			const body = (await res.json()) as { cart: CartState };
 			setCart(body.cart);
 		} catch (err) {
-			setError(err instanceof Error ? err.message : "Network error");
+			setError(extractErrorMessage(err, "Network error"));
 		} finally {
 			setPending(false);
 		}
@@ -128,14 +130,14 @@ export default function CartPageIsland({
 				{ method: "DELETE", credentials: "include" },
 			);
 			if (!res.ok) {
-				const body = (await res.json().catch(() => ({}))) as { error?: string };
-				setError(body.error ?? `Remove failed (${res.status})`);
+				const body = (await res.json().catch(() => ({}))) as { error?: unknown };
+				setError(extractErrorMessage(body, `Remove failed (${res.status})`));
 				return;
 			}
 			const body = (await res.json()) as { cart: CartState };
 			setCart(body.cart);
 		} catch (err) {
-			setError(err instanceof Error ? err.message : "Network error");
+			setError(extractErrorMessage(err, "Network error"));
 		} finally {
 			setPending(false);
 		}
@@ -153,15 +155,15 @@ export default function CartPageIsland({
 			});
 			const body = (await res.json().catch(() => ({}))) as {
 				cart?: CartState;
-				error?: string;
+				error?: unknown;
 			};
 			if (!res.ok) {
-				setError(body.error ?? `Clear failed (${res.status})`);
+				setError(extractErrorMessage(body, `Clear failed (${res.status})`));
 				return;
 			}
 			if (body.cart) setCart(body.cart);
 		} catch (err) {
-			setError(err instanceof Error ? err.message : "Network error");
+			setError(extractErrorMessage(err, "Network error"));
 		} finally {
 			setPending(false);
 		}

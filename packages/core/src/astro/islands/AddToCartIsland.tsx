@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { extractErrorMessage } from "../extract-error-message";
 
 export interface VariantOption {
 	id: string;
@@ -73,8 +74,8 @@ export default function AddToCartIsland({
 			},
 		);
 		if (!res.ok) {
-			const body = (await res.json().catch(() => ({}))) as { error?: string };
-			setError(body.error ?? `Could not switch currency to ${next}`);
+			const body = (await res.json().catch(() => ({}))) as { error?: unknown };
+			setError(extractErrorMessage(body, `Could not switch currency to ${next}`));
 			return;
 		}
 		setMismatch(null);
@@ -125,7 +126,7 @@ export default function AddToCartIsland({
 			);
 			if (!res.ok) {
 				const body = (await res.json().catch(() => ({}))) as {
-					error?: string;
+					error?: unknown;
 					code?: string;
 					cartCurrency?: string;
 					switchableCurrencies?: string[];
@@ -136,7 +137,7 @@ export default function AddToCartIsland({
 							? (body as { available: number }).available
 							: null;
 					setSoldOut(available === 0);
-					setError(body.error ?? "Not enough stock");
+					setError(extractErrorMessage(body, "Not enough stock"));
 					return;
 				}
 				if (
@@ -150,15 +151,15 @@ export default function AddToCartIsland({
 						cartCurrency: body.cartCurrency,
 						switchableCurrencies: body.switchableCurrencies,
 					});
-					setError(body.error ?? "Product not priced in your currency.");
+					setError(extractErrorMessage(body, "Product not priced in your currency."));
 					return;
 				}
-				setError(body.error ?? `Could not add to cart (${res.status})`);
+				setError(extractErrorMessage(body, `Could not add to cart (${res.status})`));
 				return;
 			}
 			window.dispatchEvent(new CustomEvent("dashcommerce:cart-updated"));
 		} catch (err) {
-			setError(err instanceof Error ? err.message : "Network error");
+			setError(extractErrorMessage(err, "Network error"));
 		} finally {
 			setAdding(false);
 		}

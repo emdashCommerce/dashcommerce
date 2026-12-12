@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { extractErrorMessage } from "../extract-error-message";
 
 /**
  * Slide-in cart drawer used by the storefront header.
@@ -111,15 +112,15 @@ export default function CartDrawerIsland({
 			);
 			const body = (await res.json().catch(() => ({}))) as {
 				cart?: CartState;
-				error?: string;
+				error?: unknown;
 			};
 			if (!res.ok) {
-				setError(body.error ?? `Update failed (${res.status})`);
+				setError(extractErrorMessage(body, `Update failed (${res.status})`));
 				return;
 			}
 			applyCart(body.cart ?? null);
 		} catch (err) {
-			setError(err instanceof Error ? err.message : "Network error");
+			setError(extractErrorMessage(err, "Network error"));
 		} finally {
 			setPending(false);
 		}
@@ -135,15 +136,15 @@ export default function CartDrawerIsland({
 			);
 			const body = (await res.json().catch(() => ({}))) as {
 				cart?: CartState;
-				error?: string;
+				error?: unknown;
 			};
 			if (!res.ok) {
-				setError(body.error ?? `Remove failed (${res.status})`);
+				setError(extractErrorMessage(body, `Remove failed (${res.status})`));
 				return;
 			}
 			applyCart(body.cart ?? null);
 		} catch (err) {
-			setError(err instanceof Error ? err.message : "Network error");
+			setError(extractErrorMessage(err, "Network error"));
 		} finally {
 			setPending(false);
 		}
@@ -163,15 +164,15 @@ export default function CartDrawerIsland({
 			});
 			const body = (await res.json().catch(() => ({}))) as {
 				cart?: CartState;
-				error?: string;
+				error?: unknown;
 			};
 			if (!res.ok) {
-				setError(body.error ?? `Clear failed (${res.status})`);
+				setError(extractErrorMessage(body, `Clear failed (${res.status})`));
 				return;
 			}
 			applyCart(body.cart ?? null);
 		} catch (err) {
-			setError(err instanceof Error ? err.message : "Network error");
+			setError(extractErrorMessage(err, "Network error"));
 		} finally {
 			setPending(false);
 		}
