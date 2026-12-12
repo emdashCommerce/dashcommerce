@@ -8,8 +8,9 @@
  *   GET  /admin/counter/status?draft=          pending | paid (order number) | failed
  *
  * Staff add products at the counter; the customer pays by a prompt on their
- * phone (M-PESA and other mobile money) or on a card terminal, whichever the
- * shop's provider offers. The order is created through the same path as an
+ * phone (M-PESA and other mobile money), on a card terminal, or on the
+ * provider's own payment page opened on their phone ("Pay on their phone":
+ * a QR code or a shared link), whichever the shop's provider offers. The order is created through the same path as an
  * online order (stock, coupons, receipt email), from the signed webhook or
  * from the status check, whichever confirms first, marked
  * `channel: "in_person"` with the staff member in `soldBy` (and their name
@@ -25,6 +26,7 @@ import { recalculate } from "../cart/calculate";
 import { createLock, newLock, releaseLock } from "../cart/lock";
 import { newCart } from "../cart/store";
 import { normalizeCurrencyList } from "../data/currencies";
+import { sendCounterPaymentLink } from "../emails/counter-link";
 import { COUNTER_STAND_IN_NAME } from "../emails/format";
 import { isTrackedProduct, readLiveOnHand, recordStamp } from "../inventory/stock";
 import { WALK_IN_CUSTOMER_EMAIL, findOrderByPaymentIntent } from "../orders/create";
@@ -37,6 +39,7 @@ import {
 	type InPersonMethodType,
 	type PaymentProvider,
 	type PaymentProviderCredentials,
+	type PaymentProviderSplitAllocation,
 	type StartInPersonPaymentInput,
 	type StartInPersonPaymentResult,
 } from "../payment-provider";
@@ -45,6 +48,8 @@ import { resolvePrice } from "../products/pricing";
 import { DEFAULT_COUNTER_IDLE_MINUTES } from "../settings/schema";
 import type { Address, CartLineItem, CartState } from "../types";
 import { randomId } from "../util/ids";
+import { getPublicSiteUrl } from "../util/site-url";
+import { computeProviderSplit } from "../vendors/provider-split";
 import {
 	type CheckoutDraftSnapshot,
 	draftKey,
@@ -75,11 +80,12 @@ const DRAFT_ID_RE = /^[0-9a-f]{32}$/;
 type CounterMethod = StartInPersonPaymentInput["method"];
 
 /** Offered in this order; the first one available is the page's default. */
-const METHOD_ORDER: readonly InPersonMethodType[] = ["phone", "terminal"];
+const METHOD_ORDER: readonly InPersonMethodType[] = ["phone", "link", "terminal"];
 
 const METHOD_LABELS: Record<InPersonMethodType, string> = {
 	phone: "phone prompt",
 	terminal: "card terminal",
+	link: "Pay on their phone",
 };
 
 /** What the status route reports, kept in KV under `counter:<draftId>`. */
@@ -88,6 +94,10 @@ export interface CounterSaleRecord {
 	providerId: string;
 	method: CounterMethod["type"];
 	paymentReference: string;
+	/** `link` only: the provider's payment page, shown while the sale waits. */
+	paymentUrl?: string;
+	/** `link` only: whether the link was emailed to the customer. */
+	linkEmailed?: boolean;
 	amount: number;
 	currency: string;
 	soldBy: string;
@@ -236,9 +246,15 @@ async function currencyTurnedOn(ctx: PluginContext, currency: string): Promise<b
 	return (await enabledCurrencies(ctx)).includes(currency);
 }
 
-/** Products the counter can't sell: subscriptions, and vendors' products (no split here). */
-function notSoldAtCounter(fields: ReturnType<typeof normalizeProductFields>): boolean {
-	return Boolean(fields.subscriptionConfig) || Boolean(fields.vendorId);
+/**
+ * Products the counter can't sell: subscriptions, and vendors' products
+ * unless a method can split the payment.
+ */
+function notSoldAtCounter(
+	fields: ReturnType<typeof normalizeProductFields>,
+	vendorsSellable: boolean,
+): boolean {
+	return Boolean(fields.subscriptionConfig) || (Boolean(fields.vendorId) && !vendorsSellable);
 }
 
 /**
@@ -255,7 +271,7 @@ async function counterCurrencies(ctx: PluginContext, provider: PaymentProvider):
 		const status = (row as { status?: string }).status;
 		if (status !== undefined && status !== "published") continue;
 		const fields = normalizeProductFields(row.data as Record<string, unknown>);
-		if (notSoldAtCounter(fields)) continue;
+		if (fields.subscriptionConfig) continue;
 		for (const currency of candidates) {
 			if (!priced.has(currency) && resolvePrice({ product: fields, variant: null, currency })) {
 				priced.add(currency);
@@ -352,8 +368,10 @@ function parseSaleInput(raw: unknown): SaleInput | string {
 			return "Choose a terminal.";
 		}
 		parsedMethod = { type: "terminal", terminalId };
+	} else if (method?.type === "link") {
+		parsedMethod = { type: "link" };
 	} else {
-		return "Choose how the customer pays: phone prompt or card terminal.";
+		return "Choose how the customer pays: phone prompt, card terminal or Pay on their phone.";
 	}
 
 	let customerEmail: string | undefined;
@@ -463,8 +481,10 @@ async function startSale(
 		);
 	}
 
-	// Products: published and not a subscription or a vendor's product.
+	// Products: published and not a subscription. A vendor's product needs a
+	// method that can split the payment.
 	if (!ctx.content) return fail("Products are unavailable.", 500);
+	const splitMethods = provider.inPersonSplitMethods ?? [];
 	const items: CartLineItem[] = [];
 	for (const line of input.lines) {
 		const record = await ctx.content.get("products", line.productId);
@@ -475,13 +495,20 @@ async function startSale(
 		if (fields.subscriptionConfig) {
 			return fail(`${fields.title} is a subscription; sell it online.`, 409);
 		}
-		if (fields.vendorId) {
-			return fail(`${fields.title} belongs to a vendor; sell it online.`, 409);
+		if (fields.vendorId && !splitMethods.includes(input.method.type)) {
+			const usable = splitMethods.filter((m) => methodsFor(provider, currency).includes(m));
+			return usable.length === 0
+				? fail(`${fields.title} belongs to a vendor; sell it online.`, 409)
+				: fail(
+						`${fields.title} belongs to a vendor; take payment by ${usable.map((m) => METHOD_LABELS[m]).join(" or ")}.`,
+						409,
+					);
 		}
 		items.push({
 			lineId: randomId(),
 			productId: line.productId,
 			...(line.variantId ? { variantId: line.variantId } : {}),
+			...(fields.vendorId ? { vendorId: fields.vendorId } : {}),
 			quantity: line.quantity,
 			unitPrice: { amount: 0, currency },
 			lineSubtotal: { amount: 0, currency },
@@ -518,6 +545,19 @@ async function startSale(
 	const cart = recalculate({ ...base, items: priced }, await readPricingPolicy(ctx));
 	if (cart.total.amount <= 0) return fail("The total must be more than zero.", 400);
 
+	// Vendors' shares, exactly as online checkout works them out.
+	let allocations: PaymentProviderSplitAllocation[] | undefined;
+	let platformRemainderMinor: number | undefined;
+	if (cart.items.some((item) => item.vendorId)) {
+		try {
+			const plan = await computeProviderSplit(ctx, cart, provider.id);
+			allocations = plan.allocations;
+			platformRemainderMinor = plan.platformRemainderMinor;
+		} catch (err) {
+			return fail(err instanceof Error ? err.message : "The vendor split couldn't be worked out.", 409);
+		}
+	}
+
 	// One hold per staff member: starting again (Retry) replaces the hold of
 	// their earlier, unpaid attempt rather than reserving the stock twice.
 	const orderDraftId = randomId();
@@ -553,6 +593,8 @@ async function startSale(
 				currency,
 				customer: { email: payerEmail, ...(phone ? { phone } : {}) },
 				method: input.method,
+				...(allocations ? { allocations } : {}),
+				...(platformRemainderMinor !== undefined ? { platformRemainderMinor } : {}),
 				// The same draft metadata as online checkout.
 				metadata: {
 					orderDraftId,
@@ -562,9 +604,13 @@ async function startSale(
 					kind: "payment",
 					channel: "in_person",
 				},
+				...(input.method.type === "link" ? linkReturnUrl(ctx, orderDraftId) : {}),
 			},
 			credentials,
 		);
+		if (input.method.type === "link" && !isPaymentPage(started.paymentUrl)) {
+			throw new Error("it returned no payment page");
+		}
 	} catch (err) {
 		await releaseLock(ctx, orderDraftId);
 		await ctx.kv.delete(draftKey(orderDraftId));
@@ -591,11 +637,28 @@ async function startSale(
 		return fail(`${provider.label} couldn't start the payment: ${message}`, 502);
 	}
 
+	// The link goes to the customer's email when staff entered one.
+	let linkEmailed: boolean | undefined;
+	if (
+		input.method.type === "link" &&
+		started.status === "pending" &&
+		started.paymentUrl &&
+		input.customerEmail
+	) {
+		linkEmailed = await sendCounterPaymentLink(ctx, {
+			to: input.customerEmail,
+			url: started.paymentUrl,
+			total: cart.total,
+		});
+	}
+
 	const record: CounterSaleRecord = {
 		orderDraftId,
 		providerId: provider.id,
 		method: input.method.type,
 		paymentReference: started.paymentReference,
+		...(input.method.type === "link" && started.paymentUrl ? { paymentUrl: started.paymentUrl } : {}),
+		...(linkEmailed !== undefined ? { linkEmailed } : {}),
 		amount: cart.total.amount,
 		currency,
 		soldBy: staff.id,
@@ -620,6 +683,26 @@ async function startSale(
 	return json({ ...publicRecord(current), total: cart.total });
 }
 
+/** Where the provider's page sends the customer once they have paid. */
+function linkReturnUrl(ctx: PluginContext, orderDraftId: string): { returnUrl?: string } {
+	try {
+		return { returnUrl: `${getPublicSiteUrl(ctx)}/thank-you/${encodeURIComponent(orderDraftId)}` };
+	} catch {
+		// No public site URL: the provider shows its own confirmation.
+		return {};
+	}
+}
+
+/** Only an https page may become the QR code and the shared link. */
+function isPaymentPage(url: string | undefined): url is string {
+	if (!url || url.length > 2048) return false;
+	try {
+		return new URL(url).protocol === "https:";
+	} catch {
+		return false;
+	}
+}
+
 // ────────────────────────────────────────────────────────────────────────────
 // Status
 // ────────────────────────────────────────────────────────────────────────────
@@ -631,6 +714,10 @@ function publicRecord(record: CounterSaleRecord) {
 		method: record.method,
 		amount: record.amount,
 		currency: record.currency,
+		// The link "expires with the sale": shown only while it waits. A late
+		// payment through it still becomes the order (see checkStatus).
+		...(record.status === "pending" && record.paymentUrl ? { paymentUrl: record.paymentUrl } : {}),
+		...(record.linkEmailed !== undefined ? { linkEmailed: record.linkEmailed } : {}),
 		...(record.failure ? { failure: record.failure } : {}),
 		...(record.reason ? { reason: record.reason } : {}),
 		...(record.orderId ? { orderId: record.orderId } : {}),
@@ -731,7 +818,9 @@ async function checkStatus(
 		});
 	}
 	if (settled) return record;
-	if (verified.status === "failed") {
+	// On the provider's page a customer whose card is declined can try
+	// another card or channel, so a link sale waits until it times out.
+	if (verified.status === "failed" && record.method !== "link") {
 		return settleFailed(ctx, record, "declined", verified.reason);
 	}
 	return timedOut(record) ? settleFailed(ctx, record, "timed_out") : record;
@@ -765,6 +854,7 @@ async function setup(ctx: PluginContext, req: Request): Promise<Response> {
 			currencies: [],
 			...common,
 			methods: [],
+			splitMethods: [],
 			terminals: [],
 		});
 	}
@@ -785,6 +875,8 @@ async function setup(ctx: PluginContext, req: Request): Promise<Response> {
 			terminalMessage = `Couldn't list your terminals: ${err instanceof Error ? err.message : String(err)}`;
 		}
 	}
+	// Terminals are offered only when the provider lists some.
+	const offered = methods.filter((m) => m !== "terminal" || terminals.length > 0);
 	return json({
 		available: true,
 		providerId: provider.id,
@@ -792,8 +884,9 @@ async function setup(ctx: PluginContext, req: Request): Promise<Response> {
 		currency,
 		currencies,
 		...common,
-		// Terminals are offered only when the provider lists some.
-		methods: methods.filter((m) => m !== "terminal" || terminals.length > 0),
+		methods: offered,
+		// What a sale with a vendor's product may use.
+		splitMethods: offered.filter((m) => (provider.inPersonSplitMethods ?? []).includes(m)),
 		terminals,
 		...(terminalMessage ? { terminalMessage } : {}),
 	});
@@ -804,6 +897,13 @@ async function listProducts(ctx: PluginContext, req: Request): Promise<Response>
 	const url = new URL(req.url);
 	const q = (url.searchParams.get("q") ?? "").trim().toLowerCase().slice(0, 100);
 	const currency = await shopCurrency(ctx, url.searchParams.get("currency"));
+	// Vendors' products only when a method can split the payment.
+	const resolved = await counterProvider(ctx);
+	const vendorsSellable =
+		typeof resolved !== "string" &&
+		methodsFor(resolved.provider, currency).some((m) =>
+			(resolved.provider.inPersonSplitMethods ?? []).includes(m),
+		);
 	// Scans at most 200 products, like the low-stock widget.
 	const result = await ctx.content.list("products", { limit: 200 });
 	const items = [];
@@ -812,7 +912,7 @@ async function listProducts(ctx: PluginContext, req: Request): Promise<Response>
 		if (status !== undefined && status !== "published") continue;
 		const fields = normalizeProductFields(row.data as Record<string, unknown>);
 		if (q && !fields.title.toLowerCase().includes(q)) continue;
-		if (notSoldAtCounter(fields)) continue;
+		if (notSoldAtCounter(fields, vendorsSellable)) continue;
 		const price = resolvePrice({ product: fields, variant: null, currency });
 		if (!price) continue;
 		const stamp = recordStamp(row);
@@ -826,6 +926,7 @@ async function listProducts(ctx: PluginContext, req: Request): Promise<Response>
 						...(stamp ? { baselineAt: stamp } : {}),
 					})
 				: null,
+			...(fields.vendorId ? { vendor: true } : {}),
 		});
 		if (items.length >= 50) break;
 	}

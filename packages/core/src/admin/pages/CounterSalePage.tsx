@@ -2,8 +2,9 @@
  * Counter sale — staff sell from the shop's products and stock in person.
  *
  * Staff add products (stock is held when the payment starts), choose how
- * the customer pays (a prompt on their phone, or a card terminal when the
- * provider lists one) and wait. The page checks every few
+ * the customer pays (a prompt on their phone, Pay on their phone — a QR
+ * code or shared link to the provider's own payment page — or a card
+ * terminal when the provider lists one) and wait. The page checks every few
  * seconds; the order is created through the same path as an online order.
  *
  * Only this screen saying Paid means paid. After a spell without use the
@@ -11,7 +12,7 @@
  * signed-in staff member's name.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
 	AdminApiError,
 	Alert,
@@ -25,16 +26,19 @@ import {
 	usePluginAPI,
 } from "../kit";
 import { format as formatMoney, type Money } from "../../money";
+import { type ShareInput, smsLink, whatsAppLink } from "../counter-share";
+import { encodeQr, qrPath } from "../qr";
 import { T } from "../theme";
 
 const POLL_MS = 3000;
 /** How often the page looks at the idle time. */
 const IDLE_CHECK_MS = 10_000;
 
-type Method = "phone" | "terminal";
+type Method = "phone" | "terminal" | "link";
 
 const METHOD_LABELS: Record<Method, string> = {
 	phone: "Phone (M-PESA prompt)",
+	link: "Pay on their phone (QR code or link)",
 	terminal: "Card terminal",
 };
 
@@ -46,7 +50,11 @@ interface Setup {
 	currency: string;
 	/** Turned on in Settings, taken by the provider and with products priced. */
 	currencies?: string[];
+	/** The shop's country, to read a national phone number for WhatsApp. */
+	country?: string;
 	methods: Method[];
+	/** The methods a sale with a vendor's product may use. */
+	splitMethods?: Method[];
 	terminals: Array<{ id: string; name: string }>;
 	terminalMessage?: string;
 	/** Minutes without use before the counter closes. */
@@ -59,6 +67,8 @@ interface ProductRow {
 	title: string;
 	price: Money;
 	stockQuantity: number | null;
+	/** A vendor's product: only methods that split the payment can sell it. */
+	vendor?: boolean;
 }
 
 interface Line extends ProductRow {
@@ -70,6 +80,10 @@ interface SaleState {
 	status: "pending" | "paid" | "failed";
 	method: Method;
 	amount: number;
+	/** `link`, while it waits: the provider's payment page. */
+	paymentUrl?: string;
+	/** `link`: whether the link was emailed to the customer. */
+	linkEmailed?: boolean;
 	currency: string;
 	failure?: "declined" | "timed_out";
 	reason?: string;
@@ -89,11 +103,16 @@ function isPermanent(err: unknown): boolean {
 }
 
 /**
- * Keep checking while the customer may still pay: a pending sale, or a
- * terminal sale that stopped waiting (a card can still be tapped late).
+ * Keep checking while the customer may still pay: a pending sale, a
+ * terminal sale that stopped waiting (a card can still be tapped late), or
+ * a link that timed out (the customer may still pay on the page).
  */
 function keepChecking(sale: SaleState): boolean {
-	return sale.status === "pending" || (sale.status === "failed" && sale.method === "terminal");
+	return (
+		sale.status === "pending" ||
+		(sale.status === "failed" &&
+			(sale.method === "terminal" || (sale.method === "link" && sale.failure === "timed_out")))
+	);
 }
 
 function errorText(err: unknown): string {
@@ -101,11 +120,12 @@ function errorText(err: unknown): string {
 }
 
 function failureText(sale: SaleState): string {
-	if (sale.failure === "timed_out") return "Timed out. The customer didn't approve in time.";
-	const where =
-		sale.method === "phone"
-			? "Cancelled or declined on the phone"
-			: "Cancelled or declined on the terminal";
+	if (sale.failure === "timed_out") {
+		return sale.method === "link"
+			? "Timed out. The customer didn't pay in time."
+			: "Timed out. The customer didn't approve in time.";
+	}
+	const where = sale.method === "phone" ? "Cancelled or declined on the phone" : "Cancelled or declined on the terminal";
 	return sale.reason ? `${where}: ${sale.reason}` : `${where}.`;
 }
 
@@ -121,6 +141,113 @@ export function PaidOnlyHere() {
 			A sale is paid only when this screen says Paid — never because of a customer's SMS or
 			screenshot.
 		</Alert>
+	);
+}
+
+/** The payment link as a QR code, drawn here from the page's own code. */
+export function PaymentQr({ url }: { url: string }) {
+	const drawn = useMemo(() => {
+		try {
+			const code = encodeQr(url);
+			return { path: qrPath(code), side: code.size + 8 };
+		} catch {
+			return null;
+		}
+	}, [url]);
+	if (!drawn) {
+		return <p style={{ color: T.textMuted }}>This link is too long for a QR code; share it instead.</p>;
+	}
+	return (
+		<svg
+			role="img"
+			aria-label="QR code for the payment link"
+			viewBox={`0 0 ${drawn.side} ${drawn.side}`}
+			shapeRendering="crispEdges"
+			style={{ width: "100%", maxWidth: 280, height: "auto", display: "block", background: T.qrLight }}
+		>
+			<rect width={drawn.side} height={drawn.side} fill={T.qrLight} />
+			<path d={drawn.path} fill={T.qrDark} />
+		</svg>
+	);
+}
+
+/** A link styled as a secondary button (WhatsApp and SMS open their own apps). */
+const LINK_BUTTON: CSSProperties = {
+	display: "inline-flex",
+	alignItems: "center",
+	justifyContent: "center",
+	padding: "8px 14px",
+	fontSize: "0.95em",
+	fontWeight: 500,
+	borderRadius: 6,
+	border: `1px solid ${T.border}`,
+	background: T.surfaceSunken,
+	color: T.text,
+	textDecoration: "none",
+};
+
+const LINK_INPUT_ID = "dc-counter-payment-link";
+
+async function copyText(text: string): Promise<boolean> {
+	try {
+		await navigator.clipboard.writeText(text);
+		return true;
+	} catch {
+		const fallback = document.getElementById(LINK_INPUT_ID);
+		if (!(fallback instanceof HTMLInputElement)) return false;
+		fallback.focus();
+		fallback.select();
+		try {
+			return document.execCommand("copy");
+		} catch {
+			return false;
+		}
+	}
+}
+
+export function ShareLink({ sale, share, email }: { sale: SaleState; share: ShareInput; email: string }) {
+	const [copied, setCopied] = useState<"yes" | "no" | null>(null);
+	return (
+		<div style={{ display: "grid", gap: 12, marginTop: 12 }}>
+			<p style={{ margin: 0 }}>
+				Ask the customer to scan this with their phone's camera, then pay on the page that opens.
+			</p>
+			<PaymentQr url={share.url} />
+			<Input
+				id={LINK_INPUT_ID}
+				label="Payment link"
+				value={share.url}
+				readOnly
+				onFocus={(e) => e.currentTarget.select()}
+			/>
+			<div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+				<a style={LINK_BUTTON} href={whatsAppLink(share)} target="_blank" rel="noopener noreferrer">
+					Share on WhatsApp
+				</a>
+				<a style={LINK_BUTTON} href={smsLink(share)}>
+					Send by SMS
+				</a>
+				<Button
+					onClick={async () => setCopied((await copyText(share.url)) ? "yes" : "no")}
+				>
+					Copy link
+				</Button>
+			</div>
+			<p role="status" style={{ margin: 0, color: T.textMuted, fontSize: 13 }}>
+				{copied === "yes"
+					? "Link copied."
+					: copied === "no"
+						? "Couldn't copy; select the link above and copy it."
+						: "WhatsApp and SMS open on this device with the message ready; nothing is sent until you tap send."}
+			</p>
+			{sale.linkEmailed !== undefined && (
+				<p style={{ margin: 0, color: T.textMuted, fontSize: 13 }}>
+					{sale.linkEmailed
+						? `The link was emailed to ${email || "the customer"}.`
+						: "The link couldn't be emailed; share it another way."}
+				</p>
+			)}
+		</div>
 	);
 }
 
@@ -267,7 +394,12 @@ export function CounterSalePage() {
 		};
 	}, [setup, closed, idleMinutes, stopPolling]);
 
-	const methods: Method[] = setup?.methods ?? [];
+	// A vendor's product can be paid for only by a method that splits the payment.
+	const hasVendorLine = lines.some((l) => l.vendor);
+	const methods: Method[] = useMemo(() => {
+		if (!setup) return [];
+		return hasVendorLine ? (setup.splitMethods ?? []) : setup.methods;
+	}, [setup, hasVendorLine]);
 	useEffect(() => {
 		if (methods.length > 0 && !methods.includes(method)) setMethod(methods[0] as Method);
 	}, [methods, method]);
@@ -324,7 +456,12 @@ export function CounterSalePage() {
 		try {
 			const started = await api.post<SaleState>("admin/counter/sale", {
 				lines: lines.map((l) => ({ productId: l.productId, quantity: l.quantity })),
-				method: method === "phone" ? { type: "phone", phone } : { type: "terminal", terminalId },
+				method:
+					method === "phone"
+						? { type: "phone", phone }
+						: method === "link"
+							? { type: "link" }
+							: { type: "terminal", terminalId },
 				currency: setup?.currency,
 				...(email.trim() ? { customerEmail: email.trim() } : {}),
 				...(method !== "phone" && customerPhone.trim()
@@ -435,7 +572,7 @@ export function CounterSalePage() {
 		lines.length > 0 &&
 		!submitting &&
 		methods.includes(method) &&
-		(method === "phone" ? phone.trim().length >= 9 : terminalId !== "");
+		(method === "phone" ? phone.trim().length >= 9 : method === "link" ? true : terminalId !== "");
 
 	if (sale) {
 		const total = { amount: sale.amount, currency: sale.currency };
@@ -447,8 +584,23 @@ export function CounterSalePage() {
 					<Alert type="info" title="Waiting for the customer">
 						{sale.method === "phone"
 							? "Waiting for the customer to approve on their phone."
-							: "Waiting for the customer to pay on the terminal."}
+							: sale.method === "link"
+								? "Waiting for the customer to pay on their phone."
+								: "Waiting for the customer to pay on the terminal."}
 					</Alert>
+				)}
+				{sale.status === "pending" && sale.method === "link" && sale.paymentUrl && (
+					<ShareLink
+						sale={sale}
+						email={email.trim()}
+						share={{
+							url: sale.paymentUrl,
+							total,
+							shopName: setup.shopName ?? "",
+							...(setup.country ? { country: setup.country } : {}),
+							...(customerPhone.trim() ? { customerPhone: customerPhone.trim() } : {}),
+						}}
+					/>
 				)}
 				{sale.status === "paid" && (
 					<Alert type="success" title={`Paid. Order ${sale.orderNumber ?? ""}`}>
@@ -460,7 +612,9 @@ export function CounterSalePage() {
 						{failureText(sale)} The stock is no longer held.
 						{sale.method === "terminal"
 							? " Still checking in case the card is tapped late; check the terminal before you retry."
-							: ""}
+							: sale.method === "link" && sale.failure === "timed_out"
+								? " Still checking in case the customer pays late; if they do, the order is still created."
+								: ""}
 					</Alert>
 				)}
 				<div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
@@ -533,7 +687,7 @@ export function CounterSalePage() {
 								{
 									key: "title",
 									header: "Product",
-									render: (r) => r.title,
+									render: (r) => (r.vendor ? `${r.title} (vendor)` : r.title),
 								},
 								{ key: "price", header: "Price", render: (r) => formatMoney(r.price) },
 								{
@@ -608,7 +762,16 @@ export function CounterSalePage() {
 						options={methods.map((m) => ({ value: m, label: METHOD_LABELS[m] }))}
 						onChange={(e) => setMethod(e.currentTarget.value as Method)}
 					/>
-					{method === "phone" ? (
+					{method === "link" ? (
+						<Input
+							label="Customer's phone number for WhatsApp or SMS (optional)"
+							type="tel"
+							inputMode="tel"
+							placeholder="+254712345678"
+							value={customerPhone}
+							onChange={(e) => setCustomerPhone(e.currentTarget.value)}
+						/>
+					) : method === "phone" ? (
 						<Input
 							label="Customer's phone number"
 							type="tel"
@@ -647,6 +810,13 @@ export function CounterSalePage() {
 						</p>
 					)}
 				</div>
+				{hasVendorLine && (
+					<p style={{ color: T.textMuted, fontSize: 13 }}>
+						{methods.length > 0
+							? "This sale has a vendor's product, so only payment methods that pay the vendor their share are offered."
+							: "This sale has a vendor's product, which can't be paid for at the counter; sell it online."}
+					</p>
+				)}
 				{setup.terminalMessage && (
 					<p style={{ color: T.textMuted, fontSize: 13 }}>{setup.terminalMessage}</p>
 				)}

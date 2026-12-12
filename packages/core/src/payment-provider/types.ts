@@ -484,9 +484,11 @@ export interface CreatedPayoutAccount {
 
 /**
  * How staff take payment at a counter: a prompt on the customer's phone
- * (M-PESA and other mobile money) or a card terminal.
+ * (M-PESA and other mobile money), a card terminal, or a payment link the
+ * customer opens on their own phone (shown as a QR code, or shared by
+ * WhatsApp, SMS or email).
  */
-export type InPersonMethodType = "phone" | "terminal";
+export type InPersonMethodType = "phone" | "terminal" | "link";
 
 /** A provider's card terminal the merchant can push a payment to. */
 export interface PaymentProviderTerminal {
@@ -509,9 +511,21 @@ export interface StartInPersonPaymentInput {
 	 * charge without one).
 	 */
 	customer: { email: string; phone?: string };
-	method: { type: "phone"; phone: string } | { type: "terminal"; terminalId: string };
+	method:
+		| { type: "phone"; phone: string }
+		| { type: "terminal"; terminalId: string }
+		| { type: "link" };
+	/**
+	 * Per-vendor shares, as for online checkout. Present only for a sale
+	 * with vendor-owned items, and only for a method the provider lists in
+	 * `inPersonSplitMethods`. Sums to `amount - platformRemainderMinor`.
+	 */
+	allocations?: PaymentProviderSplitAllocation[];
+	platformRemainderMinor?: number;
 	/** The same draft metadata online checkout sends (`orderDraftId`, `sessionId`, …). */
 	metadata?: Record<string, string>;
+	/** Where the provider's page sends the customer after paying (`link` only). */
+	returnUrl?: string;
 }
 
 export interface StartInPersonPaymentResult {
@@ -525,6 +539,11 @@ export interface StartInPersonPaymentResult {
 	status: "pending" | "succeeded" | "failed";
 	/** The provider's reason, when it refused at once. */
 	reason?: string;
+	/**
+	 * `link` only: the provider's own payment page for this sale. Core shows
+	 * it as a QR code and offers it to share; it must be an https URL.
+	 */
+	paymentUrl?: string;
 }
 
 export interface PaymentProvider {
@@ -659,6 +678,13 @@ export interface PaymentProvider {
 	 * from that status check, whichever comes first.
 	 */
 	readonly inPersonMethods?: readonly InPersonMethodType[];
+
+	/**
+	 * The in-person methods that can carry a vendor split (`allocations`).
+	 * A counter sale with vendor-owned items is offered only these; with
+	 * none, such a sale is refused and has to be sold online.
+	 */
+	readonly inPersonSplitMethods?: readonly InPersonMethodType[];
 
 	/**
 	 * Currencies a method is limited to, e.g. `{ phone: ["KES"] }` for an
