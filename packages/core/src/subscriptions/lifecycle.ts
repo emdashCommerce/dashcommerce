@@ -13,6 +13,7 @@ import {
 	type ProviderSubscriptionActionInput,
 	type ProviderSubscriptionInfo,
 	SubscriptionActionRefusedError,
+	getPaymentProvider,
 	loadPaymentProviderCredentials,
 	requirePaymentProvider,
 } from "../payment-provider";
@@ -182,6 +183,17 @@ async function providerCancel(
 		{ ...providerActionInput(local), atPeriodEnd: mode === "at_period_end" },
 		creds,
 	);
+}
+
+/**
+ * Whether a cancelled or paused subscription can be resumed: Stripe can, and
+ * another provider only if it implements `resumeSubscription`. The admin and
+ * the customer's subscription page offer Resume only when this is true.
+ */
+export function providerCanResume(sub: Subscription): boolean {
+	const providerId = sub.providerId ?? "stripe";
+	if (providerId === "stripe") return true;
+	return typeof getPaymentProvider(providerId)?.resumeSubscription === "function";
 }
 
 async function providerResume(

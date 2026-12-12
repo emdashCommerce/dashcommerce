@@ -34,6 +34,8 @@ interface Subscription {
 	currentPeriodEnd: string;
 	cancelAtPeriodEnd: boolean;
 	providerId?: string;
+	/** False when the provider can't resume a cancelled subscription. */
+	canResume?: boolean;
 }
 
 export interface SubscriptionPortalIslandProps {
@@ -163,11 +165,12 @@ export default function SubscriptionPortalIsland({ token, text }: SubscriptionPo
 						{t("sub.pause", text)}
 					</button>
 				)}
-				{(sub.status === "paused" || (providerManaged && sub.status === "canceled")) && (
-					<button type="button" onClick={() => act("resume")} disabled={pending}>
-						{t("sub.resume", text)}
-					</button>
-				)}
+				{sub.canResume !== false &&
+					(sub.status === "paused" || (providerManaged && sub.status === "canceled")) && (
+						<button type="button" onClick={() => act("resume")} disabled={pending}>
+							{t("sub.resume", text)}
+						</button>
+					)}
 				{!providerManaged && (
 					<button
 						type="button"

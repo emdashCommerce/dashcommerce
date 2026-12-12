@@ -37,6 +37,8 @@ import { T } from "../theme";
 type SubscriptionRow = Subscription & {
 	providerLabel?: string;
 	cancelOptions?: Array<"at_period_end" | "immediate">;
+	/** False when the provider can't resume a cancelled subscription. */
+	canResume?: boolean;
 };
 
 type Action = "cancel-eop" | "cancel-now" | "pause" | "resume";
@@ -89,7 +91,8 @@ function isPausable(sub: Subscription): boolean {
 	return (sub.status === "active" || sub.status === "trialing") && !isProviderManaged(sub);
 }
 
-function isResumable(sub: Subscription): boolean {
+function isResumable(sub: SubscriptionRow): boolean {
+	if (sub.canResume === false) return false;
 	return sub.status === "paused" || (isProviderManaged(sub) && sub.status === "canceled");
 }
 
