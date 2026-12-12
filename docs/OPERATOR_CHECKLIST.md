@@ -69,6 +69,43 @@ WHERE key = 'emdash:site_url';
 
 **Fix:** Same as above
 
+### Add to cart (and other POSTs) return 503 STORAGE_INDEXES_NOT_READY
+
+**Symptom:** After upgrading to `@dashcommerce/core@0.6.0` on EmDash 1.7.1, `POST /cart/items` and every other non-GET plugin route answer HTTP 503 `{ "error": { "code": "STORAGE_INDEXES_NOT_READY", "message": "Plugin storage indexes are not ready" } }`. Logs show `could not create unique index` on `stripe_events`.
+
+**Cause:** 0.6.0 unique-indexes `stripeEventId` on `stripe_events`. Pre-0.6.0 stores that retried Stripe webhooks can have duplicate rows in `_plugin_storage`. EmDash syncs those indexes before plugin routes, and does not run `plugin:activate` again for an already-installed plugin, so the plugin cannot clean this up at boot.
+
+**Fix:** Deduplicate, then retry a write (or wait for the next scheduled index sync). Substitute a custom plugin `id` if you did not use `dashcommerce`.
+
+Postgres:
+
+```sql
+DELETE FROM _plugin_storage AS dup
+WHERE plugin_id = 'dashcommerce'
+  AND collection = 'stripe_events'
+  AND EXISTS (
+    SELECT 1 FROM _plugin_storage AS keep
+    WHERE keep.plugin_id = dup.plugin_id
+      AND keep.collection = dup.collection
+      AND (keep.data)::jsonb->>'stripeEventId' = (dup.data)::jsonb->>'stripeEventId'
+      AND (keep.created_at, keep.id) < (dup.created_at, dup.id)
+  );
+```
+
+SQLite / D1:
+
+```sql
+DELETE FROM _plugin_storage
+WHERE plugin_id = 'dashcommerce'
+  AND collection = 'stripe_events'
+  AND rowid NOT IN (
+    SELECT MIN(rowid)
+    FROM _plugin_storage
+    WHERE plugin_id = 'dashcommerce' AND collection = 'stripe_events'
+    GROUP BY json_extract(data, '$.stripeEventId')
+  );
+```
+
 ### Domain change not taking effect
 
 **Symptom:** After changing domain, old domain still appears in redirects

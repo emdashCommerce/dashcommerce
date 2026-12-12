@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { extractErrorMessage } from "../extract-error-message";
 
 export interface CurrencySwitcherIslandProps {
 	/**
@@ -84,7 +85,7 @@ export default function CurrencySwitcherIsland({
 				);
 			} catch (err) {
 				if (!alive) return;
-				setError(err instanceof Error ? err.message : "Could not load currencies");
+				setError(extractErrorMessage(err, "Could not load currencies"));
 			}
 		}
 		boot();
@@ -124,9 +125,9 @@ export default function CurrencySwitcherIsland({
 					body: JSON.stringify({ currency: next }),
 				},
 			);
-			const body = (await res.json().catch(() => ({}))) as { error?: string };
+			const body = (await res.json().catch(() => ({}))) as { error?: unknown };
 			if (!res.ok) {
-				setError(body.error ?? "Could not switch currency");
+				setError(extractErrorMessage(body, "Could not switch currency"));
 				setPending(false);
 				return;
 			}
@@ -141,7 +142,7 @@ export default function CurrencySwitcherIsland({
 				setPending(false);
 			}
 		} catch (err) {
-			setError(err instanceof Error ? err.message : "Network error");
+			setError(extractErrorMessage(err, "Network error"));
 			setPending(false);
 		}
 	}

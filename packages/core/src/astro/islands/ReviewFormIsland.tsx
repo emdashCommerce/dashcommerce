@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { extractErrorMessage } from "../extract-error-message";
 
 export interface ReviewFormIslandProps {
 	productId: string;
@@ -33,15 +34,15 @@ export default function ReviewFormIsland({ productId }: ReviewFormIslandProps) {
 					customerEmail,
 				}),
 			});
-			const json = (await res.json()) as { error?: string };
+			const json = (await res.json()) as { error?: unknown };
 			if (!res.ok) {
-				setError(json.error ?? "Could not submit review");
+				setError(extractErrorMessage(json, "Could not submit review"));
 				setState("idle");
 				return;
 			}
 			setState("submitted");
 		} catch (err) {
-			setError(err instanceof Error ? err.message : "Network error");
+			setError(extractErrorMessage(err, "Network error"));
 			setState("idle");
 		}
 	}

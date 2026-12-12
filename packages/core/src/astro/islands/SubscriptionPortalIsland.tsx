@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { extractErrorMessage } from "../extract-error-message";
 import { intervalLabel } from "../interval-label";
 
 /**
@@ -63,15 +64,15 @@ export default function SubscriptionPortalIsland({ token }: SubscriptionPortalIs
 			});
 			const body = (await res.json()) as {
 				subscription?: Subscription;
-				error?: string;
+				error?: unknown;
 			};
 			if (!res.ok) {
-				setError(body.error ?? "Invalid link");
+				setError(extractErrorMessage(body, "Invalid link"));
 				return;
 			}
 			setSub(body.subscription ?? null);
 		} catch (err) {
-			setError(err instanceof Error ? err.message : "Network error");
+			setError(extractErrorMessage(err, "Network error"));
 		}
 	}
 
@@ -94,14 +95,14 @@ export default function SubscriptionPortalIsland({ token }: SubscriptionPortalIs
 					...(action === "cancel" ? { mode: providerManaged ? "immediate" : "at_period_end" } : {}),
 				}),
 			});
-			const body = (await res.json()) as { error?: string };
+			const body = (await res.json()) as { error?: unknown };
 			if (!res.ok) {
-				setError(body.error ?? "Action failed");
+				setError(extractErrorMessage(body, "Action failed"));
 			} else {
 				await reload();
 			}
 		} catch (err) {
-			setError(err instanceof Error ? err.message : "Network error");
+			setError(extractErrorMessage(err, "Network error"));
 		} finally {
 			setPending(false);
 		}
@@ -117,15 +118,15 @@ export default function SubscriptionPortalIsland({ token }: SubscriptionPortalIs
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ token, returnUrl: window.location.href }),
 			});
-			const body = (await res.json()) as { url?: string; error?: string };
+			const body = (await res.json()) as { url?: string; error?: unknown };
 			if (!res.ok || !body.url) {
-				setError(body.error ?? "Could not open billing portal");
+				setError(extractErrorMessage(body, "Could not open billing portal"));
 				setPending(false);
 				return;
 			}
 			window.location.href = body.url;
 		} catch (err) {
-			setError(err instanceof Error ? err.message : "Network error");
+			setError(extractErrorMessage(err, "Network error"));
 			setPending(false);
 		}
 	}

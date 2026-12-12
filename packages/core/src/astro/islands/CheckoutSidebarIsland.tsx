@@ -13,6 +13,7 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
+import { extractErrorMessage } from "../extract-error-message";
 import { type TaxLineLike, taxRows } from "../tax-rows";
 import CouponBox, { type AppliedCoupon } from "./CouponBox";
 
@@ -120,7 +121,8 @@ export default function CheckoutSidebarIsland({
 		try {
 			const res = await fetch(`${API}/cart`, { credentials: "include" });
 			if (!res.ok) {
-				setError(`Failed to load cart (${res.status})`);
+				const fail = (await res.json().catch(() => ({}))) as { error?: unknown };
+				setError(extractErrorMessage(fail, `Failed to load cart (${res.status})`));
 				return;
 			}
 			const body = (await res.json()) as { cart: CartState };
@@ -136,7 +138,7 @@ export default function CheckoutSidebarIsland({
 				}
 			}
 		} catch (err) {
-			setError(err instanceof Error ? err.message : "Network error");
+			setError(extractErrorMessage(err, "Network error"));
 		}
 	}, [shippingPicker]);
 
@@ -158,8 +160,8 @@ export default function CheckoutSidebarIsland({
 				body: JSON.stringify({ methodId }),
 			});
 			if (!res.ok) {
-				const body = (await res.json().catch(() => ({}))) as { error?: string };
-				setError(body.error ?? `Could not set shipping (${res.status})`);
+				const body = (await res.json().catch(() => ({}))) as { error?: unknown };
+				setError(extractErrorMessage(body, `Could not set shipping (${res.status})`));
 				return;
 			}
 			const body = (await res.json()) as { cart: CartState };
@@ -168,7 +170,7 @@ export default function CheckoutSidebarIsland({
 				new CustomEvent("dashcommerce:cart-updated", { detail: { silent: true } }),
 			);
 		} catch (err) {
-			setError(err instanceof Error ? err.message : "Network error");
+			setError(extractErrorMessage(err, "Network error"));
 		} finally {
 			setPending(false);
 		}

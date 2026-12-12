@@ -9,6 +9,7 @@
  */
 
 import { type FormEvent, useState } from "react";
+import { extractErrorMessage } from "../extract-error-message";
 
 interface Money {
 	currency: string;
@@ -73,9 +74,7 @@ export default function CouponBox<C>({
 			const res = await request;
 			if (!res.ok) {
 				const body = (await res.json().catch(() => ({}))) as { error?: unknown };
-				setError(
-					typeof body.error === "string" && body.error ? body.error : `${fallback} (${res.status})`,
-				);
+				setError(extractErrorMessage(body, `${fallback} (${res.status})`));
 				return false;
 			}
 			const body = (await res.json()) as { cart: C };
@@ -85,7 +84,7 @@ export default function CouponBox<C>({
 			);
 			return true;
 		} catch (err) {
-			setError(err instanceof Error ? err.message : "Network error");
+			setError(extractErrorMessage(err, "Network error"));
 			return false;
 		} finally {
 			setBusy(false);

@@ -9,9 +9,12 @@
  *       tokens (only if missing — never overwrite existing secrets).
  *     - Schedule the cron tasks from phases 6 + 11.
  *
- *   plugin:activate — fires on every server boot. We use it to re-assert
- *     the cron schedule (idempotent) so removing + re-adding the plugin
- *     works without a separate install run.
+ *   plugin:activate — EmDash 1.7 runs this on first install (after
+ *     `plugin:install`) and when the plugin is re-enabled from admin.
+ *     It does not run again on later boots of an already-installed
+ *     plugin, so it cannot be used as an upgrade migration. We re-assert
+ *     the cron schedule (idempotent) for those first-install / re-enable
+ *     paths.
  */
 
 import type { PluginContext } from "emdash";

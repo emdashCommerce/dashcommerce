@@ -173,7 +173,7 @@ GET    /admin/reports/mrr                 Active subscription MRR by currency
 - `content:beforeSave` on the `products` collection — field validation (price map, variants, stock, shipping class)
 - `cron` — stock-lock sweep (5 min), abandoned-cart reminders (hourly), subscription renewals dry-check
 - `plugin:install` — seed default settings (`taxMode=flat`, currencies, download TTLs, etc.)
-- `plugin:activate` — assert Stripe keys present; emit config warnings if not
+- `plugin:activate` — re-assert cron schedules on first install and when the plugin is re-enabled. EmDash 1.7 does not run this again on later boots of an already-installed plugin.
 
 ### Plugin storage collections
 
@@ -193,6 +193,45 @@ Plus one *content* collection declared by the host via `defineProductsCollection
 ```
 products  (lives on host content, not plugin storage — emdash restriction)
 ```
+
+### Upgrading to 0.6.x
+
+`stripe_events` gained `uniqueIndexes: ["stripeEventId"]` in 0.6.0. Stores that ran Stripe webhooks before that, and had retries, can have duplicate `stripeEventId` rows in `_plugin_storage`.
+
+EmDash 1.7.1 creates those unique indexes before any non-GET plugin route. If creation fails (`could not create unique index`), every write - including `POST /cart/items` - answers HTTP 503 `{ "success": false, "error": { "code": "STORAGE_INDEXES_NOT_READY", "message": "Plugin storage indexes are not ready" } }`. `plugin:activate` does not run on an already-installed plugin, so DashCommerce cannot delete the duplicates itself.
+
+Deduplicate, then retry a cart write (or wait for EmDash's next scheduled index sync). Substitute your plugin id if you registered DashCommerce with a custom `id` instead of `dashcommerce`.
+
+Postgres:
+
+```sql
+DELETE FROM _plugin_storage AS dup
+WHERE plugin_id = 'dashcommerce'
+  AND collection = 'stripe_events'
+  AND EXISTS (
+    SELECT 1 FROM _plugin_storage AS keep
+    WHERE keep.plugin_id = dup.plugin_id
+      AND keep.collection = dup.collection
+      AND (keep.data)::jsonb->>'stripeEventId' = (dup.data)::jsonb->>'stripeEventId'
+      AND (keep.created_at, keep.id) < (dup.created_at, dup.id)
+  );
+```
+
+SQLite / D1:
+
+```sql
+DELETE FROM _plugin_storage
+WHERE plugin_id = 'dashcommerce'
+  AND collection = 'stripe_events'
+  AND rowid NOT IN (
+    SELECT MIN(rowid)
+    FROM _plugin_storage
+    WHERE plugin_id = 'dashcommerce' AND collection = 'stripe_events'
+    GROUP BY json_extract(data, '$.stripeEventId')
+  );
+```
+
+The statement keeps the earliest row for each event id (the first delivery) and drops later retries.
 
 ### KV namespaces
 
