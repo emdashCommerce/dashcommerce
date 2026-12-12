@@ -1,5 +1,18 @@
 # @dashcommerce/starter
 
+## 0.3.15
+
+### Patch Changes
+
+- [#176](https://github.com/emdashCommerce/dashcommerce/pull/176) [`0359ffb`](https://github.com/emdashCommerce/dashcommerce/commit/0359ffb53fc50bfda3c950d6a8e08d7eb0bcf519) Thanks [@cavewebs](https://github.com/cavewebs)! - Fix Postgres jsonb plugin-storage reads that crashed with `JSON.parse("[object Object]")`, and replace checkout country text fields with ISO country dropdowns.
+
+- [#175](https://github.com/emdashCommerce/dashcommerce/pull/175) [`b2c6507`](https://github.com/emdashCommerce/dashcommerce/commit/b2c6507b4759dfa3db38932dd809576292e04433) Thanks [@cavewebs](https://github.com/cavewebs)! - Render product `description` as Portable Text on `/shop/[slug]` (JSON-LD and meta description use the flattened text). Split category copy on blank lines into separate paragraphs.
+
+- [#180](https://github.com/emdashCommerce/dashcommerce/pull/180) [`7c02712`](https://github.com/emdashCommerce/dashcommerce/commit/7c0271204bc02b5600070340d6131f86670f6782) Thanks [@cavewebs](https://github.com/cavewebs)! - The starter now defines `--ember-bg` and `--success-bg`, the tinted backgrounds core's cart drawer, coupon box, order summary and review form use behind error and success messages. They previously fell back to fixed reds and greens.
+
+- Updated dependencies [[`be4c4ab`](https://github.com/emdashCommerce/dashcommerce/commit/be4c4ab6f425c0fe972c657e5139db1e45ac104e), [`0359ffb`](https://github.com/emdashCommerce/dashcommerce/commit/0359ffb53fc50bfda3c950d6a8e08d7eb0bcf519), [`66e5aff`](https://github.com/emdashCommerce/dashcommerce/commit/66e5aff0253f053a27a8e0a0cb686647b765dd37), [`21a5ee9`](https://github.com/emdashCommerce/dashcommerce/commit/21a5ee98bef9d7c24f4bc39888279201c8ea9c94)]:
+  - @dashcommerce/core@0.7.0
+
 ## 0.3.14
 
 ### Patch Changes
