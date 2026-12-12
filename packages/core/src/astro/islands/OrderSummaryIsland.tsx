@@ -26,6 +26,8 @@ interface Order {
 		started: boolean;
 		message?: string;
 	};
+	pickup?: { location?: string; instructions?: string; hours?: string };
+	shippingMethodLabel?: string;
 }
 type PollResponse =
 	| { status: "ready"; order: Order; items: Item[] }
@@ -171,6 +173,30 @@ export default function OrderSummaryIsland({
 				<strong>{t("cart.total", text)}:</strong> {formatMoney(order.total)}
 			</p>
 			{order.freeTrial && <FreeTrialNote trial={order.freeTrial} text={text} />}
+			{order.pickup && (
+				<div className="dc-pickup">
+					<h3>
+						{t("checkout.pickup", text)}
+						{order.shippingMethodLabel ? ` · ${order.shippingMethodLabel}` : ""}
+					</h3>
+					{order.pickup.location && (
+						<p>
+							<strong>{t("checkout.pickupFrom", text)}:</strong> {order.pickup.location}
+						</p>
+					)}
+					{order.pickup.hours && (
+						<p>
+							<strong>{t("checkout.pickupHours", text)}:</strong> {order.pickup.hours}
+						</p>
+					)}
+					{order.pickup.instructions && (
+						<p>
+							<strong>{t("checkout.pickupDirections", text)}:</strong> {order.pickup.instructions}
+						</p>
+					)}
+					<p>{t("order.pickupBring", text)}</p>
+				</div>
+			)}
 			<style>{`
         .dc-order-summary {
           max-width: 32rem;
@@ -200,6 +226,18 @@ export default function OrderSummaryIsland({
           font-size: 1.2em;
           margin-top: 1rem;
           color: var(--text, #111);
+        }
+        .dc-pickup {
+          margin-top: 1rem;
+          white-space: pre-line;
+          overflow-wrap: anywhere;
+        }
+        .dc-pickup h3 {
+          margin: 0 0 0.5rem;
+          font-size: 1em;
+        }
+        .dc-pickup p {
+          margin: 0.25rem 0;
         }
       `}</style>
 		</section>

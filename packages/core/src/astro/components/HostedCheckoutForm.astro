@@ -16,7 +16,8 @@
  * creates the order.
  *
  * Digital-only carts skip the shipping step and go straight to the
- * Pay button.
+ * Pay button. A local pickup method shows where and when to collect,
+ * and the form stops asking for a delivery address.
  */
 import { COUNTRY_TABLE } from "../countries";
 import { scriptJson, t } from "../storefront-text";
@@ -105,6 +106,13 @@ const hcText = {
     addressKind: t("checkout.addressKindBilling", text),
   }),
   payHintRedirect: t("checkout.payHintRedirect", text, { provider: providerLabel }),
+  payHintStripeFull: t("checkout.payHintStripe", text, {
+    addressKind: t("checkout.addressKindFull", text),
+  }),
+  payHintStripePickup: t("checkout.payHintStripePickup", text),
+  pickupFrom: t("checkout.pickupFrom", text),
+  pickupHours: t("checkout.pickupHours", text),
+  pickupDirections: t("checkout.pickupDirections", text),
   regionChoose: t("checkout.regionChoose", text),
   regionElsewhere: t("checkout.regionElsewhere", text),
   trialNote: t("checkout.trialNote", text),
@@ -169,6 +177,10 @@ const hcText = {
         <h2 class="hc-step-title">{t("checkout.chooseShipping", text)}</h2>
       </div>
       <div id="hc-method-options" class="hc-method-list"></div>
+      <div id="hc-pickup" class="hc-pickup" aria-live="polite" hidden>
+        <h3 class="hc-pickup-title">{t("checkout.pickupTitle", text)}</h3>
+        <dl class="hc-pickup-list"></dl>
+      </div>
       <p id="hc-method-error" class="hc-error" role="alert"></p>
     </div>
   )}
@@ -352,6 +364,22 @@ const hcText = {
     font-size: .95rem;
   }
 
+  .hc-pickup {
+    max-width: 30rem;
+    margin-top: 1rem;
+    padding: .9rem 1rem;
+    background: var(--bg-3);
+    border: 1px solid var(--border-mid);
+    border-radius: var(--radius);
+    font-size: .875rem;
+    color: var(--text);
+  }
+  .hc-pickup[hidden] { display: none; }
+  .hc-pickup-title { font-size: .9rem; font-weight: 600; margin: 0 0 .5rem; }
+  .hc-pickup-list { margin: 0; display: grid; gap: .5rem; }
+  .hc-pickup-list dt { font-size: .75rem; color: var(--text-muted); }
+  .hc-pickup-list dd { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
+
   .hc-error { color: var(--ember); font-size: .875rem; margin: 0; display: none; }
   .hc-error:not(:empty) { display: block; }
   .hc-submit { width: 100%; justify-content: center; padding: 1rem; font-size: 1rem; }
@@ -376,14 +404,17 @@ const hcText = {
     items: Array<{ lineId: string; title?: string; isDigital?: boolean }>;
     unshippableLineIds?: string[];
     shippingAddress?: { country: string; postalCode: string };
-    shippingMethod?: { id: string; label: string; amount: Money };
+    shippingMethod?: { id: string; label: string; amount: Money; pickup?: PickupDetails };
     total: Money;
   };
+  type PickupDetails = { location?: string; instructions?: string; hours?: string };
   type ShippingOption = {
     methodId: string;
     label: string;
     amount: Money;
     deliveryEstimate?: { min?: number; max?: number };
+    /** Set when the option is local pickup. */
+    pickup?: PickupDetails;
   };
 
   const API = "/_emdash/api/plugins/dashcommerce";
@@ -411,6 +442,7 @@ const hcText = {
   const methStep = document.getElementById("hc-step-method");
   const methList = document.getElementById("hc-method-options");
   const methErr  = document.getElementById("hc-method-error");
+  const pickupBox = document.getElementById("hc-pickup");
   const payStep  = document.getElementById("hc-step-pay");
   const payBtn   = document.getElementById("hc-pay-btn") as HTMLButtonElement | null;
   const payErr   = document.getElementById("hc-pay-error");
@@ -424,14 +456,20 @@ const hcText = {
   const providerChoices = hcRoot?.querySelector<HTMLFieldSetElement>(".hc-provider-choices");
   const collectsDetails = hcRoot?.dataset.collectsDetails !== "0";
   const detailsForm = document.getElementById("hc-details-form") as HTMLFormElement | null;
+  /** True while the chosen shipping option is local pickup. */
+  let isPickup = false;
 
-  /** Show address fields for shipped carts, a country field for digital ones. */
+  /**
+   * Show address fields for delivered carts, a country field for digital
+   * ones, and neither for pickup (the country is already in step 1).
+   */
   function applyDetailsLayout() {
     if (!detailsForm) return;
+    const delivered = !digitalOnly && !isPickup;
     for (const el of detailsForm.querySelectorAll<HTMLElement>(".hc-ship-only")) {
-      el.hidden = digitalOnly;
+      el.hidden = !delivered;
       for (const input of el.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input, select")) {
-        input.required = !digitalOnly;
+        input.required = delivered;
       }
     }
     for (const el of detailsForm.querySelectorAll<HTMLElement>(".hc-digital-only")) {
@@ -458,11 +496,12 @@ const hcText = {
     if ((collectsDetails && !freeOrder) || !detailsForm) return true;
     if (!detailsForm.reportValidity()) return false;
     const country = (digitalOnly ? fieldValue("hc-details-country") : fieldValue("hc-country")).toUpperCase();
+    const delivered = !digitalOnly && !isPickup;
     const address = {
       firstName: fieldValue("hc-first"),
       lastName: fieldValue("hc-last"),
-      line1: digitalOnly ? "" : fieldValue("hc-line1"),
-      city: digitalOnly ? "" : fieldValue("hc-city"),
+      line1: delivered ? fieldValue("hc-line1") : "",
+      city: delivered ? fieldValue("hc-city") : "",
       region: digitalOnly ? "" : chosenRegion(),
       postalCode: digitalOnly ? "" : fieldValue("hc-postal"),
       country,
@@ -475,7 +514,7 @@ const hcText = {
       body: JSON.stringify({
         email: fieldValue("hc-email"),
         billingAddress: address,
-        ...(digitalOnly ? {} : { shippingAddress: address }),
+        ...(delivered ? { shippingAddress: address } : {}),
       }),
     });
     if (!res.ok) throw new Error(fillTpl(TXT.saveDetailsFailedTpl, { status: res.status }, `Could not save your details (${res.status})`));
@@ -511,6 +550,38 @@ const hcText = {
 
   function setError(el: HTMLElement | null, msg: string | null) {
     if (el) el.textContent = msg ?? "";
+  }
+
+  /**
+   * Show the chosen option's pickup details (or hide the box for a
+   * delivery option), and stop asking for a delivery address on pickup.
+   * Text goes in with textContent: it is the merchant's plain text.
+   */
+  function applyPickup(opt: ShippingOption | undefined) {
+    isPickup = Boolean(opt?.pickup);
+    applyDetailsLayout();
+    if (providerId === "stripe" && hcRoot?.dataset.onPage !== "1" && payStepHint) {
+      payStepHint.textContent = isPickup
+        ? TXT.payHintStripePickup || "You'll be redirected to Stripe to enter your email and card details. We never see your card."
+        : TXT.payHintStripeFull || "You'll be redirected to Stripe to enter your email, full address, and card details. We never see your card.";
+    }
+    if (!pickupBox) return;
+    const list = pickupBox.querySelector("dl");
+    const rows: Array<[string, string | undefined]> = [
+      [TXT.pickupFrom || "Collect from", opt?.pickup?.location],
+      [TXT.pickupHours || "Opening hours", opt?.pickup?.hours],
+      [TXT.pickupDirections || "Directions", opt?.pickup?.instructions],
+    ];
+    list?.replaceChildren();
+    for (const [term, value] of rows) {
+      if (!value) continue;
+      const dt = document.createElement("dt");
+      dt.textContent = term;
+      const dd = document.createElement("dd");
+      dd.textContent = value;
+      list?.append(dt, dd);
+    }
+    pickupBox.hidden = !isPickup || !list?.hasChildNodes();
   }
 
   /**
@@ -792,6 +863,7 @@ const hcText = {
       input.addEventListener("change", async () => {
         methList.querySelectorAll(".hc-method-option").forEach((el) => el.classList.remove("is-selected"));
         input.closest(".hc-method-option")?.classList.add("is-selected");
+        applyPickup(options.find((o) => o.methodId === input.value));
         setError(methErr, null);
         if (payBtn) payBtn.disabled = true;
         try {

@@ -31,6 +31,7 @@ export function requoteShippingMethod(cart: CartState, methods: ShippingMethod[]
 			id: chosen.methodId,
 			label: chosen.label,
 			amount: chosen.amount,
+			...(chosen.pickup ? { pickup: chosen.pickup } : {}),
 		},
 	};
 }
@@ -96,6 +97,7 @@ export async function requoteShipping(ctx: PluginContext, cart: CartState): Prom
 			id: chosen.methodId,
 			label: chosen.label,
 			amount: chosen.amount,
+			...(chosen.pickup ? { pickup: chosen.pickup } : {}),
 		},
 	};
 }
