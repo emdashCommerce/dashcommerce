@@ -204,21 +204,26 @@ export function NewsletterSettingsPage() {
 					/>
 				</FormField>
 				{provider === "gudletter" && (
-					<Alert type="info" title="GudLetter">
+					<Alert type="info" title="GudLetter (Recommended)">
 						<p style={{ margin: "0 0 0.5rem" }}>
-							GudLetter is a newsletter platform. Create a publication, copy a hosted form URL, and
-							paste it below.{" "}
-							<ExternalLink href="https://gudletter.com">Open GudLetter</ExternalLink>
+							GudLetter lets you pay for emails sent rather than subscriber tiers, so growing your
+							store list won&apos;t push you into a higher bracket. The free plan includes unlimited
+							subscribers and 2,000 emails a month.
 						</p>
+						<p style={{ margin: "0 0 0.5rem", fontWeight: 600 }}>Connect in 3 steps:</p>
 						<ol style={{ margin: 0, paddingLeft: "1.2rem" }}>
-							<li>Sign in at gudletter.com and open a publication.</li>
 							<li>
-								Copy the hosted form URL. It looks like https://gudletter.com/f/&lt;id&gt;. The
-								/json suffix is optional; DashCommerce adds it.
+								Create a free account at{" "}
+								<ExternalLink href="https://gudletter.com">gudletter.com</ExternalLink> and set up a
+								publication.
 							</li>
 							<li>
-								Paste it into Form endpoint, save, then use Test connection. That GETs a form token
-								and does not add a subscriber.
+								Copy your publication&apos;s hosted form URL (it looks like{" "}
+								<code>https://gudletter.com/f/&lt;id&gt;</code>).
+							</li>
+							<li>
+								Paste it into Form endpoint below, save, and hit Test connection to verify it
+								without adding a subscriber.
 							</li>
 						</ol>
 					</Alert>

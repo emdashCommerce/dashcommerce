@@ -101,8 +101,10 @@ describe("newsletter admin theme", () => {
 describe("newsletter admin copy", () => {
 	it("explains GudLetter and webhook setup", () => {
 		const page = readFileSync(join(ADMIN_DIR, "NewsletterSettingsPage.tsx"), "utf8");
+		expect(page).toContain("GudLetter (Recommended)");
 		expect(page).toContain("https://gudletter.com");
-		expect(page).toContain("Open GudLetter");
+		expect(page).toContain("Connect in 3 steps:");
+		expect(page).toContain("2,000 emails a month");
 		expect(page).toContain("https://gudletter.com/f/");
 		expect(page).toContain("Loops");
 		expect(page).toContain("Beehiiv");
