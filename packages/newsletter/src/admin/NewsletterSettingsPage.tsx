@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
 import type { NewsletterProviderId } from "../settings";
-import { Alert, Button, Card, FormField, Input, Loading, Select, usePluginAPI } from "./kit";
+import {
+	Alert,
+	Button,
+	Card,
+	ExternalLink,
+	FormField,
+	Input,
+	Loading,
+	Select,
+	usePluginAPI,
+} from "./kit";
 import { T } from "./theme";
 
 interface SecretPreview {
@@ -143,7 +153,7 @@ export function NewsletterSettingsPage() {
 
 	return (
 		<div>
-			<h1 style={{ fontSize: "1.25rem", margin: "0 0 0.5rem", color: T.text }}>Newsletter</h1>
+			<h1 style={{ fontSize: "1.25rem", margin: "0 0 0.5rem", color: T.textStrong }}>Newsletter</h1>
 			<p style={{ color: T.textMuted, margin: "0 0 1.25rem", maxWidth: 640 }}>
 				Collect footer signups through GudLetter or a webhook. Secrets are encrypted on the server.
 				Leave a secret blank to keep the saved value.
@@ -168,7 +178,13 @@ export function NewsletterSettingsPage() {
 
 			<Card title="Provider">
 				<label
-					style={{ display: "inline-flex", alignItems: "center", gap: 8, margin: "0.5rem 0 1rem" }}
+					style={{
+						display: "inline-flex",
+						alignItems: "center",
+						gap: 8,
+						margin: "0.5rem 0 1rem",
+						color: T.text,
+					}}
 				>
 					<input
 						type="checkbox"
@@ -188,9 +204,36 @@ export function NewsletterSettingsPage() {
 					/>
 				</FormField>
 				{provider === "gudletter" && (
+					<Alert type="info" title="GudLetter">
+						<p style={{ margin: "0 0 0.5rem" }}>
+							GudLetter is a newsletter platform. Create a publication, copy a hosted form URL, and
+							paste it below.{" "}
+							<ExternalLink href="https://gudletter.com">Open GudLetter</ExternalLink>
+						</p>
+						<ol style={{ margin: 0, paddingLeft: "1.2rem" }}>
+							<li>Sign in at gudletter.com and open a publication.</li>
+							<li>
+								Copy the hosted form URL. It looks like https://gudletter.com/f/&lt;id&gt;. The
+								/json suffix is optional; DashCommerce adds it.
+							</li>
+							<li>
+								Paste it into Form endpoint, save, then use Test connection. That GETs a form token
+								and does not add a subscriber.
+							</li>
+						</ol>
+					</Alert>
+				)}
+				{provider === "webhook" && (
+					<Alert type="info" title="Webhook">
+						POST {"{ email, name?, source?, metadata? }"} to any HTTPS URL. Use this for Loops,
+						Beehiiv, Kit, n8n, Zapier, or a custom endpoint. Optional bearer token (Authorization)
+						and signing secret (X-Webhook-Secret).
+					</Alert>
+				)}
+				{provider === "gudletter" && (
 					<FormField
 						label="Form endpoint"
-						description="Public form, for example https://gudletter.com/f/&lt;id&gt; or …/f/&lt;id&gt;/json."
+						description="Public form, for example https://gudletter.com/f/<id> or …/f/<id>/json."
 					>
 						<Input
 							value={formEndpoint}

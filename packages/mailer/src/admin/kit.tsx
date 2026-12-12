@@ -1,5 +1,6 @@
 import { API_BASE, apiFetch } from "@emdash-cms/admin";
 import {
+	type AnchorHTMLAttributes,
 	type ButtonHTMLAttributes,
 	type CSSProperties,
 	type InputHTMLAttributes,
@@ -80,14 +81,21 @@ export function Card({ title, children }: { title?: ReactNode; children?: ReactN
 				border: `1px solid ${T.hairline}`,
 				borderRadius: 8,
 				padding: "1rem 1.25rem",
-				background: T.surface,
+				backgroundColor: T.surface,
 				color: T.text,
 				boxShadow: T.shadowSm,
 				marginBottom: "1rem",
 			}}
 		>
 			{title && (
-				<header style={{ marginBottom: "0.75rem", fontSize: "1rem", fontWeight: 600 }}>
+				<header
+					style={{
+						marginBottom: "0.75rem",
+						fontSize: "1rem",
+						fontWeight: 600,
+						color: T.text,
+					}}
+				>
 					{title}
 				</header>
 			)}
@@ -100,29 +108,65 @@ export function Button({
 	variant = "secondary",
 	style,
 	children,
+	type = "button",
+	disabled,
 	...rest
 }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "secondary" }) {
-	const variants: Record<string, CSSProperties> = {
-		primary: { background: T.primaryBg, color: T.primaryFg, borderColor: T.primaryBg },
-		secondary: { background: T.surfaceSunken, color: T.text, borderColor: T.border },
-	};
+	const palette: CSSProperties =
+		variant === "primary"
+			? {
+					backgroundColor: T.primaryBg,
+					color: T.primaryFg,
+					borderColor: T.primaryBg,
+					WebkitTextFillColor: T.primaryFg,
+				}
+			: {
+					backgroundColor: T.surfaceSunken,
+					color: T.text,
+					borderColor: T.border,
+					WebkitTextFillColor: T.text,
+				};
 	return (
 		<button
-			type="button"
+			{...rest}
+			type={type}
+			disabled={disabled}
 			style={{
+				appearance: "none",
+				WebkitAppearance: "none",
 				border: "1px solid",
 				borderRadius: 6,
 				padding: "8px 14px",
+				fontSize: "0.95em",
 				fontWeight: 500,
-				cursor: rest.disabled ? "not-allowed" : "pointer",
-				opacity: rest.disabled ? 0.5 : 1,
-				...variants[variant],
+				lineHeight: 1.3,
+				cursor: disabled ? "not-allowed" : "pointer",
+				opacity: disabled ? 0.5 : 1,
+				...palette,
 				...style,
 			}}
-			{...rest}
 		>
 			{children}
 		</button>
+	);
+}
+
+export function ExternalLink({
+	href,
+	children,
+	style,
+	...rest
+}: AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }) {
+	return (
+		<a
+			{...rest}
+			href={href}
+			target="_blank"
+			rel="noopener noreferrer"
+			style={{ color: T.link, textDecoration: "underline", ...style }}
+		>
+			{children}
+		</a>
 	);
 }
 
@@ -133,18 +177,19 @@ export function Input({
 }: InputHTMLAttributes<HTMLInputElement> & { label?: string }) {
 	const input = (
 		<input
+			{...rest}
 			style={{
+				appearance: "none",
 				border: `1px solid ${T.border}`,
 				borderRadius: 6,
 				padding: "6px 10px",
 				fontSize: "0.95em",
 				width: "100%",
 				boxSizing: "border-box",
-				background: T.inputBg,
+				backgroundColor: T.inputBg,
 				color: T.inputFg,
 				...style,
 			}}
-			{...rest}
 		/>
 	);
 	if (!label) return input;
@@ -177,17 +222,17 @@ export function Select({
 }) {
 	const select = (
 		<select
+			{...rest}
 			style={{
 				border: `1px solid ${T.border}`,
 				borderRadius: 6,
 				padding: "6px 10px",
 				fontSize: "0.95em",
-				background: T.inputBg,
+				backgroundColor: T.inputBg,
 				color: T.inputFg,
 				width: "100%",
 				...style,
 			}}
-			{...rest}
 		>
 			{options
 				? options.map((o) => (
@@ -231,7 +276,7 @@ export function Alert({
 			role={type === "error" ? "alert" : "status"}
 			style={{
 				padding: "0.75rem 1rem",
-				background: c.bg,
+				backgroundColor: c.bg,
 				border: `1px solid ${c.border}`,
 				color: c.fg,
 				borderRadius: 6,

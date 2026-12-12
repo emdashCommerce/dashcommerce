@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
 import type { MailerProviderId } from "../types";
-import { Alert, Button, Card, FormField, Input, Loading, Select, usePluginAPI } from "./kit";
+import {
+	Alert,
+	Button,
+	Card,
+	ExternalLink,
+	FormField,
+	Input,
+	Loading,
+	Select,
+	usePluginAPI,
+} from "./kit";
 import { T } from "./theme";
 
 interface SecretPreview {
@@ -120,6 +130,37 @@ function sourceLabel(source: SettingsResponse["source"]): string {
 	return "Console (nothing is delivered)";
 }
 
+function ProviderHelp({ provider }: { provider: MailerProviderId }) {
+	const body = {
+		resend: (
+			<>
+				API keys come from <ExternalLink href="https://resend.com">resend.com</ExternalLink>.
+			</>
+		),
+		postmark: (
+			<>
+				Server tokens come from{" "}
+				<ExternalLink href="https://postmarkapp.com">postmarkapp.com</ExternalLink>.
+			</>
+		),
+		ses: (
+			<>
+				IAM access keys come from{" "}
+				<ExternalLink href="https://aws.amazon.com/ses/">Amazon SES</ExternalLink>. Use a key that
+				can send in the region below.
+			</>
+		),
+		smtp: (
+			<>
+				Use your host&apos;s SMTP URL, or host / port / user / password. SMTP needs nodemailer on
+				Node and does not run on Cloudflare Workers.
+			</>
+		),
+		console: <>Logs the message on the server. Nothing is delivered.</>,
+	}[provider];
+	return <p style={{ color: T.textMuted, fontSize: "0.9em", margin: "0 0 0.75rem" }}>{body}</p>;
+}
+
 export function MailerSettingsPage() {
 	const api = usePluginAPI();
 	const [payload, setPayload] = useState<SettingsResponse | null>(null);
@@ -226,7 +267,7 @@ export function MailerSettingsPage() {
 
 	return (
 		<div>
-			<h1 style={{ fontSize: "1.25rem", margin: "0 0 0.5rem", color: T.text }}>Mailer</h1>
+			<h1 style={{ fontSize: "1.25rem", margin: "0 0 0.5rem", color: T.textStrong }}>Mailer</h1>
 			<p style={{ color: T.textMuted, margin: "0 0 1.25rem", maxWidth: 640 }}>
 				Choose who sends receipts and other store email. Keys are encrypted on the server. Leave a
 				secret blank to keep the saved value.
@@ -264,6 +305,7 @@ export function MailerSettingsPage() {
 						onChange={(e) => setField("provider", e.currentTarget.value as MailerProviderId)}
 					/>
 				</FormField>
+				<ProviderHelp provider={provider} />
 				<FormField label="From name">
 					<Input
 						value={draft.fromName}
@@ -420,7 +462,15 @@ export function MailerSettingsPage() {
 								autoComplete="off"
 							/>
 						</FormField>
-						<label style={{ display: "inline-flex", alignItems: "center", gap: 8, marginTop: 8 }}>
+						<label
+							style={{
+								display: "inline-flex",
+								alignItems: "center",
+								gap: 8,
+								marginTop: 8,
+								color: T.text,
+							}}
+						>
 							<input
 								type="checkbox"
 								checked={draft.secure}
