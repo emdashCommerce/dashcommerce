@@ -49,8 +49,8 @@ Core's storefront components already read these CSS custom properties (counted f
 | `--accent` | yes | Primary action colour (buttons, links, focus) |
 | `--accent-on` | yes | Text on `--accent` (AA against it) |
 | `--gold`, `--gold-light`, `--gold-dim` | yes (v1) | Legacy name for the accent family; components use it for prices and highlights. Set `--gold` = `--accent` unless the design separates them |
-| `--ember`, `--ember-bg` | yes | Errors, sale prices, destructive actions |
-| `--success`, `--success-bg` | yes | Success states |
+| `--ember`, `--ember-bg` | yes | Errors, sale prices, destructive actions; `-bg` is the tinted background behind them |
+| `--success`, `--success-bg` | yes | Success states; `-bg` is the tinted background behind them |
 | `--border`, `--border-mid`, `--border-strong` | yes | Hairlines, dividers, input borders |
 | `--border-subtle` | no | Alias of `--border` |
 | `--hero-bg` | no | Hero background (any CSS background) |
@@ -63,7 +63,17 @@ Core's storefront components already read these CSS custom properties (counted f
 | `--font-display` | yes | Headings |
 | `--font-mono` | yes | Prices, SKUs, codes |
 | `--radius`, `--radius-lg` | yes | Corner radius for controls and cards |
+| `--radius-xl` | no | Large panels and hero media |
 | `--wide`, `--narrow` | yes | Max content widths |
+
+### Motion
+
+| Token | Required | Meaning |
+|---|---|---|
+| `--dur` | no | Default transition duration (the starter uses `0.28s`) |
+| `--ease`, `--ease-in` | no | Easing curves for entering and leaving |
+
+Core islands fall back to fixed values when an optional token is missing; required tokens have no safe fallback for every colour scheme, so a skin or template that omits one is invalid.
 
 A skin also declares `colorScheme: "light" | "dark"` so the store sets `color-scheme` and form controls match.
 
