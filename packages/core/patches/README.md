@@ -49,6 +49,14 @@ EmDash 1.x's official `response: "raw"` path is **not** a substitute: it require
 
 On 0.37 this is in the plugin Astro route module. On 1.1 through 1.7.x dispatch lives in `dist/http-route-dispatch-*.mjs` (hashed per version).
 
+### 3. Postgres `jsonb` plugin storage (`JSON.parse(row.data)`)
+
+On Neon/Postgres, `_plugin_storage.data` is `jsonb`. The `pg` driver returns `row.data` already parsed as an object. EmDash's `PluginStorageRepository` always runs `JSON.parse(row.data)`, which throws `SyntaxError: "[object Object]" is not valid JSON`. That shows up on `GET cart/shipping-methods`, `GET admin/shipping`, and any other route that reads plugin storage.
+
+**Fix**: `typeof row.data === "string" ? JSON.parse(row.data) : row.data` (and the same for `lastItem.data`). SQLite still stores JSON text, so `JSON.parse` still runs there.
+
+This lives in hashed `dist/context-*.mjs` and in `src/database/repositories/plugin-storage.ts`. `routes-*.mjs` does not contain `PluginStorageRepository`.
+
 ## Applying the Patch
 
 ### Option 1: Using Bun (Recommended)
@@ -140,9 +148,10 @@ grep "result.data.clone" node_modules/emdash/dist/astro/routes/api/plugins/_plug
 # 1.1.x / 1.2.x / 1.3.x / 1.4.x / 1.5.x / 1.6.x / 1.7.x
 grep "request.clone().json()" node_modules/emdash/dist/routes-*.mjs
 grep "result.data.clone" node_modules/emdash/dist/http-route-dispatch-*.mjs
+grep 'typeof row.data === "string" ? JSON.parse(row.data)' node_modules/emdash/dist/context-*.mjs
 ```
 
-Both should return matches. If not, the patch was not applied.
+All three should return matches. If not, the patch was not applied.
 
 ## Upstream Status
 
@@ -158,5 +167,6 @@ Once these land in EmDash, this patch will no longer be required and will be rem
 - **Webhook responses return `{}`** - Stripe sees empty JSON instead of 200 OK
 - **Cart session cookies don't stick** - `Set-Cookie` is dropped when Response objects are serialized
 - **Some redirects don't work** - Response objects are serialized instead of returned
+- **Cart shipping and admin shipping crash on Postgres** - `JSON.parse` on an already-parsed jsonb object throws `"[object Object]" is not valid JSON`
 
 If you see any of these issues, the patch is not applied correctly.

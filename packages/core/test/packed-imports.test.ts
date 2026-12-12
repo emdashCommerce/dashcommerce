@@ -63,4 +63,12 @@ describe("core storefront source stays inside src/astro", () => {
 		expect(source).toContain('from "../interval-label"');
 		expect(source).not.toContain("subscriptions/interval-label");
 	});
+
+	test("HostedCheckoutForm imports COUNTRY_TABLE from the shipped tree", async () => {
+		const source = await Bun.file(
+			join(REPO_ROOT, "packages/core/src/astro/components/HostedCheckoutForm.astro"),
+		).text();
+		expect(source).toContain('from "../countries"');
+		expect(source).not.toContain("../data/countries");
+	});
 });

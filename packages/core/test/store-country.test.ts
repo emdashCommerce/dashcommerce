@@ -65,14 +65,20 @@ describe("checkout starts on the shop's country", () => {
 	const starter = source("../../starter/src/pages/checkout.astro");
 
 	it("HostedCheckoutForm starts on defaultCountry, and on US without one", () => {
-		expect(form).toContain('id="hc-country" value={defaultCountry ?? "US"}');
-		expect(form).toContain('id="hc-details-country" value={defaultCountry}');
+		expect(form).toContain('const selectedCountry = (defaultCountry ?? "US").toUpperCase()');
+		expect(form).toContain('<select required id="hc-country" autocomplete="shipping country">');
+		expect(form).toContain('<select required id="hc-details-country" autocomplete="country">');
+		expect(form).toContain("selected={c.code === selectedCountry}");
+		expect(form).not.toContain("Country <small>(ISO-2)</small>");
 	});
 
 	it("the starter reads the setting and passes it to both checkout forms", () => {
 		expect(starter).toContain('getPluginSetting("dashcommerce", "storeCountry")');
 		expect(starter).toContain("defaultCountry={storeCountry}");
-		expect(starter).toContain('id="country" value={storeCountry ?? "US"}');
-		expect(starter).toContain('id="bCountry" value={storeCountry ?? "US"}');
+		expect(starter).toContain('import { COUNTRY_TABLE } from "@dashcommerce/core/astro"');
+		expect(starter).toContain('const selectedCountry = (storeCountry ?? "US").toUpperCase()');
+		expect(starter).toContain('<select required id="country" autocomplete="shipping country">');
+		expect(starter).toContain('<select id="bCountry" autocomplete="billing country">');
+		expect(starter).not.toContain("Country <small>(ISO-2 code)</small>");
 	});
 });
