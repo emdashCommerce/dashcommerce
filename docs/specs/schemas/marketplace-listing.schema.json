@@ -1,137 +1,110 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://dashcommerce.dev/schemas/marketplace-listing.schema.json",
-  "title": "DashCommerce marketplace listing",
-  "type": "object",
-  "additionalProperties": false,
-  "required": [
-    "type",
-    "slug",
-    "name",
-    "summary",
-    "price",
-    "vendor",
-    "status",
-    "official"
-  ],
-  "properties": {
-    "type": {
-      "enum": [
-        "skin",
-        "template",
-        "payment",
-        "extension",
-        "service"
-      ]
-    },
-    "slug": {
-      "type": "string",
-      "pattern": "^[a-z][a-z0-9-]{1,39}$"
-    },
-    "name": {
-      "type": "string",
-      "maxLength": 60
-    },
-    "summary": {
-      "type": "string",
-      "maxLength": 160
-    },
-    "description": {
-      "type": "string"
-    },
-    "package": {
-      "type": "string",
-      "description": "npm package name, if installed from npm"
-    },
-    "price": {
-      "oneOf": [
-        {
-          "const": "free"
-        },
-        {
-          "type": "object",
-          "required": [
-            "amount",
-            "currency"
-          ],
-          "additionalProperties": false,
-          "properties": {
-            "amount": {
-              "type": "number",
-              "minimum": 0
-            },
-            "currency": {
-              "type": "string",
-              "pattern": "^[A-Z]{3}$"
-            },
-            "interval": {
-              "enum": [
-                "once",
-                "year",
-                "month"
-              ]
-            }
-          }
-        }
-      ]
-    },
-    "license": {
-      "type": "string"
-    },
-    "vendor": {
-      "type": "object",
-      "required": [
-        "name"
-      ],
-      "properties": {
-        "name": {
-          "type": "string"
-        },
-        "url": {
-          "type": "string"
-        }
-      }
-    },
-    "compatibility": {
-      "type": "string",
-      "minLength": 1,
-      "description": "npm semver range, e.g. \">=0.5.0 <0.7.0\""
-    },
-    "demoUrl": {
-      "type": "string"
-    },
-    "docsUrl": {
-      "type": "string"
-    },
-    "screenshots": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      }
-    },
-    "swatch": {
-      "type": "array",
-      "items": {
-        "type": "string",
-        "pattern": "^#[0-9a-fA-F]{6}$"
-      },
-      "minItems": 3,
-      "maxItems": 3
-    },
-    "tags": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      }
-    },
-    "status": {
-      "enum": [
-        "available",
-        "coming-soon"
-      ]
-    },
-    "official": {
-      "type": "boolean"
-    }
-  }
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "https://dashcommerce.dev/schemas/marketplace-listing.schema.json",
+	"title": "DashCommerce marketplace listing",
+	"type": "object",
+	"additionalProperties": false,
+	"required": ["type", "slug", "name", "summary", "price", "vendor", "status", "official"],
+	"properties": {
+		"type": {
+			"enum": ["skin", "template", "payment", "extension", "service"]
+		},
+		"slug": {
+			"type": "string",
+			"pattern": "^[a-z][a-z0-9-]{1,39}$"
+		},
+		"name": {
+			"type": "string",
+			"maxLength": 60
+		},
+		"summary": {
+			"type": "string",
+			"maxLength": 160
+		},
+		"description": {
+			"type": "string"
+		},
+		"package": {
+			"type": "string",
+			"description": "npm package name, if installed from npm"
+		},
+		"price": {
+			"oneOf": [
+				{
+					"const": "free"
+				},
+				{
+					"type": "object",
+					"required": ["amount", "currency"],
+					"additionalProperties": false,
+					"properties": {
+						"amount": {
+							"type": "number",
+							"minimum": 0
+						},
+						"currency": {
+							"type": "string",
+							"pattern": "^[A-Z]{3}$"
+						},
+						"interval": {
+							"enum": ["once", "year", "month"]
+						}
+					}
+				}
+			]
+		},
+		"license": {
+			"type": "string"
+		},
+		"vendor": {
+			"type": "object",
+			"required": ["name"],
+			"properties": {
+				"name": {
+					"type": "string"
+				},
+				"url": {
+					"type": "string"
+				}
+			}
+		},
+		"compatibility": {
+			"type": "string",
+			"minLength": 1,
+			"description": "npm semver range, e.g. \">=0.5.0 <0.7.0\""
+		},
+		"demoUrl": {
+			"type": "string"
+		},
+		"docsUrl": {
+			"type": "string"
+		},
+		"screenshots": {
+			"type": "array",
+			"items": {
+				"type": "string"
+			}
+		},
+		"swatch": {
+			"type": "array",
+			"items": {
+				"type": "string",
+				"pattern": "^#[0-9a-fA-F]{6}$"
+			},
+			"minItems": 3,
+			"maxItems": 3
+		},
+		"tags": {
+			"type": "array",
+			"items": {
+				"type": "string"
+			}
+		},
+		"status": {
+			"enum": ["available", "coming-soon"]
+		},
+		"official": {
+			"type": "boolean"
+		}
+	}
 }

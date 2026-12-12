@@ -74,7 +74,7 @@ A skin also declares `colorScheme: "light" | "dark"` so the store sets `color-sc
 ```
 my-skin/
   dashcommerce-skin.json   manifest (schema: dashcommerce-skin.schema.json)
-  skin.css                 all rules scoped under [data-skin="<id>"]
+  skin.css                 all rules scoped under html[data-skin="<id>"]
   preview.png              1440×900 screenshot of the reference template with the skin
   README.md
 ```
@@ -83,9 +83,10 @@ Published as an npm package named `@<scope>/dashcommerce-skin-<id>` or `dashcomm
 
 ### 4.2 Rules for `skin.css`
 
-- Every selector starts with `[data-skin="<id>"]`. The validator rejects anything else (no `:root`, no bare element selectors).
-- It must set every **required** token in §3.
-- Beyond tokens it may style elements inside the scope (borders, shadows, button shape, card treatment), but must not hide, reorder or change the content of core components (`display: none`, `content:`, `order`, `visibility` on core component classes are rejected).
+- Every selector starts with `html[data-skin="<id>"]`. The validator rejects anything else (no `:root`, no bare element selectors). The `html` element is part of the scope on purpose: templates built with Astro add a scoping attribute to their own rules, and `[data-skin]` alone loses specificity ties against them (found when porting the demo designs; see `docs/specs/skins/README.md`).
+- It must set every **required** token in §3 on `html[data-skin="<id>"]` itself.
+- Beyond tokens it may style elements inside the scope (borders, shadows, button shape, card treatment) and may hide or rearrange the **template's** decorative elements (the validator warns), but must not hide, reorder or change the content of **core** components (`display: none`, `content:`, `order`, `visibility` on core component classes are rejected).
+- `!important` is allowed in v1 (the validator warns). Templates built on the token contract should not need it.
 - No `@import` except Google Fonts css2 URLs; fonts are declared in the manifest so the store loads only the active skin's fonts. At most three families.
 - No JavaScript, no external images except `data:` URIs under 8 KB each. Total size ≤ 40 KB uncompressed.
 - Animations only on `transform` and `opacity`, and every `@keyframes` use is disabled under `prefers-reduced-motion: reduce`.
@@ -119,6 +120,12 @@ Published as an npm package named `@<scope>/dashcommerce-skin-<id>` or `dashcomm
 ```
 
 `peerDependencies` must include `@dashcommerce/core` with the same range as the manifest's `core` field, plus `astro` and `emdash`.
+
+### 5.1.1 Leaving room for skins
+
+- Rules that exist only for the template's default look, and that a skin may need to undo (for example hiding the hero photo on image slides), are scoped `html:not([data-skin])`, so they switch off when any skin is active.
+- Avoid inline `style` attributes for colours and backgrounds; use tokens, so skins can change them without `!important`.
+- Decorative placeholder markup (such as drawn product art for products without photos) belongs to the template, hidden by default; skins only style it.
 
 ### 5.2 Required pages
 
@@ -246,3 +253,4 @@ Phases:
 - **Q2.** Astro's behaviour when an injected route and a project file route share a path: confirm that the project file wins, or have `defineTemplate` skip injecting routes the project defines.
 - **Q3.** Token contract v2: introduce `--dc-*` names (`--dc-accent`, `--dc-bg`…) with v1 names as aliases, and retire `--gold`/`--ember` as names.
 - **Q4.** Paid licences: licence keys checked at install, or a private npm registry? Phase 2 decision.
+- **Q5.** Should stores take skins as an **upload** in the admin (manifest plus CSS, validated, kept in storage) as well as npm packages? Skins are data, not code, so an upload needs no rebuild. This decides whether the loader reads skin records at request time or imports skin modules at build time. See `docs/specs/skins/README.md`.
