@@ -27,13 +27,29 @@ function defaultFetch(): FetchLike {
 	return (input, init) => fetch(input, init);
 }
 
-function isHttpUrl(value: string): boolean {
+export function isHttpUrl(value: string): boolean {
 	try {
 		const url = new URL(value);
 		return url.protocol === "https:" || url.protocol === "http:";
 	} catch {
 		return false;
 	}
+}
+
+export function validateWebhookUrl(
+	value: string,
+): { ok: true; url: string } | { ok: false; error: string } {
+	const trimmed = value.trim();
+	if (!trimmed) {
+		return { ok: false, error: "Enter an https webhook URL." };
+	}
+	if (!isHttpUrl(trimmed)) {
+		return {
+			ok: false,
+			error: "Webhook URL must be http(s), for example https://hooks.example.com/list.",
+		};
+	}
+	return { ok: true, url: trimmed };
 }
 
 export function createWebhookProvider(options: WebhookProviderOptions): NewsletterProvider {

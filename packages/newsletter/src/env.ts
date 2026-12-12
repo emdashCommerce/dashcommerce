@@ -85,6 +85,33 @@ export function isNewsletterConfigured(env: NewsletterEnv = {}): boolean {
 	return createNewsletterProviderFromEnv(env) !== null;
 }
 
+export interface NewsletterEnvStatus {
+	provider: "gudletter" | "webhook" | undefined;
+	formEndpoint: string | undefined;
+	webhookUrl: string | undefined;
+	configured: boolean;
+}
+
+export function inspectNewsletterEnv(env: NewsletterEnv = {}): NewsletterEnvStatus {
+	const provider = trim(env.NEWSLETTER_PROVIDER)?.toLowerCase();
+	const formEndpoint = trim(env.GUDLETTER_FORM_ENDPOINT);
+	const webhookUrl = trim(env.NEWSLETTER_WEBHOOK_URL);
+	const explicit = provider === "webhook" || provider === "gudletter" ? provider : undefined;
+	const inferred: NewsletterEnvStatus["provider"] = explicit
+		? explicit
+		: webhookUrl && !formEndpoint
+			? "webhook"
+			: formEndpoint || (trim(env.GUDLETTER_PUBLICATION_ID) && trim(env.GUDLETTER_API_KEY))
+				? "gudletter"
+				: undefined;
+	return {
+		provider: inferred,
+		formEndpoint,
+		webhookUrl,
+		configured: createNewsletterProviderFromEnv(env) !== null,
+	};
+}
+
 export function createNewsletterHandlerFromEnv(
 	env: NewsletterEnv = {},
 	options: CreateFromEnvOptions = {},
