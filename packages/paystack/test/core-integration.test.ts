@@ -2360,6 +2360,30 @@ describe("@dashcommerce/paystack free trials through core", () => {
 		expect(paystack.refunds).toHaveLength(1);
 	});
 
+	it("leaves one of each when the webhook confirms first and the thank-you page polls after", async () => {
+		const started = await startTrial("sess_trial_webhook_first");
+		const { paystack, ctx, getCol, orderDraftId } = started;
+		const { res } = await payCheck(started);
+		expect(res.status).toBe(200);
+
+		const page = (await sandbox.routes["orders/by-draft"].handler(
+			{
+				request: new Request(`http://test/orders/by-draft?id=${orderDraftId}`),
+			} as unknown as import("emdash").RouteContext,
+			ctx,
+		)) as Response;
+		const body = (await page.json()) as {
+			status: string;
+			order?: { freeTrial?: Record<string, unknown> };
+		};
+		expect(body.status).toBe("ready");
+		expect(body.order?.freeTrial).toMatchObject({ started: true, refunded: true });
+		expect(getCol("orders").size).toBe(1);
+		expect(getCol("subscriptions").size).toBe(1);
+		expect(paystack.subscriptionCreates).toHaveLength(1);
+		expect(paystack.refunds).toHaveLength(1);
+	});
+
 	it("shows the thank-you page the trial order while Paystack can't create the subscription yet", async () => {
 		const started = await startTrial("sess_trial_page_outage", { subscriptionOutages: 1 });
 		const { paystack, ctx, orderDraftId } = started;
@@ -2434,6 +2458,13 @@ describe("@dashcommerce/paystack free trials through core", () => {
 		expect(after.status).toBe("active");
 		expect(after.currentPeriodStart).toBe(before.trialEndsAt);
 		expect(getCol("orders").size).toBe(1);
+		const invoice = Array.from(getCol("subscription_invoices").values())[0] as Record<string, unknown>;
+		expect(invoice).toMatchObject({
+			providerInvoiceId: renewal.reference,
+			status: "paid",
+			amount: { amount: 150000, currency: "KES" },
+			periodStart: before.trialEndsAt,
+		});
 	});
 
 	it("cancels during the trial with Paystack's disable, and stays trialing until it ends", async () => {
