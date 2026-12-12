@@ -10,6 +10,7 @@
  */
 
 import { minorUnitsFactor, parse } from "../../money";
+import { isRefundRefusedError } from "../errors";
 import type {
 	CreateRefundInput,
 	InitCheckoutInput,
@@ -32,6 +33,7 @@ export type PaymentProviderConformanceGap =
 	| "formatAmountTwoDecimal"
 	| "webhookSignatures"
 	| "providerErrors"
+	| "refundRefusal"
 	| "registration"
 	| "subscriptions"
 	| "subscriptionTrials";
@@ -104,6 +106,14 @@ export interface PaymentProviderConformanceOptions {
 	 * network. Omit when the provider does not use `ctx.http` (the mock).
 	 */
 	respond?: (request: PaymentProviderConformanceHttpRequest) => Response | Promise<Response>;
+	/**
+	 * Optional: answer provider HTTP so that the provider clearly refuses the
+	 * refund (for example a minimum amount). When given, `refund` must throw
+	 * core's `RefundRefusedError` (checked by its code), so the admin learns
+	 * that nothing was refunded. Omit when the provider can't tell a refusal
+	 * from an unclear answer; core then treats every error as unconfirmed.
+	 */
+	refundRefusal?: (request: PaymentProviderConformanceHttpRequest) => Response | Promise<Response>;
 	/** Captured payment id used for refund and status calls. */
 	paymentReference: string;
 	checkoutInput?: Partial<InitCheckoutInput>;
@@ -408,6 +418,11 @@ async function expectHandledProviderFailure(
 	try {
 		result = await action();
 	} catch (err) {
+		if (kind === "refund" && isRefundRefusedError(err)) {
+			throw new Error(
+				"refund reported a provider 5xx as refused; an unclear answer may hide a refund that was made, so throw a plain Error",
+			);
+		}
 		if (err instanceof Error && err.message.trim().length > 0) return;
 		throw new Error(
 			`${kind} threw a non-Error value (${String(err)}); provider errors must be Error instances callers can catch`,
@@ -746,6 +761,26 @@ async function runSubscriptionTrials(options: PaymentProviderConformanceOptions)
 	});
 }
 
+async function runRefundRefusal(
+	options: PaymentProviderConformanceOptions,
+	respond: NonNullable<PaymentProviderConformanceOptions["refundRefusal"]>,
+): Promise<void> {
+	await withoutNetwork(async () => {
+		const provider = options.createProvider();
+		let thrown: unknown;
+		try {
+			await provider.refund(successRuntime(respond), refundInput(options), options.credentials);
+		} catch (err) {
+			thrown = err;
+		}
+		assert(thrown !== undefined, "refund must throw when the provider refuses it");
+		assert(
+			isRefundRefusedError(thrown),
+			`a refused refund must throw RefundRefusedError (code "refund_refused"), got ${String(thrown)}`,
+		);
+	});
+}
+
 function runRegistration(options: PaymentProviderConformanceOptions): void {
 	const provider = options.createProvider();
 	options.registry.register(provider);
@@ -805,6 +840,20 @@ export function paymentProviderConformanceChecks(
 			gap: gaps.providerErrors,
 			run: () => runProviderErrors(options),
 		},
+		...(options.refundRefusal
+			? [
+					{
+						id: "refundRefusal" as const,
+						name: "refund throws RefundRefusedError when the provider refuses it",
+						gap: gaps.refundRefusal,
+						run: () =>
+							runRefundRefusal(
+								options,
+								options.refundRefusal as NonNullable<typeof options.refundRefusal>,
+							),
+					},
+				]
+			: []),
 		{
 			id: "registration",
 			name: "registration in the registry works and is idempotent",

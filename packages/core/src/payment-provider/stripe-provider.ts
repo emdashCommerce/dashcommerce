@@ -15,12 +15,17 @@ import {
 	type StripeCheckoutSession,
 	createCheckoutSession,
 } from "../stripe/checkout-sessions";
-import type { StripeClientOptions } from "../stripe/client";
+import { StripeApiError, type StripeClientOptions } from "../stripe/client";
 import { listAccountCountries } from "../stripe/connect";
 import { type StripePaymentIntent, retrievePaymentIntent } from "../stripe/payment-intents";
-import { createRefund as stripeCreateRefund } from "../stripe/refunds";
+import {
+	type StripeRefund,
+	listRefunds,
+	createRefund as stripeCreateRefund,
+} from "../stripe/refunds";
 import { verifyStripeSignature } from "../stripe/webhook-verify";
 import { addressFromProviderSession, withBillingShippingFallback } from "./addresses";
+import { RefundRefusedError } from "./errors";
 import type {
 	CreateRefundInput,
 	InitCheckoutInput,
@@ -34,6 +39,58 @@ import type {
 	VerifyWebhookInput,
 	VerifyWebhookResult,
 } from "./types";
+
+/**
+ * Statuses on which Stripe answered refund create with a readable refusal,
+ * so no refund was made (for example `charge_already_refunded`). An
+ * `idempotency_error` means another request with this key is in flight or
+ * differs, so it stays unconfirmed, as do 429s, 5xx, network errors and
+ * unreadable bodies.
+ */
+const STRIPE_REFUND_REFUSED_STATUSES = new Set([400, 401, 402, 403, 404]);
+const MAX_STRIPE_REFUND_PAGES = 10;
+
+/** A clear refusal of refund create as a {@link RefundRefusedError}; anything else as it was. */
+function stripeRefundRefusal(err: unknown): unknown {
+	if (
+		err instanceof StripeApiError &&
+		STRIPE_REFUND_REFUSED_STATUSES.has(err.status) &&
+		!("raw" in err.body) &&
+		(err.body.error as { type?: unknown } | undefined)?.type !== "idempotency_error"
+	) {
+		return new RefundRefusedError(err.message, { cause: err });
+	}
+	return err;
+}
+
+/**
+ * The PaymentIntent's refund made for this request id, if any. A failed or
+ * cancelled one doesn't count, so the refund can be tried again.
+ */
+async function findStripeRefundForRequest(
+	ctx: PluginContext,
+	client: StripeClientOptions,
+	paymentIntent: string,
+	refundRequestId: string,
+): Promise<StripeRefund | undefined> {
+	let startingAfter: string | undefined;
+	for (let page = 0; page < MAX_STRIPE_REFUND_PAGES; page += 1) {
+		const list = await listRefunds(ctx, paymentIntent, client, startingAfter);
+		const match = list.data.find(
+			(refund) =>
+				refund.metadata?.refundRequestId === refundRequestId &&
+				refund.status !== "failed" &&
+				refund.status !== "canceled",
+		);
+		if (match) return match;
+		const last = list.data.at(-1);
+		if (!list.has_more || !last) return undefined;
+		startingAfter = last.id;
+	}
+	throw new Error(
+		`Stripe lists more than ${MAX_STRIPE_REFUND_PAGES} pages of refunds for one payment`,
+	);
+}
 
 function stripeRefundReason(reason?: string): "duplicate" | "fraudulent" | "requested_by_customer" {
 	if (reason === "duplicate" || reason === "fraudulent" || reason === "requested_by_customer") {
@@ -357,41 +414,24 @@ export const stripePaymentProvider: PaymentProvider = {
 		const paymentReference = input.paymentReference?.trim() ?? "";
 		const refundRequestId = input.refundRequestId?.trim() ?? "";
 		if (!paymentReference) {
-			throw new Error("Stripe refund requires paymentReference (PaymentIntent id)");
+			throw new RefundRefusedError("Stripe refund requires paymentReference (PaymentIntent id)");
 		}
 		if (paymentReference.startsWith("cs_")) {
-			throw new Error(
+			throw new RefundRefusedError(
 				"Stripe refund requires a PaymentIntent id (paymentReference), not a Checkout Session id",
 			);
 		}
 		if (!refundRequestId) {
-			throw new Error("Stripe refund requires refundRequestId for idempotency");
+			throw new RefundRefusedError("Stripe refund requires refundRequestId for idempotency");
 		}
 
-		// A vendor order is a destination charge: the vendor holds the money and
-		// the platform holds only its fee. Unless the refund reverses that
-		// transfer, Stripe takes the whole refund from the platform's balance.
-		// Asking Stripe covers orders placed before this check existed.
-		const pi = await retrievePaymentIntent(
-			asPluginContext(ctx),
-			paymentReference,
-			toStripeClient(credentials),
-		);
-		const paidToVendor = Boolean(pi.transfer_data?.destination);
-
-		const refund = await stripeCreateRefund(
-			asPluginContext(ctx),
-			{
-				paymentIntent: paymentReference,
-				amount: input.amount,
-				reason: stripeRefundReason(input.reason),
-				...(input.metadata ? { metadata: input.metadata } : {}),
-				...(paidToVendor ? { reverseTransfer: true } : {}),
-				...(paidToVendor && pi.application_fee_amount ? { refundApplicationFee: true } : {}),
-			},
-			toStripeClient(credentials),
-			refundRequestId,
-		);
+		const pluginCtx = asPluginContext(ctx);
+		const client = toStripeClient(credentials);
+		// Stripe forgets an Idempotency-Key after 24 hours, so a later retry
+		// finds the first refund by the request id in its metadata instead.
+		const refund =
+			(await findStripeRefundForRequest(pluginCtx, client, paymentReference, refundRequestId)) ??
+			(await createStripeRefund(pluginCtx, client, paymentReference, refundRequestId, input));
 		return {
 			providerRefundId: refund.id,
 			refundRequestId,
@@ -436,3 +476,36 @@ export const stripePaymentProvider: PaymentProvider = {
 		};
 	},
 };
+
+/**
+ * Creates the Stripe refund, tagged with the request id. A vendor order is a
+ * destination charge: the vendor holds the money and the platform holds only
+ * its fee. Unless the refund reverses that transfer, Stripe takes the whole
+ * refund from the platform's balance. Asking Stripe covers orders placed
+ * before this check existed.
+ */
+async function createStripeRefund(
+	pluginCtx: PluginContext,
+	client: ReturnType<typeof toStripeClient>,
+	paymentReference: string,
+	refundRequestId: string,
+	input: CreateRefundInput,
+) {
+	const pi = await retrievePaymentIntent(pluginCtx, paymentReference, client);
+	const paidToVendor = Boolean(pi.transfer_data?.destination);
+	return stripeCreateRefund(
+		pluginCtx,
+		{
+			paymentIntent: paymentReference,
+			amount: input.amount,
+			reason: stripeRefundReason(input.reason),
+			metadata: { ...input.metadata, refundRequestId },
+			...(paidToVendor ? { reverseTransfer: true } : {}),
+			...(paidToVendor && pi.application_fee_amount ? { refundApplicationFee: true } : {}),
+		},
+		client,
+		refundRequestId,
+	).catch((err: unknown) => {
+		throw stripeRefundRefusal(err);
+	});
+}
