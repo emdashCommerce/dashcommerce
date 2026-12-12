@@ -3,7 +3,8 @@
  * Hosted checkout form — redirects to Stripe Checkout.
  *
  * Flow, server-side of Stripe:
- *   1. Customer picks ship-to country (+ postal code, if they have one).
+ *   1. Customer picks ship-to country (+ postal code, if they have one,
+ *      and the region, when a shipping zone names regions in that country).
  *   2. Storefront fetches `cart/shipping-methods` and shows radio options.
  *   3. Customer picks a method; storefront calls `cart/shipping-method`.
  *   4. Customer clicks "Pay with Stripe" → `checkout/create-session`
@@ -43,6 +44,11 @@ export interface Props {
    * both country dropdowns start on "US".
    */
   defaultCountry?: string;
+  /**
+   * The provider's card-check amounts by currency, when it starts free
+   * trials with a card check. A cart with a trial then says so above Pay.
+   */
+  cardCheckAmounts?: Readonly<Record<string, number>>;
 }
 const {
   digitalOnly = false,
@@ -52,6 +58,7 @@ const {
   collectsDetails = true,
   onPage = false,
   defaultCountry,
+  cardCheckAmounts,
 } = Astro.props;
 const selectedCountry = (defaultCountry ?? "US").toUpperCase();
 const isStripe = providerId === "stripe";
@@ -69,6 +76,7 @@ const payHint = hasProviderChoice
 <section
   class="hc"
   data-collects-details={collectsDetails ? "1" : "0"}
+  data-card-check={cardCheckAmounts ? JSON.stringify(cardCheckAmounts) : undefined}
   data-digital-only={digitalOnly ? "1" : "0"}
   data-provider-id={providerId}
   data-provider-label={providerLabel}
@@ -98,9 +106,13 @@ const payHint = hasProviderChoice
             <input id="hc-postal" autocomplete="shipping postal-code" />
           </label>
         </div>
-        <label class="hc-label">
+        <label class="hc-label" id="hc-region-text-field">
           <span>State or region <small>(optional)</small></span>
-          <input id="hc-region" autocomplete="shipping address-level1" />
+          <input id="hc-region-text" autocomplete="shipping address-level1" />
+        </label>
+        <label class="hc-label" id="hc-region-field" hidden>
+          <span id="hc-region-label">Region</span>
+          <select id="hc-region" autocomplete="shipping address-level1"></select>
         </label>
         <p id="hc-location-error" class="hc-error" role="alert"></p>
         <button id="hc-location-submit" type="submit" class="btn-secondary hc-submit">
@@ -183,6 +195,7 @@ const payHint = hasProviderChoice
         ))}
       </fieldset>
     )}
+    <p id="hc-trial-note" class="hc-trial-note" hidden></p>
     <p id="hc-pay-error" class="hc-error" role="alert"></p>
     <button id="hc-pay-btn" type="button" class="btn-primary hc-submit" disabled={!digitalOnly}>
       <span class="hc-lock" aria-hidden="true">🔒</span>
@@ -193,6 +206,7 @@ const payHint = hasProviderChoice
 
 <style>
   .hc-provider-choices { margin-block: 1rem; }
+  .hc-trial-note { margin: 0 0 .75rem; font-size: .9rem; line-height: 1.45; }
   .hc-provider-choice {
     display: flex;
     gap: 0.5rem;
@@ -246,6 +260,7 @@ const payHint = hasProviderChoice
     display: flex; flex-direction: column; gap: .4rem;
     font-size: .82rem; font-weight: 500; color: var(--text-muted);
   }
+  .hc-label[hidden] { display: none; }
   .hc-label small { font-weight: 400; opacity: .7; }
   .hc-label input,
   .hc-label select {
@@ -389,7 +404,7 @@ const payHint = hasProviderChoice
       lastName: fieldValue("hc-last"),
       line1: digitalOnly ? "" : fieldValue("hc-line1"),
       city: digitalOnly ? "" : fieldValue("hc-city"),
-      region: digitalOnly ? "" : fieldValue("hc-region"),
+      region: digitalOnly ? "" : chosenRegion(),
       postalCode: digitalOnly ? "" : fieldValue("hc-postal"),
       country,
       ...(fieldValue("hc-phone") ? { phone: fieldValue("hc-phone") } : {}),
@@ -469,18 +484,54 @@ const payHint = hasProviderChoice
   // collapse to the one-step Pay layout. We debounce this on an
   // outstanding `digitalOnly` hint to skip the roundtrip when the
   // Astro prop already set things up correctly.
+  // A free trial on a provider that starts trials with a card check: say
+  // what the shopper pays now and when the first real payment is.
+  const cardCheckAmounts = (() => {
+    try {
+      return JSON.parse(hcRoot?.dataset.cardCheck ?? "null") as Record<string, number> | null;
+    } catch {
+      return null;
+    }
+  })();
+  function showTrialNote(cart: {
+    currency?: string;
+    total?: { amount: number; currency: string };
+    items?: Array<{ subscriptionConfig?: { trialDays?: number } }>;
+  }): void {
+    const note = document.getElementById("hc-trial-note");
+    const currency = cart.currency ?? cart.total?.currency;
+    const check = currency ? cardCheckAmounts?.[currency] : undefined;
+    const trialDays = Math.max(0, ...(cart.items ?? []).map((l) => l.subscriptionConfig?.trialDays ?? 0));
+    if (!note || !check || !currency || trialDays <= 0) return;
+    const money = (minor: number) =>
+      new Intl.NumberFormat(undefined, { style: "currency", currency }).format(minor / 100);
+    const firstPayment = new Date(Date.now() + trialDays * 86_400_000).toLocaleDateString(undefined, {
+      day: "numeric",
+      month: "short",
+    });
+    note.textContent =
+      `Your free trial lasts ${trialDays} days. We'll check your card with ${money(check)} and refund it straight away.` +
+      (cart.total ? ` Your first payment of ${money(cart.total.amount)} is on ${firstPayment}.` : "");
+    note.hidden = false;
+  }
+
   (async () => {
-    if (digitalOnly) return;
+    if (digitalOnly && !cardCheckAmounts) return;
     try {
       const res = await fetch(`${API}/cart`, { credentials: "include" });
       if (!res.ok) return;
       const body = (await res.json()) as {
-        cart?: { items?: Array<{ isDigital?: boolean }> };
+        cart?: {
+          currency?: string;
+          total?: { amount: number; currency: string };
+          items?: Array<{ isDigital?: boolean; subscriptionConfig?: { trialDays?: number } }>;
+        };
       };
       const items = body.cart?.items ?? [];
-      if (items.length > 0 && items.every((l) => l.isDigital === true)) {
+      if (!digitalOnly && items.length > 0 && items.every((l) => l.isDigital === true)) {
         applyDigitalOnlyLayout();
       }
+      if (body.cart) showTrialNote(body.cart);
     } catch {
       /* network error → leave default layout; nothing is broken */
     }
@@ -488,6 +539,73 @@ const payHint = hasProviderChoice
 
   // --- 1. Ship-to location form -------------------------------------------
   //
+  // When a shipping zone names regions in the chosen country (Nairobi City
+  // in Kenya, say), ask which one, with "Elsewhere" for the rest of the
+  // country. `cart/shipping-regions` lists them; shops without regional
+  // zones list none, and the region field stays hidden.
+  type RegionChoices = Record<string, { label: string; regions: Array<{ code: string; name: string }> }>;
+  const ELSEWHERE = "elsewhere";
+  const countryInput = document.getElementById("hc-country") as HTMLInputElement | HTMLSelectElement | null;
+  const regionTextField = document.getElementById("hc-region-text-field");
+  const regionField = document.getElementById("hc-region-field");
+  const regionLabel = document.getElementById("hc-region-label");
+  const regionSelect = document.getElementById("hc-region") as HTMLSelectElement | null;
+  let regionChoices: RegionChoices = {};
+
+  function showRegions() {
+    if (!regionField || !regionSelect) return;
+    const country = countryInput?.value.trim().toUpperCase() ?? "";
+    const choice = regionChoices[country];
+    regionField.hidden = !choice;
+    regionSelect.required = Boolean(choice);
+    // Elsewhere the free-text state or region stays, for region tax rates.
+    if (regionTextField) regionTextField.hidden = Boolean(choice);
+    // Rebuild only when the country's options change. A country with no
+    // options yet (the regions list may still be loading) is not remembered,
+    // so the options are built once the list arrives.
+    if (choice && regionSelect.dataset.country === country) return;
+    regionSelect.replaceChildren();
+    if (!choice) {
+      delete regionSelect.dataset.country;
+      return;
+    }
+    regionSelect.dataset.country = country;
+    if (regionLabel) regionLabel.textContent = choice.label;
+    const prompt = new Option(`Choose your ${choice.label.toLowerCase()}`, "", true, true);
+    prompt.disabled = true;
+    regionSelect.add(prompt);
+    for (const r of choice.regions) regionSelect.add(new Option(r.name, r.code));
+    regionSelect.add(new Option("Elsewhere", ELSEWHERE));
+  }
+
+  /**
+   * The region to send: the chosen region code ("" for elsewhere) where a
+   * zone names regions, otherwise the typed state or region, if any.
+   */
+  function chosenRegion(): string {
+    if (regionSelect && regionField && !regionField.hidden) {
+      return regionSelect.value === ELSEWHERE ? "" : regionSelect.value;
+    }
+    return fieldValue("hc-region-text");
+  }
+
+  if (!digitalOnly && locForm) {
+    // The country field may be a select or a text box: listen for both.
+    countryInput?.addEventListener("change", showRegions);
+    countryInput?.addEventListener("input", showRegions);
+    (async () => {
+      try {
+        const res = await fetch(`${API}/cart/shipping-regions`, { credentials: "include" });
+        if (!res.ok) return;
+        const body = (await res.json()) as { countries?: RegionChoices };
+        regionChoices = body.countries ?? {};
+        showRegions();
+      } catch {
+        /* network error → no region field; rates match on the country */
+      }
+    })();
+  }
+
   // Sends a minimal `{country, region, postalCode}` to `cart/shipping-location`;
   // the region and postcode may be empty.
   // That writes a placeholder shipping address on the server cart so
@@ -501,7 +619,7 @@ const payHint = hasProviderChoice
 
       const country = fieldValue("hc-country").toUpperCase();
       const postalCode = fieldValue("hc-postal");
-      const region = fieldValue("hc-region");
+      const region = chosenRegion();
 
       try {
         const locRes = await fetch(`${API}/cart/shipping-location`, {

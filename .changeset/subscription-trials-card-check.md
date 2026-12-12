@@ -1,0 +1,5 @@
+---
+"@dashcommerce/core": minor
+---
+
+Free trials for providers that start them with a card check. A provider declares `capabilities.subscriptionTrials: "card_check"`, `cardCheckAmounts` and `startTrialSubscription`; its checkout charges a small card check and returns `cardCheck`. When the check is paid, core creates the trial order for 0, starts the subscription through the provider as trialing, and refunds the check, which never counts as revenue. Each step is safe to repeat: the webhook asks for redelivery, the thank-you page shows the order, and the cron retries for three days before refunding the check and telling the merchant. A card that can't be charged again (`TrialNotPossibleError`) refunds the check and cancels the order. A running trial stays trialing when the provider reports it active or it is cancelled at period end. The order page shows the check and its refund, the subscriptions page shows the trial's end, the checkout says what the check costs, and the thank-you page's `order.freeTrial` reports it.

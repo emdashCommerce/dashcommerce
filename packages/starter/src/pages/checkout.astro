@@ -112,6 +112,7 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
           collectsDetails={provider?.collectsCustomerDetails === true}
           onPage={checkoutMode === "embedded" && provider?.checkoutStyles?.includes("on_page") === true}
           defaultCountry={storeCountry}
+          cardCheckAmounts={provider?.capabilities?.subscriptionTrials === "card_check" ? provider.cardCheckAmounts : undefined}
         />
       )}
 

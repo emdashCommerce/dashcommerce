@@ -26,6 +26,7 @@ import {
 	type InitCheckoutInput,
 	type PaymentProviderSplitAllocation,
 	getPaymentProvider,
+	isCheckoutRefusedError,
 	isCurrencyNotSupportedError,
 	isSplitNotPossibleError,
 	loadPaymentProviderCredentials,
@@ -75,7 +76,7 @@ async function releaseCheckoutReservation(
 	}
 }
 
-async function readPricingPolicy(ctx: PluginContext): Promise<PricingPolicy> {
+export async function readPricingPolicy(ctx: PluginContext): Promise<PricingPolicy> {
 	const mode = (await ctx.kv.get<string>("settings:taxMode")) ?? "flat";
 	const pct = (await ctx.kv.get<number>("settings:flatTaxRatePercent")) ?? 0;
 	const onShipping = (await ctx.kv.get<boolean>("settings:taxAppliesToShipping")) ?? false;
@@ -100,13 +101,13 @@ interface RepriceError {
 	reason: string;
 }
 
-interface RepriceResult {
+export interface RepriceResult {
 	items: CartLineItem[];
 	errors: RepriceError[];
 	stockEntries: StockLockEntry[];
 }
 
-async function repriceAndCheckStock(ctx: PluginContext, cart: CartState): Promise<RepriceResult> {
+export async function repriceAndCheckStock(ctx: PluginContext, cart: CartState): Promise<RepriceResult> {
 	const errors: RepriceError[] = [];
 	const out: CartLineItem[] = [];
 	const stockEntries: StockLockEntry[] = [];
@@ -1029,6 +1030,12 @@ export const checkoutRoutes = {
 					creds,
 				);
 			} catch (err) {
+				if (isCheckoutRefusedError(err)) {
+					return new Response(JSON.stringify({ error: err.message, code: "checkout_refused" }), {
+						status: 409,
+						headers: { "Content-Type": "application/json" },
+					});
+				}
 				if (isSplitNotPossibleError(err)) {
 					ctx.log.warn("Payment provider could not send the vendor split", {
 						providerId: provider.id,
@@ -1057,6 +1064,26 @@ export const checkoutRoutes = {
 					{ status: 400, headers: { "Content-Type": "application/json" } },
 				);
 			}
+			// A provider that starts trials with a card check says what it
+			// charges; anything else asking for one is a provider bug.
+			const cardCheck = checkoutResult.cardCheck;
+			if (
+				cardCheck &&
+				(provider.capabilities?.subscriptionTrials !== "card_check" ||
+					!provider.startTrialSubscription ||
+					subscriptionTrialPeriodDays <= 0 ||
+					!Number.isSafeInteger(cardCheck.amount) ||
+					cardCheck.amount <= 0)
+			) {
+				ctx.log.error("Payment provider asked for a card check it can't use", {
+					providerId: provider.id,
+					amount: cardCheck.amount,
+				});
+				return new Response(
+					JSON.stringify({ error: `${provider.label} returned an unusable card check` }),
+					{ status: 502, headers: { "Content-Type": "application/json" } },
+				);
+			}
 			const snapshot: CheckoutDraftSnapshot = {
 				cart: recalculated,
 				ttlMs: DRAFT_TTL_MS,
@@ -1064,6 +1091,7 @@ export const checkoutRoutes = {
 				providerId: provider.id,
 				checkoutReference: checkoutResult.checkoutReference,
 				providerSplitRequested: Boolean(allocations?.length),
+				...(cardCheck ? { cardCheck: { amount: cardCheck.amount } } : {}),
 			};
 			if (onPage) {
 				if (checkoutResult.kind !== "on_page") {
@@ -1147,6 +1175,13 @@ export type CheckoutDraftSnapshot = {
 	providerId?: string;
 	checkoutReference?: string;
 	providerSplitRequested?: boolean;
+	/** A card-check free trial: what the provider charges to check the card. */
+	cardCheck?: { amount: number };
+	/** A counter sale (routes/counter.ts); unset for online checkout. */
+	channel?: "in_person";
+	/** EmDash user id of the staff member who made the counter sale. */
+	soldBy?: string;
+	soldByName?: string;
 };
 
 export function draftKey(orderDraftId: string): string {
