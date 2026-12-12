@@ -1321,6 +1321,9 @@ async function handleNormalizedChargeSucceeded(
 		},
 		cartSnapshot: cart,
 		orderDraftId: event.orderDraftId,
+		...(snapshot.channel ? { channel: snapshot.channel } : {}),
+		...(snapshot.soldBy ? { soldBy: snapshot.soldBy } : {}),
+		...(snapshot.soldByName ? { soldByName: snapshot.soldByName } : {}),
 		providerSplitRequested:
 			snapshot.providerSplitRequested ??
 			(provider.capabilities?.splits === true && snapshot.cart.items.some((item) => item.vendorId)),
