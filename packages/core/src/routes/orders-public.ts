@@ -29,6 +29,7 @@
 import type { PluginContext, RouteContext, StorageCollection } from "emdash";
 import { orderItemFromStorage } from "../orders/order-item-storage";
 import { verifyHostedCheckoutPayment } from "../payment-provider";
+import { cardCheckOf } from "../subscriptions/card-check";
 import type { Order, OrderItem } from "../types";
 import { type CheckoutDraftSnapshot, draftKey } from "./checkout";
 import { settleVerifiedHostedPayment } from "./webhook";
@@ -67,6 +68,18 @@ export interface PublicOrderSummary {
 	customerEmail: string;
 	currency: Order["currency"];
 	total: Order["total"];
+	/**
+	 * A free trial started with a card check: what the check was, whether
+	 * it has been refunded, when the trial ends, and (when the trial
+	 * couldn't start) what to tell the shopper.
+	 */
+	freeTrial?: {
+		cardCheck: { amount: number; currency: string };
+		refunded: boolean;
+		trialEndsAt: string;
+		started: boolean;
+		message?: string;
+	};
 }
 
 export interface PublicOrderItem {
@@ -85,6 +98,7 @@ export function maskEmail(email: string | undefined): string {
 }
 
 export function toPublicOrder(order: Order): PublicOrderSummary {
+	const check = cardCheckOf(order);
 	return {
 		id: order.id,
 		orderNumber: order.orderNumber,
@@ -92,6 +106,17 @@ export function toPublicOrder(order: Order): PublicOrderSummary {
 		customerEmail: maskEmail(order.customerEmail),
 		currency: order.currency,
 		total: order.total,
+		...(check
+			? {
+					freeTrial: {
+						cardCheck: { amount: check.amount, currency: check.currency },
+						refunded: check.refund === "requested" || check.refund === "succeeded",
+						trialEndsAt: check.trialEndsAt,
+						started: check.subscription === "started",
+						...(check.shopperMessage ? { message: check.shopperMessage } : {}),
+					},
+				}
+			: {}),
 	};
 }
 
@@ -181,7 +206,8 @@ async function settleOnReturn(
 			providerId,
 			draftId: orderDraftId,
 			checkoutReference,
-			amountMinor: cart.total.amount,
+			// A card-check trial's shopper paid the check, not the cart total.
+			amountMinor: snapshot.cardCheck?.amount ?? cart.total.amount,
 			currency: cart.currency,
 		});
 		if (verification.status !== "verified") {

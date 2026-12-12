@@ -22,8 +22,10 @@ export {
 	isCurrencyNotSupportedError,
 	isSplitNotPossibleError,
 	isSubscriptionActionRefusedError,
+	isTrialNotPossibleError,
 	SplitNotPossibleError,
 	SubscriptionActionRefusedError,
+	TrialNotPossibleError,
 } from "./errors";
 export { createMockPaymentProvider } from "./mock-provider";
 export type { MockPaymentProviderOptions } from "./mock-provider";
@@ -67,6 +69,7 @@ export type {
 	ResolvePayoutAccountInput,
 	PaymentStatusResult,
 	ProviderSubscriptionActionInput,
+	StartTrialSubscriptionInput,
 	ProviderSubscriptionInfo,
 	RefundResult,
 	VerifyWebhookInput,

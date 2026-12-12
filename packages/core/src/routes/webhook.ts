@@ -59,6 +59,13 @@ import {
 	invoicePaymentIntentId,
 } from "../stripe/subscriptions";
 import {
+	TrialStartPending,
+	applyCardCheckRefundUpdate,
+	cardCheckOf,
+	finishCardCheckTrial,
+	newCardCheck,
+} from "../subscriptions/card-check";
+import {
 	findSubscription,
 	linkFirstPeriodOrder,
 	subsStore,
@@ -1061,6 +1068,12 @@ async function linkProviderOrderSubscription(
 				canceledAt: subscription.canceledAt,
 				// The provider's plan amount; the first payment otherwise.
 				renewalAmount: subscription.amount ?? order.total.amount,
+				...(subscription.providerSubscriptionRef
+					? { providerSubscriptionRef: subscription.providerSubscriptionRef }
+					: {}),
+				...(subscription.providerSubscriptionToken
+					? { providerSubscriptionToken: subscription.providerSubscriptionToken }
+					: {}),
 			}));
 		// Subscription events that came before this first payment.
 		await applyPendingProviderSubscriptionEvents(ctx, local);
@@ -1080,6 +1093,48 @@ async function linkProviderOrderSubscription(
 	}
 }
 
+/** Links a card-check trial's subscription to its order (for the cron sweep too). */
+export function linkTrialSubscription(ctx: PluginContext) {
+	return (order: Order, info: ProviderSubscriptionInfo) =>
+		linkProviderOrderSubscription(ctx, order, info);
+}
+
+/**
+ * Start a card-check trial's subscription and refund its check (see
+ * subscriptions/card-check). From a webhook, a trial that couldn't start
+ * yet answers 500 so the provider redelivers; from the thank-you page it
+ * doesn't, as the order exists and the webhook and the cron sweep retry.
+ */
+async function finishTrial(
+	ctx: PluginContext,
+	order: Order,
+	provider: PaymentProvider,
+	fromReturn: boolean,
+): Promise<void> {
+	const credentials = await loadPaymentProviderCredentials(ctx.kv, provider.id);
+	if (!credentials) throw new RetryableWebhookError(`${provider.label} is not configured`);
+	try {
+		await finishCardCheckTrial(ctx, {
+			order,
+			provider,
+			credentials,
+			link: linkTrialSubscription(ctx),
+		});
+	} catch (err) {
+		if (!(err instanceof TrialStartPending)) throw err;
+		if (fromReturn) return;
+		throw new RetryableWebhookError(err.message, { cause: err.cause });
+	}
+}
+
+/** The longest free trial on a cart's subscription items, in days. */
+function cartTrialDays(cart: CartState): number {
+	return cart.items.reduce(
+		(max, item) => Math.max(max, item.subscriptionConfig?.trialDays ?? 0),
+		0,
+	);
+}
+
 function duplicateChargeResponse(): Response {
 	return Response.json({ received: true, duplicate: true });
 }
@@ -1097,18 +1152,22 @@ export async function settleVerifiedHostedPayment(
 	customerEmail: string | undefined,
 ): Promise<Response> {
 	try {
-		return await handleNormalizedChargeSucceeded(ctx, {
-			type: "charge.succeeded",
-			orderDraftId: payment.draftId,
-			providerId: payment.providerId,
-			providerEventId: `return:${payment.paymentReference}`,
-			checkoutReference: payment.checkoutReference,
-			paymentReference: payment.paymentReference,
-			amount: payment.amountMinor,
-			currency: payment.currency,
-			customer: { email: customerEmail ?? "" },
-			raw: { source: "hosted-return" },
-		});
+		return await handleNormalizedChargeSucceeded(
+			ctx,
+			{
+				type: "charge.succeeded",
+				orderDraftId: payment.draftId,
+				providerId: payment.providerId,
+				providerEventId: `return:${payment.paymentReference}`,
+				checkoutReference: payment.checkoutReference,
+				paymentReference: payment.paymentReference,
+				amount: payment.amountMinor,
+				currency: payment.currency,
+				customer: { email: customerEmail ?? "" },
+				raw: { source: "hosted-return" },
+			},
+			{ fromReturn: true },
+		);
 	} catch (err) {
 		// The webhook is creating this order right now; the next poll finds it.
 		if (isOrderCreationInProgress(err)) return duplicateChargeResponse();
@@ -1119,7 +1178,9 @@ export async function settleVerifiedHostedPayment(
 async function handleNormalizedChargeSucceeded(
 	ctx: PluginContext,
 	event: Extract<NormalizedPaymentEvent, { type: "charge.succeeded" }>,
+	options: { fromReturn?: boolean } = {},
 ): Promise<Response> {
+	const fromReturn = options.fromReturn === true;
 	let existing = await findOrderByPaymentIntent(ctx, event.paymentReference);
 	if (
 		existing &&
@@ -1187,7 +1248,8 @@ async function handleNormalizedChargeSucceeded(
 	}
 	if (existing) {
 		if (existing.providerId === provider.id) {
-			await linkProviderOrderSubscription(ctx, existing, subscription);
+			if (cardCheckOf(existing)) await finishTrial(ctx, existing, provider, fromReturn);
+			else await linkProviderOrderSubscription(ctx, existing, subscription);
 		}
 		return duplicateChargeResponse();
 	}
@@ -1310,11 +1372,42 @@ async function handleNormalizedChargeSucceeded(
 	}
 
 	assertDraftReference(snapshot, checkoutReference ?? event.paymentReference);
+
+	// A card-check trial: the shopper paid the check, not the first period.
+	// The order is for 0 (as a Stripe trial's), and the check, which is
+	// refunded, is kept on the order instead of counting as a payment.
+	const cardCheck = snapshot.cardCheck;
+	if (cardCheck) {
+		if (amount !== cardCheck.amount || currency.toUpperCase() !== cart.currency.toUpperCase()) {
+			ctx.log.error("Card check paid a different amount than checkout asked for", {
+				orderDraftId: event.orderDraftId,
+				paymentReference,
+				expected: cardCheck.amount,
+				received: amount,
+				currency,
+			});
+			throw new ConfirmationFailure("Card check amount does not match the checkout");
+		}
+	}
+	const trialDays = cardCheck ? cartTrialDays(cart) : 0;
+	const orderCart = cardCheck ? trialCart(cart) : cart;
 	const { order, duplicate } = await createOrderFromPaymentIntent(ctx, {
+		...(cardCheck
+			? {
+					metadata: {
+						cardCheck: newCardCheck({
+							reference: paymentReference,
+							amount,
+							currency,
+							trialDays,
+						}),
+					},
+				}
+			: {}),
 		paymentIntent: {
 			id: paymentReference,
-			amount,
-			amount_received: amount,
+			amount: cardCheck ? 0 : amount,
+			amount_received: cardCheck ? 0 : amount,
 			currency: currency.toLowerCase(),
 			status: "succeeded",
 			receipt_email: event.customer.email,
@@ -1324,7 +1417,7 @@ async function handleNormalizedChargeSucceeded(
 				...(checkoutReference ? { checkoutReference } : {}),
 			},
 		},
-		cartSnapshot: cart,
+		cartSnapshot: orderCart,
 		orderDraftId: event.orderDraftId,
 		...(snapshot.channel ? { channel: snapshot.channel } : {}),
 		...(snapshot.soldBy ? { soldBy: snapshot.soldBy } : {}),
@@ -1357,7 +1450,9 @@ async function handleNormalizedChargeSucceeded(
 		}
 	}
 
-	if (subscription || cart.items.some((item) => item.subscriptionConfig)) {
+	if (cardCheckOf(order)) {
+		await finishTrial(ctx, order, provider, fromReturn);
+	} else if (subscription || cart.items.some((item) => item.subscriptionConfig)) {
 		await linkProviderOrderSubscription(ctx, order, subscription);
 	}
 
@@ -1541,6 +1636,18 @@ export const webhookRoutes = {
 						});
 					}
 					if (normalized.type === "refund.updated") {
+						if (
+							await applyCardCheckRefundUpdate(ctx, {
+								providerId: provider.id,
+								providerRefundId: normalized.providerRefundId,
+								status: normalized.status,
+							})
+						) {
+							return new Response(JSON.stringify({ received: true, cardCheck: true }), {
+								status: 200,
+								headers: { "Content-Type": "application/json" },
+							});
+						}
 						const outcome = await applyProviderRefundUpdate(ctx, {
 							providerId: provider.id,
 							providerRefundId: normalized.providerRefundId,

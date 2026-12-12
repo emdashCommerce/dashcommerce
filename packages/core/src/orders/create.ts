@@ -278,6 +278,8 @@ export interface CreateOrderInput {
 	/** That staff member's name, or email when they have no name. */
 	soldByName?: string;
 	providerSplitRequested?: boolean;
+	/** Extra order metadata (a card-check trial's `cardCheck`). */
+	metadata?: Record<string, unknown>;
 }
 
 /**
@@ -497,6 +499,7 @@ async function createClaimedOrder(
 		paymentMethodType: pi.payment_method_types?.[0],
 		...(cart.notes ? { customerNote: cart.notes } : {}),
 		metadata: {
+			...input.metadata,
 			orderDraftId,
 			...(integrityHold
 				? {

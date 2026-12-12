@@ -1064,6 +1064,26 @@ export const checkoutRoutes = {
 					{ status: 400, headers: { "Content-Type": "application/json" } },
 				);
 			}
+			// A provider that starts trials with a card check says what it
+			// charges; anything else asking for one is a provider bug.
+			const cardCheck = checkoutResult.cardCheck;
+			if (
+				cardCheck &&
+				(provider.capabilities?.subscriptionTrials !== "card_check" ||
+					!provider.startTrialSubscription ||
+					subscriptionTrialPeriodDays <= 0 ||
+					!Number.isSafeInteger(cardCheck.amount) ||
+					cardCheck.amount <= 0)
+			) {
+				ctx.log.error("Payment provider asked for a card check it can't use", {
+					providerId: provider.id,
+					amount: cardCheck.amount,
+				});
+				return new Response(
+					JSON.stringify({ error: `${provider.label} returned an unusable card check` }),
+					{ status: 502, headers: { "Content-Type": "application/json" } },
+				);
+			}
 			const snapshot: CheckoutDraftSnapshot = {
 				cart: recalculated,
 				ttlMs: DRAFT_TTL_MS,
@@ -1071,6 +1091,7 @@ export const checkoutRoutes = {
 				providerId: provider.id,
 				checkoutReference: checkoutResult.checkoutReference,
 				providerSplitRequested: Boolean(allocations?.length),
+				...(cardCheck ? { cardCheck: { amount: cardCheck.amount } } : {}),
 			};
 			if (onPage) {
 				if (checkoutResult.kind !== "on_page") {
@@ -1154,6 +1175,8 @@ export type CheckoutDraftSnapshot = {
 	providerId?: string;
 	checkoutReference?: string;
 	providerSplitRequested?: boolean;
+	/** A card-check free trial: what the provider charges to check the card. */
+	cardCheck?: { amount: number };
 	/** A counter sale (routes/counter.ts); unset for online checkout. */
 	channel?: "in_person";
 	/** EmDash user id of the staff member who made the counter sale. */

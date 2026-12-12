@@ -162,7 +162,7 @@ declare global {
 	}
 }
 
-export type InitCheckoutResult =
+export type InitCheckoutResult = (
 	| {
 			kind: "redirect";
 			/** Hosted session id (Stripe Checkout Session id, Paystack access code, …). */
@@ -184,7 +184,16 @@ export type InitCheckoutResult =
 			kind: "on_page";
 			checkoutReference: string;
 			client: Record<string, string>;
-	  };
+	  }
+) & {
+	/**
+	 * A free trial started with a card check (see
+	 * `capabilities.subscriptionTrials`): the shopper pays this small amount
+	 * now instead of the first payment, and core refunds it once the provider
+	 * has set up the subscription. Integer minor units, cart currency.
+	 */
+	cardCheck?: { amount: number };
+};
 
 export interface VerifyWebhookInput {
 	/** Exact raw body bytes as received — never a re-serialised parse. */
@@ -402,6 +411,15 @@ export interface PaymentProviderCapabilities {
 	 * the merchant to use the provider's dashboard.
 	 */
 	splitRefunds?: boolean;
+	/**
+	 * How the provider runs a subscription's free trial when it can't start
+	 * one on its own checkout. `card_check`: `initCheckout` takes a small
+	 * card charge (and returns `cardCheck`), core creates the trial order
+	 * for 0, then calls `startTrialSubscription` and refunds the card check.
+	 * Missing: core refuses trial carts for this provider (Stripe runs
+	 * trials on its own checkout and needs neither).
+	 */
+	subscriptionTrials?: "card_check";
 }
 
 /** How the admin settings form shows and validates one credential. */
@@ -461,6 +479,16 @@ export interface ProviderSubscriptionActionInput {
 	providerSubscriptionId: string;
 	providerSubscriptionRef?: string;
 	providerSubscriptionToken?: string;
+}
+
+/** What `startTrialSubscription` needs to subscribe the card that passed the check. */
+export interface StartTrialSubscriptionInput {
+	/** The card check's payment reference, as `charge.succeeded` reported it. */
+	paymentReference: string;
+	/** When the trial ends and the first renewal is charged. */
+	trialEndsAt: string;
+	customerEmail: string;
+	currency: string;
 }
 
 export interface PaymentStatusResult {
@@ -696,6 +724,21 @@ export interface PaymentProvider {
 	resumeSubscription?(
 		ctx: PaymentProviderRuntimeContext,
 		input: ProviderSubscriptionActionInput,
+		credentials: PaymentProviderCredentials,
+	): Promise<ProviderSubscriptionInfo>;
+
+	/**
+	 * Start the subscription for a card-check free trial (see
+	 * `capabilities.subscriptionTrials`), billing first at `trialEndsAt`.
+	 * Must be idempotent: called again for the same payment, return the
+	 * subscription already made. Throw {@link TrialNotPossibleError} when the
+	 * card can't be billed later (no reusable authorisation); core then
+	 * refunds the card check and cancels the trial order. Any other error is
+	 * retried.
+	 */
+	startTrialSubscription?(
+		ctx: PaymentProviderRuntimeContext,
+		input: StartTrialSubscriptionInput,
 		credentials: PaymentProviderCredentials,
 	): Promise<ProviderSubscriptionInfo>;
 
