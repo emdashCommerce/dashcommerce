@@ -25,6 +25,7 @@
  */
 
 import type { PluginContext, RouteContext } from "emdash";
+import { isSubscriptionActionRefusedError } from "../payment-provider";
 import { createBillingPortalSession } from "../stripe/checkout-sessions";
 import type { StripeClientOptions } from "../stripe/client";
 import { findSubscription } from "../subscriptions/create";
@@ -144,6 +145,11 @@ async function handleCancel(routeCtx: RouteContext, _ctx?: PluginContext): Promi
 		});
 		return jsonResponse({ status: updated.status });
 	} catch (err) {
+		// The provider said no (already inactive, can't be reactivated):
+		// tell the customer why rather than answer 500.
+		if (isSubscriptionActionRefusedError(err)) {
+			return jsonResponse({ error: err.message, code: err.code }, 409);
+		}
 		ctx.log.error("Subscription cancel failed", {
 			subscriptionId: loaded.subscription.id,
 			error: err instanceof Error ? err.message : String(err),
@@ -200,6 +206,11 @@ async function handleResume(routeCtx: RouteContext, _ctx?: PluginContext): Promi
 		});
 		return jsonResponse({ status: updated.status });
 	} catch (err) {
+		// The provider said no (already inactive, can't be reactivated):
+		// tell the customer why rather than answer 500.
+		if (isSubscriptionActionRefusedError(err)) {
+			return jsonResponse({ error: err.message, code: err.code }, 409);
+		}
 		ctx.log.error("Subscription resume failed", {
 			subscriptionId: loaded.subscription.id,
 			error: err instanceof Error ? err.message : String(err),

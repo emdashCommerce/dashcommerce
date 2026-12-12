@@ -20,12 +20,14 @@ import {
 	resetPaymentProviders,
 } from "../src/payment-provider";
 import { adminApiRoutes } from "../src/routes/admin-api";
+import { subscriptionsPublicRoutes } from "../src/routes/subscriptions-public";
 import sandbox from "../src/sandbox-entry";
 import { cancel } from "../src/subscriptions/lifecycle";
 import {
 	findProviderSubscription,
 	upsertProviderSubscription,
 } from "../src/subscriptions/provider";
+import { issueToken } from "../src/subscriptions/tokens";
 import type { CartState, Order, Subscription } from "../src/types";
 import { ADMIN_USER, makeRouteContext, ticketCart } from "./helpers/route-harness";
 
@@ -339,6 +341,52 @@ describe("subscription actions", () => {
 		});
 		expect(res.status).toBe(409);
 		expect(res.body.code).toBe("subscription_action_refused");
+	});
+});
+
+describe("customer portal actions", () => {
+	async function portal(
+		ctx: PluginContext,
+		route: "subscriptions/cancel" | "subscriptions/resume",
+		subscriptionId: string,
+	) {
+		const token = await issueToken(ctx, { subscriptionId, ttlMs: 60_000 });
+		const handler = subscriptionsPublicRoutes[route].handler as (
+			r: RouteContext,
+			c: PluginContext,
+		) => Promise<unknown>;
+		const res = (await handler(
+			{
+				request: new Request(`http://test/${route}`, { method: "POST" }),
+				input: { token },
+			} as unknown as RouteContext,
+			ctx,
+		)) as Response;
+		return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+	}
+
+	it("answers 409 with the provider's reason when it refuses a cancel or resume", async () => {
+		registerPaymentProvider(
+			acme({
+				async cancelSubscription() {
+					throw new SubscriptionActionRefusedError("Subscription is already inactive");
+				},
+				async resumeSubscription() {
+					throw new SubscriptionActionRefusedError("Subscription cannot be reactivated");
+				},
+			}),
+		);
+		const { ctx } = makeRouteContext(SETTINGS);
+		const sub = await localSubscription(ctx);
+
+		expect(await portal(ctx, "subscriptions/cancel", sub.stripeSubscriptionId)).toEqual({
+			status: 409,
+			body: { error: "Subscription is already inactive", code: "subscription_action_refused" },
+		});
+		expect(await portal(ctx, "subscriptions/resume", sub.stripeSubscriptionId)).toEqual({
+			status: 409,
+			body: { error: "Subscription cannot be reactivated", code: "subscription_action_refused" },
+		});
 	});
 });
 
