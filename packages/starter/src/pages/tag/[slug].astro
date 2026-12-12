@@ -32,7 +32,7 @@ if (!term) return Astro.redirect("/shop", 302);
 
 const products = await getEntriesByTerm("products", "product_tag", slug);
 
-const currency = await shopperCurrency(Astro.cookies);
+const currency = await shopperCurrency(Astro.cookies, Astro.request);
 const fmt = (priceMap?: PriceMap) => formatPrice(priceMap, currency);
 
 const typeGrad: Record<string, string> = {

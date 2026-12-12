@@ -18,6 +18,7 @@ export {
 	storefrontCurrency,
 } from "./currency";
 export { COUNTRY_TABLE, type CountryInfo } from "./countries";
+export { startingCurrency, visitorCountry } from "./starting-currency";
 import ProductEmbedBlock from "./components/ProductEmbedBlock.astro";
 import ProductGridBlock from "./components/ProductGridBlock.astro";
 import ReviewQuoteBlock from "./components/ReviewQuoteBlock.astro";

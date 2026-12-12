@@ -73,7 +73,7 @@ const getGrad = (type?: string) => (type && typeGrad[type as string]) ?? typeGra
 const priceMap = (d.prices ?? {}) as Record<string, { amount: number; compareAtAmount?: number }>;
 const canonical     = `${Astro.url.origin}/shop/${d.slug ?? record.id}`;
 
-const currency = await shopperCurrency(Astro.cookies);
+const currency = await shopperCurrency(Astro.cookies, Astro.request);
 // The JSON-LD offer must match the price the page shows: the shopper's
 // currency (or the shop's default), as ProductDetails uses. No price in
 // that currency means no offer.

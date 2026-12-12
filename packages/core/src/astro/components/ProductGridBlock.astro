@@ -23,7 +23,7 @@ interface Props {
 
 const { node, locale } = Astro.props;
 // Blocks render inside Portable Text without a currency prop: follow the shopper's.
-const currency = Astro.props.currency ?? (await shopperCurrency(Astro.cookies));
+const currency = Astro.props.currency ?? (await shopperCurrency(Astro.cookies, Astro.request));
 const categorySlug = node.value?.category_slug?.trim();
 const limit = Math.max(
   1,

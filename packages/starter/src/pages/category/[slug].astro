@@ -29,7 +29,7 @@ const bg =
 
 const products = await getEntriesByTerm("products", "product_category", slug);
 
-const currency = await shopperCurrency(Astro.cookies);
+const currency = await shopperCurrency(Astro.cookies, Astro.request);
 const fmt = (priceMap?: PriceMap) => formatPrice(priceMap, currency);
 
 

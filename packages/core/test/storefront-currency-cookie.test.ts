@@ -125,7 +125,7 @@ describe("product listings show the shopper's currency", () => {
 	const source = (path: string) =>
 		readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
 
-	it("every starter listing reads it with the shop-default fallback", () => {
+	it("every starter listing reads it, falling back to the visitor's starting currency", () => {
 		for (const page of [
 			"index.astro",
 			"shop/index.astro",
@@ -134,7 +134,9 @@ describe("product listings show the shopper's currency", () => {
 			"tag/[slug].astro",
 		]) {
 			const text = source(`../../starter/src/pages/${page}`);
-			expect(text, page).toContain("const currency = await shopperCurrency(Astro.cookies);");
+			expect(text, page).toContain(
+				"const currency = await shopperCurrency(Astro.cookies, Astro.request);",
+			);
 			expect(text, page).not.toContain("storefrontCurrency(");
 		}
 	});
@@ -147,7 +149,7 @@ describe("product listings show the shopper's currency", () => {
 			"ProductDetails.astro",
 		]) {
 			expect(source(`../src/astro/components/${component}`), component).toContain(
-				"Astro.props.currency ?? (await shopperCurrency(Astro.cookies))",
+				"Astro.props.currency ?? (await shopperCurrency(Astro.cookies, Astro.request))",
 			);
 		}
 		expect(source("../src/astro/components/ProductCard.astro")).toContain(

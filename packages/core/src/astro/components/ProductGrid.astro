@@ -22,7 +22,7 @@ interface Props {
 }
 
 const { products, locale, columns = 3 } = Astro.props;
-const currency = Astro.props.currency ?? (await shopperCurrency(Astro.cookies));
+const currency = Astro.props.currency ?? (await shopperCurrency(Astro.cookies, Astro.request));
 ---
 <ul class="dc-product-grid" style={`grid-template-columns: repeat(${columns}, minmax(0, 1fr));`}>
   {products.map((product) => (

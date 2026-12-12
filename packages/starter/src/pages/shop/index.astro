@@ -25,7 +25,7 @@ const products = filterParam === "all"
   ? allProducts
   : allProducts.filter((p) => (p.data.type as string) === filterParam);
 
-const currency = await shopperCurrency(Astro.cookies);
+const currency = await shopperCurrency(Astro.cookies, Astro.request);
 const fmt = (priceMap?: PriceMap) => formatPrice(priceMap, currency);
 
 const typeGrad: Record<string, string> = {
