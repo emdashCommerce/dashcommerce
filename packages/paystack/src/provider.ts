@@ -1334,6 +1334,7 @@ export const paystackPaymentProvider: PaymentProvider = {
 		// A small card check, refunded, then a subscription with a start date.
 		subscriptionTrials: "card_check",
 	},
+	cardCheckAmounts: CARD_CHECK_AMOUNTS,
 
 	logo: PAYSTACK_LOGO,
 	description: "Card and M-Pesa payments for African shoppers, settled in your local currency.",
