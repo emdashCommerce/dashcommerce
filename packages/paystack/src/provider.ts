@@ -28,6 +28,7 @@ import type {
 	ResolvePayoutAccountInput,
 	StartInPersonPaymentInput,
 	StartInPersonPaymentResult,
+	StartTrialSubscriptionInput,
 	VerifyWebhookInput,
 	VerifyWebhookResult,
 } from "@dashcommerce/core/payment-provider";
@@ -35,6 +36,7 @@ import {
 	CheckoutRefusedError,
 	CurrencyNotSupportedError,
 	SubscriptionActionRefusedError,
+	TrialNotPossibleError,
 } from "@dashcommerce/core/payment-provider";
 import { PaystackApiError, type PaystackClientOptions, call, callEnvelope } from "./client";
 import { PAYSTACK_LOGO } from "./logo";
@@ -165,6 +167,9 @@ interface PaystackVerifyData {
 	/** A plan code, or a plan object, when the charge belongs to a plan. */
 	plan?: unknown;
 	plan_object?: unknown;
+	metadata?: unknown;
+	authorization?: { authorization_code?: string; reusable?: boolean | number; channel?: string };
+	customer?: { customer_code?: string; email?: string };
 }
 
 interface PaystackRefundData {
@@ -690,9 +695,10 @@ function coreIntervalFor(
 
 /**
  * The plan for a subscription checkout, or a clear refusal before Paystack is
- * called: one subscription line, no free trial, and an interval Paystack has.
+ * called: one subscription line, no vendor split, no coupon, and an interval
+ * Paystack has. `trial` when the subscription starts with a free trial.
  */
-function planFor(input: InitCheckoutInput): { name: string; interval: string } {
+function planFor(input: InitCheckoutInput): { name: string; interval: string; trial: boolean } {
 	// Core's tax and shipping lines recur with the product; only product
 	// lines count as subscriptions.
 	const recurring = input.lineItems.filter(
@@ -702,11 +708,6 @@ function planFor(input: InitCheckoutInput): { name: string; interval: string } {
 	if (!line?.recurring || recurring.length > 1) {
 		throw new CheckoutRefusedError(
 			"Paystack takes one subscription per order. Check out each subscription on its own.",
-		);
-	}
-	if ((input.subscriptionTrialPeriodDays ?? 0) > 0) {
-		throw new CheckoutRefusedError(
-			"This subscription can't be bought online yet: it starts with a free trial, which Paystack doesn't support. Please contact the shop.",
 		);
 	}
 	if (input.allocations && input.allocations.length > 0) {
@@ -730,7 +731,50 @@ function planFor(input: InitCheckoutInput): { name: string; interval: string } {
 			`This subscription can't be bought online yet: Paystack can't bill ${every}. Please contact the shop.`,
 		);
 	}
-	return { name: line.name, interval: paystack };
+	return {
+		name: line.name,
+		interval: paystack,
+		trial: (input.subscriptionTrialPeriodDays ?? 0) > 0,
+	};
+}
+
+// ── Free trials ───────────────────────────────────────────────────────────
+//
+// Paystack honours a start date only on subscriptions created by API
+// (POST /subscription), not on a plan paid through checkout. So a trial
+// checkout takes a small card check instead (card only: M-PESA gives no
+// reusable authorisation), core refunds it, and startTrialSubscription
+// subscribes the card with start_date at the trial's end. Paystack's own
+// guide for saving a card does the same: charge a little, then refund it.
+
+/**
+ * The card check, per currency, in minor units: at or above Paystack's
+ * recommended minimum for saving a card (KES 3, NGN 50, GHS 0.10, ZAR 1,
+ * USD 2) and its smallest refund (KES 5 in test mode).
+ */
+const CARD_CHECK_AMOUNTS: Record<string, number> = {
+	KES: 1000,
+	NGN: 10000,
+	GHS: 100,
+	ZAR: 500,
+	USD: 200,
+};
+
+/** The plan a trial's card check subscribes to, carried on the check's metadata. */
+const TRIAL_PLAN_KEY = "trialPlanCode";
+
+function cardCheckAmount(currency: string): number {
+	const amount = CARD_CHECK_AMOUNTS[currency];
+	if (!amount) {
+		throw new CheckoutRefusedError(
+			`This subscription can't be bought online yet: Paystack free trials aren't available in ${currency}. Please contact the shop.`,
+		);
+	}
+	return amount;
+}
+
+function isReusable(value: unknown): boolean {
+	return value === true || value === 1;
 }
 
 /** A plan code from a charge or verify payload: an object with `plan_code`, or the code itself. */
@@ -778,6 +822,8 @@ interface PaystackSubscriptionRow {
 	amount?: number;
 	next_payment_date?: string | null;
 	createdAt?: string;
+	/** Paid charges so far; 0 while a free trial runs. */
+	payments_count?: number;
 	plan?: { plan_code?: string; interval?: string; currency?: string } | number;
 }
 
@@ -874,9 +920,20 @@ function subscriptionInfo(
 	const plan = typeof row.plan === "object" ? row.plan : undefined;
 	const interval = coreIntervalFor(plan?.interval);
 	const nextPayment = isoDate(row.next_payment_date);
+	// Paystack calls a subscription with a start date "active" before its
+	// first charge (checked in test mode, 12 Dec 2026): nothing paid yet and
+	// a first charge still to come is a free trial.
+	const trialEndsAt =
+		row.status === "active" &&
+		row.payments_count === 0 &&
+		nextPayment &&
+		Date.parse(nextPayment) > Date.now()
+			? nextPayment
+			: undefined;
 	return {
 		providerSubscriptionId: planCode,
 		...subscriptionStatusOf(row.status),
+		...(trialEndsAt ? { status: "trialing" as const, trialEndsAt } : {}),
 		...(row.subscription_code ? { providerSubscriptionRef: row.subscription_code } : {}),
 		...(row.email_token ? { providerSubscriptionToken: row.email_token } : {}),
 		...(nextPayment ? { currentPeriodEnd: nextPayment } : {}),
@@ -1274,6 +1331,8 @@ export const paystackPaymentProvider: PaymentProvider = {
 		splits: true,
 		// Disabling stops renewals; the paid period stays (see cancelSubscription).
 		subscriptionCancel: "period_end",
+		// A small card check, refunded, then a subscription with a start date.
+		subscriptionTrials: "card_check",
 	},
 
 	logo: PAYSTACK_LOGO,
@@ -1347,6 +1406,8 @@ export const paystackPaymentProvider: PaymentProvider = {
 		const checkoutRef = paystackReferenceFor(input.orderDraftId);
 
 		let data: PaystackInitializeData;
+		// Checked before the plan is created, so a refusal creates nothing.
+		const cardCheck = plan?.trial ? cardCheckAmount(currency) : undefined;
 		try {
 			// One plan per subscription, for the renewal amount (the items,
 			// their tax and shipping), which planFor has checked equals the
@@ -1370,20 +1431,36 @@ export const paystackPaymentProvider: PaymentProvider = {
 			data = await call<PaystackInitializeData>(ctx, {
 				client,
 				path: "/transaction/initialize",
-				body: {
-					email,
-					amount: input.amount,
-					currency,
-					reference: checkoutRef,
-					callback_url: paystackCallbackUrl(input.successUrl),
-					metadata: {
-						...input.metadata,
-						orderDraftId: input.orderDraftId,
-					},
-					...(channels ? { channels } : {}),
-					...(split ? { split } : {}),
-					...(planCode ? { plan: planCode } : {}),
-				},
+				body: cardCheck
+					? {
+							// A trial's card check: no plan, so Paystack doesn't subscribe
+							// (and bill) now; startTrialSubscription does, with a start date.
+							email,
+							amount: cardCheck,
+							currency,
+							reference: checkoutRef,
+							callback_url: paystackCallbackUrl(input.successUrl),
+							metadata: {
+								...input.metadata,
+								orderDraftId: input.orderDraftId,
+								[TRIAL_PLAN_KEY]: planCode,
+							},
+							channels: ["card"],
+						}
+					: {
+							email,
+							amount: input.amount,
+							currency,
+							reference: checkoutRef,
+							callback_url: paystackCallbackUrl(input.successUrl),
+							metadata: {
+								...input.metadata,
+								orderDraftId: input.orderDraftId,
+							},
+							...(channels ? { channels } : {}),
+							...(split ? { split } : {}),
+							...(planCode ? { plan: planCode } : {}),
+						},
 			});
 		} catch (err) {
 			// An account not enabled for the currency (Paystack answers 403
@@ -1401,17 +1478,20 @@ export const paystackPaymentProvider: PaymentProvider = {
 			throw err;
 		}
 
+		const trial = cardCheck ? { cardCheck: { amount: cardCheck } } : {};
 		if (input.checkoutStyle === "on_page") {
 			return {
 				kind: "on_page",
 				checkoutReference: data.reference,
 				client: { accessCode: data.access_code },
+				...trial,
 			};
 		}
 		return {
 			kind: "redirect",
 			redirectUrl: data.authorization_url,
 			checkoutReference: data.reference,
+			...trial,
 		};
 	},
 
@@ -1672,6 +1752,64 @@ export const paystackPaymentProvider: PaymentProvider = {
 	// No resumeSubscription: Paystack won't re-enable a subscription once it
 	// has been disabled ("Subscription has been cancelled, and cannot be
 	// reactivated"), so core offers no Resume for Paystack subscriptions.
+
+	/**
+	 * Subscribe the card that paid a trial's card check to the trial's plan,
+	 * first billed when the trial ends. The plan code rides on the check's
+	 * metadata. A plan already holding a subscription (a retry after the
+	 * create went through) returns that one instead of making a second.
+	 */
+	async startTrialSubscription(
+		ctx: PaymentProviderRuntimeContext,
+		input: StartTrialSubscriptionInput,
+		credentials: PaymentProviderCredentials,
+	): Promise<ProviderSubscriptionInfo> {
+		const client = toPaystackClient(credentials);
+		const check = await call<PaystackVerifyData>(ctx, {
+			client,
+			method: "GET",
+			path: `/transaction/verify/${encodeURIComponent(input.paymentReference)}`,
+		});
+		if (check.status !== "success") {
+			throw new Error(`Paystack reports the card check as ${check.status}`);
+		}
+		const planCode = metadataOf(check.metadata)?.[TRIAL_PLAN_KEY];
+		if (typeof planCode !== "string" || !planCode.startsWith("PLN_")) {
+			throw new Error("The card check names no Paystack plan");
+		}
+		const auth = check.authorization;
+		if (!auth?.authorization_code || !isReusable(auth.reusable)) {
+			throw new TrialNotPossibleError(
+				"Paystack can't charge this card again, so the trial can't start",
+			);
+		}
+
+		let existing: PaystackSubscriptionRow | undefined;
+		try {
+			existing = await subscriptionForPlan(ctx, client, planCode);
+		} catch (err) {
+			if (!(err instanceof SubscriptionActionRefusedError)) throw err;
+		}
+		const row =
+			existing ??
+			(await call<PaystackSubscriptionRow>(ctx, {
+				client,
+				path: "/subscription",
+				body: {
+					customer: check.customer?.customer_code || check.customer?.email || input.customerEmail,
+					plan: planCode,
+					authorization: auth.authorization_code,
+					start_date: input.trialEndsAt,
+				},
+			}));
+		const info = subscriptionInfo(planCode, row);
+		return {
+			...info,
+			status: "trialing",
+			trialEndsAt: isoDate(row.next_payment_date) ?? input.trialEndsAt,
+			...(info.currency ? {} : { currency: input.currency.toUpperCase() }),
+		};
+	},
 
 	async refund(
 		ctx: PaymentProviderRuntimeContext,
