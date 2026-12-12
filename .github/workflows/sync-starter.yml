@@ -5,8 +5,9 @@ name: Sync starter to flat repo
 # clean history in the target and room for the `workspace:*` → `^x.y.z`
 # rewrite without fighting rebases.
 #
-# Fires on pushes to main that touch the starter or core's version. Also
-# triggerable manually via the Actions UI.
+# Fires on pushes to main that touch the starter or a published package
+# version the starter pins (core, newsletter, mailer). Also triggerable
+# manually via the Actions UI.
 
 on:
   push:
@@ -14,6 +15,8 @@ on:
     paths:
       - "packages/starter/**"
       - "packages/core/package.json"
+      - "packages/newsletter/package.json"
+      - "packages/mailer/package.json"
       - ".github/workflows/sync-starter.yml"
   workflow_dispatch:
 
@@ -84,23 +87,41 @@ jobs:
 
       - name: Rewrite workspace deps + CF-first scripts + wrangler.jsonc
         run: |
-          CORE_VERSION=$(node -p "require('./packages/core/package.json').version")
-          echo "Pinning @dashcommerce/core to ^${CORE_VERSION}"
-          node - "$CORE_VERSION" <<'NODE'
+          node <<'NODE'
           const fs = require('fs');
-          const [, , version] = process.argv;
+          const path = require('path');
 
           // ── package.json ──
           const pkgPath = 'target/package.json';
           const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
 
-          // Pin workspace deps to the real published version of core.
+          // Map every workspace package name to its version so each
+          // workspace:* pin uses that package, not core's version.
+          const versions = {};
+          for (const entry of fs.readdirSync('packages', { withFileTypes: true })) {
+            if (!entry.isDirectory()) continue;
+            const workspacePkgPath = path.join('packages', entry.name, 'package.json');
+            if (!fs.existsSync(workspacePkgPath)) continue;
+            const workspacePkg = JSON.parse(fs.readFileSync(workspacePkgPath, 'utf8'));
+            if (workspacePkg.name && workspacePkg.version) {
+              versions[workspacePkg.name] = workspacePkg.version;
+            }
+          }
+
           for (const field of ['dependencies', 'devDependencies', 'peerDependencies']) {
             if (!pkg[field]) continue;
             for (const dep of Object.keys(pkg[field])) {
-              if (pkg[field][dep] === 'workspace:*') {
-                pkg[field][dep] = `^${version}`;
+              if (pkg[field][dep] !== 'workspace:*') continue;
+              const version = versions[dep];
+              if (!version) {
+                const known = Object.keys(versions).sort().join(', ') || '(none)';
+                console.error(
+                  `::error::workspace:* dependency ${dep} has no matching packages/*/package.json. Known workspace packages: ${known}`,
+                );
+                process.exit(1);
               }
+              pkg[field][dep] = `^${version}`;
+              console.log(`Pinning ${dep} to ^${version}`);
             }
           }
 
@@ -184,13 +205,13 @@ jobs:
           console.log('Wrote flat-repo railway.json (uses build:node for Railway)');
           NODE
 
-      # Version Packages merges bump core in git before Tim's local OTP
-      # publish lands on npm. bun install against ^x.y.z then fails with
-      # "No version matching" and the job dies, so the starter never syncs.
-      # Retry only that unpublished-core race (a few minutes, backoff).
-      # Any other bun install failure still fails the job immediately.
-      # Retries pass --force so bun does not reuse a 5-minute-stale
-      # registry manifest from the first miss.
+      # Version Packages merges bump workspace packages in git before Tim's
+      # local OTP publish lands on npm. bun install against ^x.y.z then
+      # fails with "No version matching" and the job dies, so the starter
+      # never syncs. Retry only that unpublished @dashcommerce/* race (a
+      # few minutes, backoff). Any other bun install failure still fails
+      # the job immediately. Retries pass --force so bun does not reuse a
+      # 5-minute-stale registry manifest from the first miss.
       - name: Regenerate standalone lockfile
         timeout-minutes: 15
         working-directory: target
@@ -198,13 +219,21 @@ jobs:
           set -euo pipefail
           rm -f bun.lock bun.lockb
 
-          CORE_SPEC="$(node -p "require('./package.json').dependencies['@dashcommerce/core'] || ''")"
-          echo "Installing with @dashcommerce/core pinned to ${CORE_SPEC:-<not present>}"
+          PINNED="$(node -p "
+            const p = require('./package.json');
+            const deps = { ...p.dependencies, ...p.devDependencies };
+            Object.entries(deps)
+              .filter(([name]) => name.startsWith('@dashcommerce/'))
+              .map(([name, spec]) => name + '@' + spec)
+              .join(', ')
+          ")"
+          echo "Installing with ${PINNED:-no @dashcommerce deps} pinned"
 
           LOG="${RUNNER_TEMP}/bun-install.log"
           attempt=1
           max_attempts=8
           delay=15
+          unpublished_re='No version matching .* specifier "@dashcommerce/[a-z0-9-]+"|@dashcommerce/[a-z0-9-]+@[^[:space:]]* failed to resolve'
 
           while true; do
             echo "::group::bun install attempt ${attempt}/${max_attempts}"
@@ -224,12 +253,14 @@ jobs:
               break
             fi
 
-            if grep -Eq 'No version matching .* specifier "@dashcommerce/core"|@dashcommerce/core@[^[:space:]]* failed to resolve' "${LOG}"; then
+            if grep -Eq "${unpublished_re}" "${LOG}"; then
+              unpublished="$(grep -Eo '@dashcommerce/[a-z0-9-]+' "${LOG}" | head -n1)"
+              unpublished="${unpublished:-@dashcommerce/*}"
               if [ "${attempt}" -ge "${max_attempts}" ]; then
-                echo "::error::@dashcommerce/core ${CORE_SPEC} was still unpublished after ${attempt} attempts (~5 minutes). Publish it to npm (local OTP), then re-run this workflow."
+                echo "::error::${unpublished} was still unpublished after ${attempt} attempts (~5 minutes). Publish it to npm (local OTP), then re-run this workflow."
                 exit "${status}"
               fi
-              echo "::warning::@dashcommerce/core ${CORE_SPEC} is not on the npm registry yet (attempt ${attempt}/${max_attempts}). Expected right after a Version Packages merge, before local OTP publish. Retrying in ${delay}s."
+              echo "::warning::${unpublished} is not on the npm registry yet (attempt ${attempt}/${max_attempts}). Expected right after a Version Packages merge, before local OTP publish. Retrying in ${delay}s."
               sleep "${delay}"
               attempt=$((attempt + 1))
               delay=$((delay + 15))
