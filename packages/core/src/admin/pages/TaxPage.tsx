@@ -199,6 +199,9 @@ export function TaxPage() {
 							Add rate
 						</Button>
 					</div>
+					<p style={{ color: T.textMuted, fontSize: "0.9em", margin: "0 0 12px" }}>
+						Rates at different priorities add up. At the same priority, only the most specific match applies: postcode, then county or region, then country.
+					</p>
 					{rates.length === 0 ? (
 						<EmptyState
 							title="No tax rates yet"
@@ -480,7 +483,7 @@ function TaxRateEditor({
 				</FormField>
 				<FormField
 					label="Priority"
-					description="Lower numbers run first. Use priorities when multiple rates could match the same order."
+					description="Lower numbers run first. Rates at different priorities add up; at the same priority only the most specific match applies."
 				>
 					<NumberInput
 						value={priority}

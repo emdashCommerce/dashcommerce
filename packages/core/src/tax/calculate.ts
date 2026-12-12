@@ -4,7 +4,9 @@
  * `flat` is a single percentage read from plugin settings.
  * `table` looks up rates by country/region/postal code match, descending
  * priority, respecting tax class. A rate limited to a region or postcode
- * only applies when the address has that region or postcode.
+ * only applies when the address has that region or postcode. At the same
+ * priority only the most specific match applies (postcode, then region,
+ * then country); different priorities stack.
  *
  * Stripe Tax path is invoked during Payment Intent creation in Phase 5 —
  * not here — because it consumes a PaymentIntent id.
@@ -40,7 +42,29 @@ export function selectApplicableRates(
 		if (r.taxClass !== lookup.taxClass) return false;
 		return true;
 	});
-	return matches.sort((a, b) => a.priority - b.priority);
+	return mostSpecificPerPriority(matches).sort((a, b) => a.priority - b.priority);
+}
+
+/**
+ * How narrowly a rate is limited: a postcode is narrower than a region,
+ * and a region narrower than the whole country.
+ */
+function specificity(rate: TaxRate): number {
+	return (rate.postalCode ? 2 : 0) + (rate.region ? 1 : 0);
+}
+
+/**
+ * At one priority only the most specific matching rates apply, so a
+ * Nairobi rate replaces the Kenya-wide rate at the same priority instead
+ * of adding to it. Rates at different priorities still stack (state plus
+ * county, say, at priorities 1 and 2).
+ */
+function mostSpecificPerPriority(matches: TaxRate[]): TaxRate[] {
+	const narrowest = new Map<number, number>();
+	for (const r of matches) {
+		narrowest.set(r.priority, Math.max(narrowest.get(r.priority) ?? 0, specificity(r)));
+	}
+	return matches.filter((r) => specificity(r) === narrowest.get(r.priority));
 }
 
 /** Country and region codes compare without case: "gb" matches a "GB" rate. */
