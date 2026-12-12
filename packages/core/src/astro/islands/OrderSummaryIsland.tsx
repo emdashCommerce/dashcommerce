@@ -63,7 +63,12 @@ export default function OrderSummaryIsland({
 
 	useEffect(() => {
 		const deadline = Date.now() + maxDurationMs;
+		let ready = false;
 		async function poll() {
+			// A trial order can be ready before its subscription has started
+			// (the thank-you page may beat the provider's webhook): keep
+			// polling, more slowly, until it starts or the window closes.
+			if (ready && Date.now() > deadline) return;
 			if (Date.now() > deadline) {
 				setTimedOut(true);
 				// Give any lingering cart UI a chance to drop stale items
@@ -87,6 +92,11 @@ export default function OrderSummaryIsland({
 				const body = (await res.json()) as PollResponse;
 				if (body.status === "ready" || body.status === "failed") {
 					setResult(body);
+					const trial = body.status === "ready" ? body.order.freeTrial : undefined;
+					if (trial && !trial.started && !trial.message) {
+						ready = true;
+						timerRef.current = window.setTimeout(poll, Math.max(pollIntervalMs, 3000));
+					}
 					// Order persisted → webhook fired → server-side cart
 					// has been cleared. Broadcast so CartDrawerIsland /
 					// CartPageIsland refetch and render an empty cart.
@@ -181,6 +191,7 @@ export default function OrderSummaryIsland({
           color: var(--text, #111);
         }
         .dc-trial {
+          display: block;
           margin-top: 1rem;
           line-height: 1.5;
           color: var(--text, #111);
@@ -203,11 +214,7 @@ function FreeTrialNote({
 	text?: StorefrontTextMap;
 }) {
 	if (trial.message) {
-		return (
-			<p className="dc-trial" role="status">
-				{trial.message}
-			</p>
-		);
+		return <output className="dc-trial">{trial.message}</output>;
 	}
 	const ends = new Date(trial.trialEndsAt).toLocaleDateString(undefined, {
 		day: "numeric",
@@ -216,13 +223,13 @@ function FreeTrialNote({
 	});
 	const check = formatMoney(trial.cardCheck);
 	return (
-		<p className="dc-trial" role="status">
+		<output className="dc-trial">
 			{trial.started
 				? t("order.trialRunsUntil", text, { date: ends })
 				: t("order.trialSettingUp", text)}{" "}
 			{trial.refunded
 				? t("order.trialCheckRefunded", text, { amount: check })
 				: t("order.trialCheckWillRefund", text, { amount: check })}
-		</p>
+		</output>
 	);
 }
