@@ -2,9 +2,10 @@
  * Cron handler — fires on each scheduled task matching our plugin.
  *
  * Tasks registered (via `plugin:install` in phase 17):
- *   - `sweep-stock-locks` every 5 min → release expired cart locks and
+ *   - `sweep-stock-locks` every 5 min → release expired cart locks,
  *     forget expired early subscription events whose subscription never
- *     appeared.
+ *     appeared, and retry card-check free trials that haven't finished
+ *     (started their subscription and refunded the check).
  *
  * Future (wired in later phases):
  *   - `dunning-retry` daily → phase 7 subscription retries
@@ -14,6 +15,8 @@
 import type { PluginContext } from "emdash";
 import { recoverAbandoned } from "../abandoned-cart/recover";
 import { sweepExpiredLocks } from "../cart/lock";
+import { linkTrialSubscription } from "../routes/webhook";
+import { sweepCardCheckTrials } from "../subscriptions/card-check";
 import { sweepExpiredPendingSubscriptionEvents } from "../subscriptions/provider";
 
 /**
@@ -39,6 +42,12 @@ export async function cronHandler(event: CronEvent, ctx: PluginContext): Promise
 			const early = await sweepExpiredPendingSubscriptionEvents(ctx);
 			if (early > 0) {
 				ctx.log.info(`Forgot ${early} expired early subscription event(s) with no subscription`, {
+					task: event.name,
+				});
+			}
+			const trials = await sweepCardCheckTrials(ctx, linkTrialSubscription(ctx));
+			if (trials > 0) {
+				ctx.log.info(`Retried ${trials} unfinished card-check free trial(s)`, {
 					task: event.name,
 				});
 			}
