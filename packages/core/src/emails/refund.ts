@@ -5,7 +5,7 @@
 
 import type { PluginContext } from "emdash";
 import type { Order, Refund } from "../types";
-import { formatMoney, greet } from "./format";
+import { formatMoney, greetAddress } from "./format";
 import { escapeHtml, renderHtml } from "./layout";
 import type { ComposedEmail } from "./receipt";
 
@@ -22,7 +22,7 @@ export function composeRefundReceipt(
 	const subject = `Refund for order ${order.orderNumber}`;
 
 	const text = [
-		greet(order.billingAddress.firstName),
+		greetAddress(order.billingAddress),
 		"",
 		`We've issued a refund of ${formatMoney(refund.amount)} against order ${order.orderNumber}.`,
 		refund.reason ? `Reason: ${refund.reason}` : "",
@@ -36,7 +36,7 @@ export function composeRefundReceipt(
 
 	const body = `
 	<h1>Refund processed</h1>
-	<p>${escapeHtml(greet(order.billingAddress.firstName))}</p>
+	<p>${escapeHtml(greetAddress(order.billingAddress))}</p>
 	<p>We've issued a refund of <strong>${escapeHtml(formatMoney(refund.amount))}</strong> against order <strong>${escapeHtml(order.orderNumber)}</strong>.</p>
 	${refund.reason ? `<p class="muted">Reason: ${escapeHtml(refund.reason)}</p>` : ""}
 	<p>Depending on your bank, funds typically arrive within <strong>5–10 business days</strong>.</p>

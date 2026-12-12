@@ -25,7 +25,7 @@ import {
 	useState,
 } from "react";
 import { apiFetch, API_BASE } from "@emdash-cms/admin";
-import { responseErrorMessage } from "./response-error";
+import { adminApiError } from "./response-error";
 export {
 	confirm,
 	toast,
@@ -43,6 +43,7 @@ import {
 } from "../data/currencies";
 
 export { getCurrencyInfo } from "../data/currencies";
+export { AdminApiError } from "./response-error";
 import { COUNTRY_TABLE, type CountryInfo } from "../data/countries";
 import { format as formatMoney, type Money as MoneyValue } from "../money";
 import { T, TONES } from "./theme";
@@ -73,7 +74,7 @@ function pluginRoute(path: string): string {
  */
 async function parse<T>(res: Response): Promise<T> {
 	if (!res.ok) {
-		throw new Error(await responseErrorMessage(res, `Request failed with ${res.status}`));
+		throw await adminApiError(res, `Request failed with ${res.status}`);
 	}
 	const body = (await res.json()) as Record<string, unknown> | null;
 	if (

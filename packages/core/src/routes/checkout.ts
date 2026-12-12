@@ -75,7 +75,7 @@ async function releaseCheckoutReservation(
 	}
 }
 
-async function readPricingPolicy(ctx: PluginContext): Promise<PricingPolicy> {
+export async function readPricingPolicy(ctx: PluginContext): Promise<PricingPolicy> {
 	const mode = (await ctx.kv.get<string>("settings:taxMode")) ?? "flat";
 	const pct = (await ctx.kv.get<number>("settings:flatTaxRatePercent")) ?? 0;
 	const onShipping = (await ctx.kv.get<boolean>("settings:taxAppliesToShipping")) ?? false;
@@ -100,13 +100,13 @@ interface RepriceError {
 	reason: string;
 }
 
-interface RepriceResult {
+export interface RepriceResult {
 	items: CartLineItem[];
 	errors: RepriceError[];
 	stockEntries: StockLockEntry[];
 }
 
-async function repriceAndCheckStock(ctx: PluginContext, cart: CartState): Promise<RepriceResult> {
+export async function repriceAndCheckStock(ctx: PluginContext, cart: CartState): Promise<RepriceResult> {
 	const errors: RepriceError[] = [];
 	const out: CartLineItem[] = [];
 	const stockEntries: StockLockEntry[] = [];
@@ -1147,6 +1147,11 @@ export type CheckoutDraftSnapshot = {
 	providerId?: string;
 	checkoutReference?: string;
 	providerSplitRequested?: boolean;
+	/** A counter sale (routes/counter.ts); unset for online checkout. */
+	channel?: "in_person";
+	/** EmDash user id of the staff member who made the counter sale. */
+	soldBy?: string;
+	soldByName?: string;
 };
 
 export function draftKey(orderDraftId: string): string {

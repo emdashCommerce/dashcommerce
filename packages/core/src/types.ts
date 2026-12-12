@@ -194,6 +194,9 @@ export type OrderStatus =
 
 export type PaymentStatus = "pending" | "paid" | "failed" | "refunded" | "partially-refunded";
 
+/** Where an order was taken: the online shop or a counter sale. */
+export type OrderChannel = "online" | "in_person";
+
 export interface VendorSplit {
 	vendorId: string;
 	stripeAccountId: string;
@@ -251,6 +254,15 @@ export interface Order {
 	/** Provider-reported settlement of a split payment, for reconciliation. */
 	providerSplits?: OrderProviderSplit;
 	subscriptionIds?: string[];
+	/**
+	 * `in_person` for a counter sale taken in the admin. Unset means the
+	 * online shop, matching rows written before counter sales existed.
+	 */
+	channel?: OrderChannel;
+	/** EmDash user id of the staff member who made a counter sale. */
+	soldBy?: string;
+	/** That staff member's name, or email when they have no name, at the time of the sale. */
+	soldByName?: string;
 	stripePaymentIntentId: string; // unique — Stripe PaymentIntent id
 	/**
 	 * Gateway that captured this payment. Unset means Stripe, matching
