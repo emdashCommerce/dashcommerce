@@ -65,7 +65,13 @@ const otherCategories = allTerms
         <span aria-current="page">{term.label}</span>
       </nav>
       <h1 class="cat-title">{term.label}</h1>
-      {term.description && <p class="cat-desc">{term.description}</p>}
+      {term.description && (
+        <div class="cat-desc">
+          {term.description.split(/\n\s*\n/).map((para) => (
+            <p>{para}</p>
+          ))}
+        </div>
+      )}
       <div class="cat-meta">
         <span class="cat-count">
           {products.length} {products.length === 1 ? "product" : "products"}
@@ -157,6 +163,8 @@ const otherCategories = allTerms
     line-height: 1.75;
     margin: 0 0 1.5rem;
   }
+  .cat-desc p { margin: 0 0 1rem; }
+  .cat-desc p:last-child { margin-bottom: 0; }
   .cat-count {
     display: inline-flex;
     font-size: .78rem;
