@@ -45,6 +45,7 @@ const EDITOR_ROUTES = [
 	"admin/widgets/failed-subscriptions",
 	"admin/settings",
 	"admin/settings/validate",
+	"admin/skins",
 ];
 
 /** Admin-only throughout: no permission, so EmDash's `plugins:manage` default applies. */
@@ -58,6 +59,10 @@ const ADMIN_ONLY_ROUTES = [
 	"admin/vendors/payouts",
 	"admin/stripe/ping",
 	"admin/payments/check-connection",
+	"admin/skins/upload",
+	"admin/skins/upload-zip",
+	"admin/skins/delete",
+	"admin/skins/activate",
 ];
 
 const native = toNativeRoutes(ROUTES);

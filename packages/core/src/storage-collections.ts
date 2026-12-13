@@ -143,4 +143,15 @@ export const DASHCOMMERCE_STORAGE: StorageConfig = {
 		indexes: ["type", "createdAt"],
 		uniqueIndexes: ["stripeEventId"],
 	},
+	/**
+	 * Skins uploaded in the admin (Appearance), one row per skin id:
+	 * `{ id, manifest, css, hash, size, uploadedAt, uploadedBy? }`. The row
+	 * id is the skin id; an upload with an existing id replaces it after
+	 * validation. `css` is the postcss re-serialised text, the only CSS
+	 * served. Built-in skins are not stored here.
+	 */
+	skins: {
+		indexes: ["uploadedAt"],
+		uniqueIndexes: ["id"],
+	},
 };

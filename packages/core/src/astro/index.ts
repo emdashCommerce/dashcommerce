@@ -18,6 +18,17 @@ export {
 	storefrontCurrency,
 } from "./currency";
 export { COUNTRY_TABLE, type CountryInfo } from "./countries";
+export {
+	type ActiveSkin,
+	type SkinRequest,
+	SKIN_PREVIEW_COOKIE,
+	SKIN_PREVIEW_PARAM,
+	getActiveSkin,
+	hasSkinPreviewParam,
+	withoutSkinParam,
+} from "./skins";
+export { BUILTIN_SKINS, type BuiltinSkin } from "./skins-builtin.generated";
+export { default as SkinHead } from "./components/SkinHead.astro";
 import ProductEmbedBlock from "./components/ProductEmbedBlock.astro";
 import ProductGridBlock from "./components/ProductGridBlock.astro";
 import ReviewQuoteBlock from "./components/ReviewQuoteBlock.astro";

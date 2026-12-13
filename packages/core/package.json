@@ -97,5 +97,9 @@
 	},
 	"publishConfig": {
 		"access": "public"
+	},
+	"dependencies": {
+		"fflate": "^0.8.2",
+		"postcss": "^8.5.31"
 	}
 }

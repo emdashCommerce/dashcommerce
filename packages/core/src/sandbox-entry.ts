@@ -50,6 +50,7 @@ import { downloadsRoutes } from "./routes/downloads";
 import { ordersPublicRoutes } from "./routes/orders-public";
 import { validateEmDashCompatibility } from "./version-check";
 import { reviewsPublicRoutes } from "./routes/reviews-public";
+import { skinsRoutes } from "./routes/skins";
 import { subscriptionsPublicRoutes } from "./routes/subscriptions-public";
 import { stockRoutes } from "./routes/stock";
 import { webhookRoutes } from "./routes/webhook";
@@ -108,6 +109,7 @@ export const ROUTES = {
 	...subscriptionsPublicRoutes,
 	...stockRoutes,
 	...webhookRoutes,
+	...skinsRoutes,
 	...adminApiRoutes,
 } as unknown as Record<string, CommerceRouteEntry>;
 
@@ -183,6 +185,7 @@ const ADMIN_PAGES: PluginAdminPage[] = [
 	{ path: "/vendors", label: "Vendors", icon: "store" },
 	{ path: "/menus", label: "Menus", icon: "list" },
 	{ path: "/reports", label: "Reports", icon: "bar-chart" },
+	{ path: "/appearance", label: "Appearance", icon: "palette" },
 	{ path: "/settings", label: "Settings", icon: "settings" },
 ];
 

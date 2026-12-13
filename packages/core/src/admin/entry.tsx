@@ -12,6 +12,7 @@
 import type { ComponentType } from "react";
 
 import { KitPortals } from "./kit";
+import { AppearancePage } from "./pages/AppearancePage";
 import { CouponsPage } from "./pages/CouponsPage";
 import { CustomersPage } from "./pages/CustomersPage";
 import { MenusPage } from "./pages/MenusPage";
@@ -67,6 +68,7 @@ export const pages: Record<string, ComponentType> = {
 	"/vendors": withPortals(VendorsPage),
 	"/menus": withPortals(MenusPage),
 	"/reports": withPortals(ReportsPage),
+	"/appearance": withPortals(AppearancePage),
 	"/settings": withPortals(SettingsPage),
 };
 

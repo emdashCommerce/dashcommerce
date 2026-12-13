@@ -71,6 +71,7 @@ import {
 	providerCredentialSetting,
 } from "../payment-provider";
 import { EDITOR_ROUTE_PERMISSION } from "./route-permissions";
+import { BUILTIN_SKIN_IDS, listUploadedSkins } from "../skins/store";
 
 // ────────────────────────────────────────────────────────────────────────────
 // Helpers
@@ -212,6 +213,19 @@ const VENDOR_PAYOUT_SETTINGS_KEYS: ReadonlySet<string> = new Set<string>([
 	"connectEnabled",
 	"connectPlatformFeePercent",
 ]);
+
+/** Which skin the storefront wears, and who may preview others: admin-only. */
+const SKIN_SETTINGS_KEYS: ReadonlySet<string> = new Set<string>([
+	"storefrontSkin",
+	"allowSkinPreview",
+]);
+
+/** Skin ids a `storefrontSkin` setting may name: built-in plus uploaded. */
+async function knownSkinIds(ctx: PluginContext): Promise<Set<string>> {
+	const ids = new Set(BUILTIN_SKIN_IDS);
+	for (const s of await listUploadedSkins(ctx)) ids.add(s.id);
+	return ids;
+}
 
 // ────────────────────────────────────────────────────────────────────────────
 // Settings — GET/POST with secret masking (validation lives in settings/schema)
@@ -2621,10 +2635,16 @@ export const adminApiRoutes = {
 				) {
 					return adminOnly("Only an admin can change vendor payout settings.");
 				}
+				if (!isAdmin(routeCtx) && Object.keys(body).some((k) => SKIN_SETTINGS_KEYS.has(k))) {
+					return adminOnly("Only an admin can change the store's skin settings.");
+				}
 				const currentEnabled = await ctx.kv.get<string[]>("settings:enabledCurrencies");
+				const skinIds =
+					typeof body.storefrontSkin === "string" ? await knownSkinIds(ctx) : undefined;
 				const report = validateSettings(body, {
 					currentEnabledCurrencies: currentEnabled ?? undefined,
 					extraSecret: providerCredentialSpec,
+					...(skinIds ? { skinExists: (id: string) => skinIds.has(id) } : {}),
 				});
 				const providerError = unregisteredProviderError(report.values.paymentProvider);
 				if (providerError) {
@@ -2742,6 +2762,15 @@ export const adminApiRoutes = {
 			const body = (routeCtx.input ?? {}) as { key?: string; value?: unknown };
 			if (!body.key) return json({ ok: false, error: "key required" }, 400);
 			const result = validateSettingsKey(body.key, body.value, providerCredentialSpec);
+			if (result.ok && body.key === "storefrontSkin" && result.value !== "") {
+				const ids = await knownSkinIds(getCtx(routeCtx));
+				if (!ids.has(result.value as string)) {
+					return json({
+						ok: false,
+						error: `storefrontSkin "${String(result.value)}" is not a built-in or uploaded skin`,
+					});
+				}
+			}
 			if (result.ok && body.key === "paymentProvider") {
 				const providerError = unregisteredProviderError(result.value);
 				if (providerError) return json({ ok: false, error: providerError });
