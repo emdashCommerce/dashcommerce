@@ -299,6 +299,28 @@
 					"help": "Relative or absolute URL the primary button navigates to."
 				},
 				{
+					"slug": "layout",
+					"label": "Layout",
+					"type": "select",
+					"required": false,
+					"defaultValue": "auto",
+					"options": [
+						{
+							"value": "auto",
+							"label": "Auto (full width with an image or video, side by side otherwise)"
+						},
+						{
+							"value": "full",
+							"label": "Full width (text over the background)"
+						},
+						{
+							"value": "split",
+							"label": "Side by side (text left, image or video right)"
+						}
+					],
+					"help": "Side by side moves the slide's image or video into a panel next to the text. With no image or video, the panel shows the featured product. Every skin supports both layouts."
+				},
+				{
 					"slug": "bg_type",
 					"label": "Background type",
 					"type": "select",

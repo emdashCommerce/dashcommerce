@@ -1,0 +1,84 @@
+---
+/**
+ * Drawn placeholder art for products that have no photo yet.
+ *
+ * Hidden in the default theme (global.css), which keeps its gradient
+ * tiles; a skin shows and styles it (docs/specs/templates-and-skins.md). It is decorative (aria-hidden) and picks a simple drawing from
+ * the product's type and title. Replace it by uploading a product image:
+ * the real image always wins because pages only render this component
+ * when there isn't one.
+ */
+interface Props {
+  type?: string;
+  title?: string;
+  class?: string;
+}
+
+const { type = "simple", title = "", class: className = "" } = Astro.props;
+const t = title.toLowerCase();
+const ty = type.toLowerCase();
+
+type Kind = "mug" | "tee" | "box" | "docs" | "bundle" | "ext" | "bag";
+let kind: Kind = "bag";
+if (ty === "subscription" || t.includes("box")) kind = "box";
+else if (ty === "grouped" || t.includes("bundle")) kind = "bundle";
+else if (ty === "external" || t.includes("partner")) kind = "ext";
+else if (t.includes("mug") || t.includes("cup")) kind = "mug";
+else if (t.includes("tee") || t.includes("shirt") || ty === "variable") kind = "tee";
+else if (t.includes("template") || t.includes("digital") || t.includes("download")) kind = "docs";
+---
+
+<span class={`tpl-art tpl-art--${kind} ${className}`.trim()} aria-hidden="true">
+  <svg viewBox="0 0 120 120" focusable="false">
+    <ellipse class="tpl-art-shadow" cx="60" cy="104" rx="34" ry="5" />
+    {kind === "mug" && (
+      <g>
+        <path class="tpl-art-fill" d="M28 34h52v46a14 14 0 0 1-14 14H42a14 14 0 0 1-14-14z" />
+        <path class="tpl-art-line" d="M80 46h7a12 12 0 0 1 0 24h-7" fill="none" stroke-width="8" />
+        <ellipse class="tpl-art-top" cx="54" cy="34" rx="26" ry="6" />
+        <path class="tpl-art-shine" d="M36 42v34" />
+      </g>
+    )}
+    {kind === "tee" && (
+      <g>
+        <path class="tpl-art-fill" d="M42 20 16 34l10 19 10-5v50h48V48l10 5 10-19-26-14c-2 7-10 12-18 12s-16-5-18-12z" />
+        <circle class="tpl-art-dot" cx="60" cy="60" r="8" />
+      </g>
+    )}
+    {kind === "box" && (
+      <g>
+        <path class="tpl-art-fill" d="M20 42l40-17 40 17v42L60 101 20 84z" />
+        <path class="tpl-art-edge" d="M20 42l40 17 40-17M60 59v42" fill="none" />
+        <path class="tpl-art-shine" d="M40 33l40 17" />
+      </g>
+    )}
+    {kind === "docs" && (
+      <g>
+        <rect class="tpl-art-back" x="38" y="18" width="54" height="72" rx="6" />
+        <rect class="tpl-art-fill" x="28" y="28" width="54" height="72" rx="6" />
+        <path class="tpl-art-edge" d="M39 48h32M39 60h32M39 72h20" fill="none" />
+      </g>
+    )}
+    {kind === "bundle" && (
+      <g>
+        <path class="tpl-art-back" d="M34 24 12 36l8 16 8-4v42h40V48l8 4 8-16-22-12c-2 6-8 10-15 10s-13-4-15-10z" />
+        <path class="tpl-art-fill" d="M58 58h38v34a10 10 0 0 1-10 10H68a10 10 0 0 1-10-10z" />
+        <path class="tpl-art-line" d="M96 66h5a8 8 0 0 1 0 16h-5" fill="none" stroke-width="6" />
+        <ellipse class="tpl-art-top" cx="77" cy="58" rx="19" ry="4.5" />
+      </g>
+    )}
+    {kind === "ext" && (
+      <g>
+        <path class="tpl-art-fill" d="M22 38h44l24 24-24 24H22z" />
+        <circle class="tpl-art-dot" cx="38" cy="62" r="6" />
+        <path class="tpl-art-line" d="M74 22h24v24M98 22 72 48" fill="none" stroke-width="7" />
+      </g>
+    )}
+    {kind === "bag" && (
+      <g>
+        <path class="tpl-art-fill" d="M26 40h68l-6 58H32z" />
+        <path class="tpl-art-line" d="M44 46V36a16 16 0 0 1 32 0v10" fill="none" stroke-width="6" />
+      </g>
+    )}
+  </svg>
+</span>

@@ -1,6 +1,7 @@
 ---
 import { getEntriesByTerm, getTaxonomyTerms, getTerm } from "emdash";
 import Shop from "../../layouts/Shop.astro";
+import ProductArt from "../../components/ProductArt.astro";
 import { formatPrice, type PriceMap } from "../../lib/price";
 import { shopperCurrency } from "@dashcommerce/core/astro";
 
@@ -118,6 +119,7 @@ const otherCategories = allTerms
                   {isOut  && <span class="cat-badge cat-badge-out">Sold out</span>}
                   {isFeat && <span class="cat-badge cat-badge-feat">Featured</span>}
                   <div class="cat-card-view">View →</div>
+                  <ProductArt type={type} title={String(p.data.title ?? "")} />
                 </div>
                 <div class="cat-card-body">
                   <h2 class="cat-card-title">{p.data.title}</h2>

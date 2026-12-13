@@ -4,6 +4,7 @@ import { getEmDashCollection, getEntryTerms } from "emdash";
 import { Image } from "emdash/ui";
 import Banner from "../components/Banner.astro";
 import SectionHeader from "../components/SectionHeader.astro";
+import ProductArt from "../components/ProductArt.astro";
 import Shop from "../layouts/Shop.astro";
 import { getSiteMeta } from "../lib/site-meta";
 import { formatPrice, type PriceMap } from "../lib/price";
@@ -117,6 +118,8 @@ const recentCards = recent.map((p) => ({
 // default set when the collection is empty (fresh install, no seed) so
 // the landing page never boots blank.
 type BgType = "gradient" | "image" | "video";
+/** full: text over the background. split: text left, the slide's media (or the featured product) right. */
+type HeroLayout = "full" | "split";
 type EmbedKind = "mp4" | "youtube" | "vimeo" | null;
 
 type HeroSlide = {
@@ -124,6 +127,7 @@ type HeroSlide = {
   headline: string;
   sub: string;
   cta: { label: string; href: string };
+  layout: HeroLayout;
   bgType: BgType;
   bgCss: string;
   bgImage: string | MediaValue | null;
@@ -192,6 +196,7 @@ const DEFAULT_HERO_SLIDES: HeroSlide[] = [
     headline: "Discover\nThe Collection",
     sub: "Curated physical goods, digital downloads and monthly boxes — all in one place.",
     cta: { label: "Shop now", href: "/shop" },
+    layout: "split",
     bgType: "gradient",
     bgCss: "radial-gradient(ellipse at 70% 50%, #1a1000 0%, #0b0b0b 70%)",
     bgImage: null,
@@ -239,6 +244,11 @@ try {
       const video = videoUrl
         ? parseVideo(videoUrl)
         : { kind: null as EmbedKind, src: "" };
+      // "auto" (or unset, on stores seeded before the field existed): full
+      // width when the slide has an image or video, side by side otherwise.
+      const rawLayout = String(e.data.layout ?? "auto");
+      const layout: HeroLayout =
+        rawLayout === "full" || rawLayout === "split" ? rawLayout : bgType === "gradient" ? "split" : "full";
 
       return {
         eyebrow: String(e.data.eyebrow ?? ""),
@@ -248,6 +258,7 @@ try {
           label: String(e.data.cta_label ?? "Shop now"),
           href: String(e.data.cta_href ?? "/shop"),
         },
+        layout,
         bgType,
         bgCss: String(
           e.data.bg_css ?? "radial-gradient(ellipse at 70% 50%, #1a1000 0%, #0b0b0b 70%)",
@@ -371,12 +382,12 @@ const marqueeLoop = marqueeItems.length
   <section class="hero-slider" aria-label="Featured collections">
     {heroSlides.map((slide, i) => (
       <div
-        class={`hero-slide hero-bg-${slide.bgType}${i === 0 ? " active" : ""}`}
+        class={`hero-slide hero-bg-${slide.bgType} hero-layout-${slide.layout}${i === 0 ? " active" : ""}`}
         aria-hidden={i !== 0}
         style={slide.bgType === "gradient" ? `background: ${slide.bgCss};` : undefined}
       >
         <!-- Background media layer (image or video). Sits under the overlay + content. -->
-        {slide.bgType === "image" && slide.bgImage && (
+        {slide.layout === "full" && slide.bgType === "image" && slide.bgImage && (
           <div class="hero-bg-media">
             <Image
               image={slide.bgImage}
@@ -388,7 +399,7 @@ const marqueeLoop = marqueeItems.length
             />
           </div>
         )}
-        {slide.bgType === "video" && slide.videoKind === "mp4" && slide.videoUrl && (
+        {slide.layout === "full" && slide.bgType === "video" && slide.videoKind === "mp4" && slide.videoUrl && (
           <div class="hero-bg-media">
             <video
               class="hero-bg-video"
@@ -406,7 +417,7 @@ const marqueeLoop = marqueeItems.length
             </video>
           </div>
         )}
-        {slide.bgType === "video" && (slide.videoKind === "youtube" || slide.videoKind === "vimeo") && slide.videoUrl && (
+        {slide.layout === "full" && slide.bgType === "video" && (slide.videoKind === "youtube" || slide.videoKind === "vimeo") && slide.videoUrl && (
           <div class="hero-bg-media hero-bg-embed">
             <iframe
               class="hero-bg-iframe"
@@ -422,7 +433,7 @@ const marqueeLoop = marqueeItems.length
         )}
 
         <!-- Legibility overlay (applied on top of image/video only) -->
-        {(slide.bgType === "image" || slide.bgType === "video") && (
+        {slide.layout === "full" && (slide.bgType === "image" || slide.bgType === "video") && (
           <div class="hero-bg-overlay" style={`background: ${slide.bgOverlay};`}></div>
         )}
 
@@ -442,18 +453,43 @@ const marqueeLoop = marqueeItems.length
 
           <div class="hero-visual" aria-hidden="true">
             <div class="hero-visual-inner">
+              {slide.layout === "split" && slide.bgType === "image" && slide.bgImage ? (
+                <Image
+                  image={slide.bgImage}
+                  alt=""
+                  class="hero-visual-photo"
+                  loading={i === 0 ? "eager" : "lazy"}
+                  decoding="async"
+                  style={`object-position: ${slide.bgFocal};`}
+                />
+              ) : slide.layout === "split" && slide.bgType === "video" && slide.videoKind === "mp4" && slide.videoUrl ? (
+                <video class="hero-visual-photo" src={slide.videoUrl} autoplay muted loop playsinline preload="metadata"></video>
+              ) : slide.layout === "split" && slide.bgType === "video" && slide.videoUrl ? (
+                <iframe
+                  class="hero-visual-photo hero-visual-embed"
+                  src={slide.videoUrl}
+                  title=""
+                  tabindex="-1"
+                  allow="autoplay; fullscreen; picture-in-picture"
+                  frameborder="0"
+                  loading={i === 0 ? "eager" : "lazy"}
+                ></iframe>
+              ) : (
+                <>
               <div class="hero-geo hero-geo-1"></div>
               <div class="hero-geo hero-geo-2"></div>
               <div class="hero-geo hero-geo-3"></div>
               {featured && (
                 <a href={featuredSlug} class="hero-product-card">
-                  <div class="hero-product-img" style={`background: ${featuredGrad};`}></div>
+                  <div class="hero-product-img" style={`background: ${featuredGrad};`}><ProductArt type={featuredType} title={featuredTitle} /></div>
                   <div class="hero-product-body">
                     <span class="hero-product-type">{featuredType}</span>
                     <strong class="hero-product-title">{featuredTitle}</strong>
                     <span class="hero-product-price">{featuredPrice ?? "—"}</span>
                   </div>
                 </a>
+              )}
+                </>
               )}
             </div>
           </div>
@@ -544,6 +580,7 @@ const marqueeLoop = marqueeItems.length
               {c.isOut  && <span class="product-badge-out">Sold out</span>}
               {c.isFeat && <span class="product-badge-feat">Featured</span>}
               <div class="product-card-img-overlay"></div>
+              <ProductArt type={c.type} title={c.title} />
             </div>
             <div class="product-card-body">
               <span class="product-card-type">{c.type}</span>
@@ -705,12 +742,12 @@ const marqueeLoop = marqueeItems.length
 
   .hero-slide-inner { position: relative; z-index: 2; }
 
-  /* Hide the rotating geometric hero-product card when the slide has an
-     image or video background — they'd visually fight with the media. */
-  .hero-bg-image .hero-visual,
-  .hero-bg-video .hero-visual { display: none; }
-  .hero-bg-image .hero-slide-inner,
-  .hero-bg-video .hero-slide-inner { grid-template-columns: 1fr; }
+  /* Full width: text over the slide's background, no side panel.
+     Side by side keeps the two-column grid below, with the slide's own
+     image or video (or the featured product) in the panel. The slide's
+     Layout field in the admin picks one; skins style both. */
+  .hero-layout-full .hero-visual { display: none; }
+  .hero-layout-full .hero-slide-inner { grid-template-columns: 1fr; }
 
   .hero-slide-inner {
     display: grid;
@@ -757,6 +794,16 @@ const marqueeLoop = marqueeItems.length
   .hero-visual-inner {
     position: relative;
     width: 340px; height: 400px;
+  }
+  /* The slide's own image or video in the side panel. */
+  .hero-visual-inner:has(.hero-visual-photo) {
+    width: 100%; max-width: 560px; height: auto; aspect-ratio: 5 / 4;
+    overflow: hidden; border-radius: var(--radius-xl);
+    background: var(--bg-3);
+  }
+  .hero-visual-photo {
+    display: block; width: 100%; height: 100%;
+    object-fit: cover; border: 0;
   }
   .hero-geo {
     position: absolute;
@@ -1334,6 +1381,8 @@ const marqueeLoop = marqueeItems.length
     .hero-slider { height: auto; min-height: 0; }
     .hero-slide-inner { grid-template-columns: 1fr; gap: 2rem; padding: 5rem 0 8rem; }
     .hero-visual { display: none; }
+    /* Side by side with the slide's own media: stack it under the text. */
+    .hero-layout-split .hero-visual:has(.hero-visual-photo) { display: flex; }
     .hero-headline { font-size: clamp(2.5rem, 8vw, 4rem); }
     .mid-banner-inner { grid-template-columns: 1fr; }
     .mid-banner-art { display: none; }
@@ -1377,8 +1426,11 @@ const marqueeLoop = marqueeItems.length
     if (fill) { fill.style.transition = "none"; fill.style.width = "0%"; requestAnimationFrame(() => { fill.style.transition = `width ${INTERVAL}ms linear`; fill.style.width = "100%"; }); }
   }
 
+  // No auto-advance for visitors who prefer reduced motion; dots and arrow keys still work.
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
   function start() {
-    if (slides.length <= 1) return;
+    if (slides.length <= 1 || reduceMotion.matches) return;
     timer = setInterval(() => goTo(current + 1), INTERVAL);
     if (fill) { fill.style.transition = `width ${INTERVAL}ms linear`; fill.style.width = "100%"; }
   }
@@ -1395,6 +1447,8 @@ const marqueeLoop = marqueeItems.length
     if (e.key === "ArrowLeft")  { stop(); goTo(current - 1); start(); }
     if (e.key === "ArrowRight") { stop(); goTo(current + 1); start(); }
   });
+
+  reduceMotion.addEventListener("change", () => { stop(); start(); });
 
   goTo(0);
   start();
