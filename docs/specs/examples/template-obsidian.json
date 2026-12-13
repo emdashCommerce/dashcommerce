@@ -3,7 +3,7 @@
   "id": "obsidian",
   "name": "Obsidian",
   "version": "0.1.0",
-  "core": ">=0.5.0 <0.7.0",
+  "core": ">=0.8.0 <1.0.0",
   "tokenContract": 1,
   "astro": ">=5.0.0",
   "emdash": ">=1.1.0 <1.7.0",

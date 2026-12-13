@@ -72,6 +72,11 @@ const skin = await getActiveSkin(Astro);
 // are not indexed.
 const canonical = withoutSkinParam(canonicalProp);
 const isSkinPreview = hasSkinPreviewParam(Astro.url);
+// A preview (from ?skin= or the dc_skin cookie) is per visitor: keep it out
+// of shared caches so a CDN never serves one visitor's preview to another.
+if (isSkinPreview || skin?.preview) {
+  Astro.response.headers.set("Cache-Control", "private, no-store");
+}
 ---
 <!doctype html>
 <html
