@@ -3,6 +3,12 @@ import "../styles/global.css";
 import Header from "../components/Header.astro";
 import Footer from "../components/Footer.astro";
 import { getSiteMeta } from "../lib/site-meta";
+import {
+  SkinHead,
+  getActiveSkin,
+  hasSkinPreviewParam,
+  withoutSkinParam,
+} from "@dashcommerce/core/astro";
 
 interface Props {
   /**
@@ -24,7 +30,7 @@ const {
   title,
   description,
   image,
-  canonical = Astro.url.toString(),
+  canonical: canonicalProp = Astro.url.toString(),
   ogType = "website",
   jsonLd,
   noHeader = false,
@@ -57,15 +63,29 @@ const metaDescription = description ?? meta.tagline ?? "";
 // resolution here — SiteSettings exposes it but getSiteSettings() doesn't
 // resolve its URL. Plumbing that in is a future improvement.
 const ogImage = image ?? "/og-default.png";
+
+// Skin (docs/specs/templates-and-skins.md §4.3): the store's active skin, or
+// a `?skin=<id>` preview for admins (or anyone, when the store allows skin
+// previews). Without one the template's default look applies unchanged.
+const skin = await getActiveSkin(Astro);
+// A preview parameter never reaches the canonical URL, and preview pages
+// are not indexed.
+const canonical = withoutSkinParam(canonicalProp);
+const isSkinPreview = hasSkinPreviewParam(Astro.url);
 ---
 <!doctype html>
-<html lang="en">
+<html
+  lang="en"
+  data-skin={skin?.id}
+  style={skin ? `color-scheme: ${skin.colorScheme}` : undefined}
+>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{fullTitle}</title>
     <meta name="description" content={metaDescription} />
     <link rel="canonical" href={canonical} />
+    {isSkinPreview && <meta name="robots" content="noindex" />}
     {meta.favicon?.url && (
       <link rel="icon" href={meta.favicon.url} />
     )}
@@ -91,6 +111,9 @@ const ogImage = image ?? "/og-default.png";
     <meta name="twitter:image" content={ogImage} />
 
     {jsonLd && <script type="application/ld+json" set:html={jsonLd} />}
+
+    <!-- Active skin: fonts + stylesheet, after the default theme so the skin wins -->
+    <SkinHead skin={skin} />
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to content</a>
