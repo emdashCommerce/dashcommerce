@@ -71,6 +71,7 @@ export interface HeroSlide {
   id: string;
   slug: string | null;
   status: string;
+  layout?: string;
   eyebrow?: string;
   headline: string;
   subtitle?: string;

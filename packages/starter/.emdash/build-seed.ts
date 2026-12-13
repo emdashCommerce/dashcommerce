@@ -83,6 +83,22 @@ const heroSlidesCollection = {
 			help: "Relative or absolute URL the primary button navigates to.",
 		},
 		// ── Background: gradient / image / video ──
+		// Layout: full width (text over the background) or side by side
+		// (text left, the slide's own image or video in a panel right).
+		// "auto" picks full width when the slide has an image or video.
+		{
+			slug: "layout",
+			label: "Layout",
+			type: "select",
+			required: false,
+			defaultValue: "auto",
+			options: [
+				{ value: "auto", label: "Auto (full width with an image or video, side by side otherwise)" },
+				{ value: "full", label: "Full width (text over the background)" },
+				{ value: "split", label: "Side by side (text left, image or video right)" },
+			],
+			help: "Side by side moves the slide's image or video into a panel next to the text. With no image or video, the panel shows the featured product. Every skin supports both layouts.",
+		},
 		// How the background is resolved at render time:
 		//   1. If a Video URL is set → video wins.
 		//   2. Else if a Background image is uploaded → image wins.
