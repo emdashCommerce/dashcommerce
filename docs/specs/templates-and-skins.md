@@ -229,12 +229,16 @@ One record per marketplace item: `type` (`skin`, `template`, `payment`, `extensi
 
 ## 7. Core changes needed
 
-1. **Settings namespaces.** `settings/schema.ts` rejects unknown keys today. Add validated namespaces `storefront.*` (`skin`, `allowSkinPreview`) and `template.<id>.*` (validated against the active template's manifest).
-2. **Skin registry.** `dashcommerce({ skins: [...] })` accepts skin modules (`{ manifest, css }`); core validates them at startup (§4.2) and exposes `getActiveSkin(Astro)` for layouts.
-3. **`<html data-skin>` helper.** `@dashcommerce/core/astro` exports `SkinHead.astro`: sets `data-skin`, `color-scheme`, loads the active skin's CSS and fonts, and applies the preview rules in §4.3.
-4. **Template helper.** `defineTemplate({ manifest, routes })` in `@dashcommerce/core/template` returns an Astro integration that injects the routes, skips any the project already defines, and checks the core range.
-5. **Validator CLI.** `npx dashcommerce check-template <dir>` and `check-skin <dir>`: schema validation, required tokens, scoped selectors, size budgets, and (for templates) that every required route renders the required core parts. Runs in CI and in marketplace review.
-6. **Starter as reference.** Move the starter's styles onto the token contract and publish it as `@dashcommerce/template-obsidian`.
+Status as of the skin loader v1 (`@dashcommerce/core` 0.8): done items are ticked.
+
+- [x] **1a. Skin settings.** `settings/schema.ts` validates `storefrontSkin` (the spec's `storefront.skin`; `""` is the template default, and the id must be a built-in or uploaded skin) and `allowSkinPreview` (`storefront.allowSkinPreview`, default off). Both are admin-only.
+- [ ] **1b. Template settings.** `template.<id>.*`, validated against the active template's manifest.
+- [x] **2a. Skin store.** Built-in skins (calm, bold, precision, generated from `docs/specs/skins`) plus skins uploaded in the admin (**Appearance**, as JSON or a `.zip`), kept in the `skins` storage collection. Uploads are checked with core's port of `check-skin.mjs` (`packages/core/src/skins/validate.ts`), parsed and re-serialised with postcss, and served from the public `skins/css` route as `text/css` with `nosniff`. Core exposes `getActiveSkin(Astro)` for layouts and reads skins at request time.
+- [ ] **2b. npm skin registry.** `dashcommerce({ skins: [...] })` accepting skin modules (`{ manifest, css }`), stored and served like uploads.
+- [x] **3. `<html data-skin>` helper.** `@dashcommerce/core/astro` exports `SkinHead.astro` (the skin's fonts and stylesheet link) and `getActiveSkin`, which applies the preview rules in §4.3 (`dc_skin` cookie, `?skin=default`); the layout sets `data-skin` and `color-scheme` from its result, and `withoutSkinParam` / `hasSkinPreviewParam` keep previews out of canonicals and indexes. The starter's `Shop.astro` uses them.
+- [ ] **4. Template helper.** `defineTemplate({ manifest, routes })` in `@dashcommerce/core/template` returns an Astro integration that injects the routes, skips any the project already defines, and checks the core range.
+- [ ] **5. Validator CLI.** `npx dashcommerce check-template <dir>` and `check-skin <dir>`: schema validation, required tokens, scoped selectors, size budgets, and (for templates) that every required route renders the required core parts. Runs in CI and in marketplace review. (The skin rules already run in core for uploads; the CLI is not published yet.)
+- [ ] **6. Starter as reference.** Move the starter's styles onto the token contract and publish it as `@dashcommerce/template-obsidian`.
 
 ## 8. Quality bar for listing
 
