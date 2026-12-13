@@ -110,7 +110,10 @@ Published as an npm package named `@<scope>/dashcommerce-skin-<id>` or `dashcomm
 
 ### 4.4 Distribution
 
-- **npm package** (works today): install and register it in the DashCommerce integration options (`skins: [calmSkin]`), then choose it in settings.
+Decided: **uploads first** (Q5), then npm.
+
+- **Upload in the admin** (primary): the store owner uploads a skin (a zip of `dashcommerce-skin.json`, the CSS and the preview) in the EmDash admin. The store validates it (§4.2, with the AST parsing and serving rules above), keeps it in storage, and lists it next to the built-in skins. No npm install, no rebuild, no code runs. Buying a skin in the marketplace ends with this zip. The loader therefore reads skin records at request time rather than importing skin modules at build time.
+- **npm package** (for developers): install and register it in the DashCommerce integration options (`skins: [calmSkin]`), then choose it in settings. It is stored and served the same way as an upload.
 - **EmDash plugin registry** (target): a skin has no code, so it is a candidate for a sandboxed EmDash plugin installable from the admin, like DashCommerce Lite. This depends on EmDash letting a sandboxed plugin contribute public, scoped CSS; see open question Q1.
 
 ## 5. Templates
@@ -264,4 +267,4 @@ Phases:
 - **Q2.** Astro's behaviour when an injected route and a project file route share a path: confirm that the project file wins, or have `defineTemplate` skip injecting routes the project defines.
 - **Q3.** Token contract v2: introduce `--dc-*` names (`--dc-accent`, `--dc-bg`…) with v1 names as aliases, and retire `--gold`/`--ember` as names.
 - **Q4.** Paid licences: licence keys checked at install, or a private npm registry? Phase 2 decision.
-- **Q5.** Should stores take skins as an **upload** in the admin (manifest plus CSS, validated, kept in storage) as well as npm packages? Skins are data, not code, so an upload needs no rebuild. This decides whether the loader reads skin records at request time or imports skin modules at build time. See `docs/specs/skins/README.md`. If uploads are allowed, validation must parse/re-serialise CSS via `postcss` and the file must be served as `text/css` with `X-Content-Type-Options: nosniff`, never inlined into `<style>`.
+- **Q5 (decided).** Stores take skins as **uploads** in the admin, and npm packages second (§4.4). Validation parses and re-serialises the CSS with `postcss`; the file is served as `text/css` with `X-Content-Type-Options: nosniff`, never inlined into `<style>`. "Templates" keep that name.
