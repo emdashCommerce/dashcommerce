@@ -4,6 +4,7 @@ import { getEmDashCollection, getEntryTerms } from "emdash";
 import { Image } from "emdash/ui";
 import Banner from "../components/Banner.astro";
 import SectionHeader from "../components/SectionHeader.astro";
+import ProductArt from "../components/ProductArt.astro";
 import Shop from "../layouts/Shop.astro";
 import { getSiteMeta } from "../lib/site-meta";
 import { formatPrice, type PriceMap } from "../lib/price";
@@ -447,7 +448,7 @@ const marqueeLoop = marqueeItems.length
               <div class="hero-geo hero-geo-3"></div>
               {featured && (
                 <a href={featuredSlug} class="hero-product-card">
-                  <div class="hero-product-img" style={`background: ${featuredGrad};`}></div>
+                  <div class="hero-product-img" style={`background: ${featuredGrad};`}><ProductArt type={featuredType} title={featuredTitle} /></div>
                   <div class="hero-product-body">
                     <span class="hero-product-type">{featuredType}</span>
                     <strong class="hero-product-title">{featuredTitle}</strong>
@@ -544,6 +545,7 @@ const marqueeLoop = marqueeItems.length
               {c.isOut  && <span class="product-badge-out">Sold out</span>}
               {c.isFeat && <span class="product-badge-feat">Featured</span>}
               <div class="product-card-img-overlay"></div>
+              <ProductArt type={c.type} title={c.title} />
             </div>
             <div class="product-card-body">
               <span class="product-card-type">{c.type}</span>
@@ -707,10 +709,11 @@ const marqueeLoop = marqueeItems.length
 
   /* Hide the rotating geometric hero-product card when the slide has an
      image or video background — they'd visually fight with the media. */
-  .hero-bg-image .hero-visual,
-  .hero-bg-video .hero-visual { display: none; }
-  .hero-bg-image .hero-slide-inner,
-  .hero-bg-video .hero-slide-inner { grid-template-columns: 1fr; }
+  /* Default theme only: a skin may show the visual on image and video slides. */
+  :global(html:not([data-skin])) .hero-bg-image .hero-visual,
+  :global(html:not([data-skin])) .hero-bg-video .hero-visual { display: none; }
+  :global(html:not([data-skin])) .hero-bg-image .hero-slide-inner,
+  :global(html:not([data-skin])) .hero-bg-video .hero-slide-inner { grid-template-columns: 1fr; }
 
   .hero-slide-inner {
     display: grid;
@@ -1377,8 +1380,11 @@ const marqueeLoop = marqueeItems.length
     if (fill) { fill.style.transition = "none"; fill.style.width = "0%"; requestAnimationFrame(() => { fill.style.transition = `width ${INTERVAL}ms linear`; fill.style.width = "100%"; }); }
   }
 
+  // No auto-advance for visitors who prefer reduced motion; dots and arrow keys still work.
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
   function start() {
-    if (slides.length <= 1) return;
+    if (slides.length <= 1 || reduceMotion.matches) return;
     timer = setInterval(() => goTo(current + 1), INTERVAL);
     if (fill) { fill.style.transition = `width ${INTERVAL}ms linear`; fill.style.width = "100%"; }
   }
@@ -1395,6 +1401,8 @@ const marqueeLoop = marqueeItems.length
     if (e.key === "ArrowLeft")  { stop(); goTo(current - 1); start(); }
     if (e.key === "ArrowRight") { stop(); goTo(current + 1); start(); }
   });
+
+  reduceMotion.addEventListener("change", () => { stop(); start(); });
 
   goTo(0);
   start();

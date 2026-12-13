@@ -3,6 +3,7 @@ import type { PortableTextBlock } from "emdash";
 import { getEmDashCollection, getEntryTerms } from "emdash";
 import { Image, PortableText } from "emdash/ui";
 import Shop from "../../layouts/Shop.astro";
+import ProductArt from "../../components/ProductArt.astro";
 import ProductDetails, { type ProductDetailsProduct } from "@dashcommerce/core/astro/components/ProductDetails.astro";
 import SandboxedProductInfo from "../../components/SandboxedProductInfo.astro";
 import { SANDBOXED } from "../../lib/edition";
@@ -86,6 +87,7 @@ const relatedCards = related.map((p) => {
   return {
     href:  `/shop/${p.data.slug ?? p.id}`,
     title: String(p.data.title ?? ""),
+    type:  String(p.data.type ?? "simple"),
     grad:  getGrad(String(p.data.type)),
     image: img ?? null,
     price: formatPrice(pm, currency),
@@ -214,6 +216,7 @@ const metaDescription = descPlain.length > 0
         </>
       ) : (
         <div class="pdp-main-img" style={`background: ${getGrad(d.type as string)};`} aria-hidden="true">
+          <ProductArt type={String(d.type ?? "simple")} title={String(d.title ?? "")} />
           <div class="pdp-img-deco pdp-img-deco-1"></div>
           <div class="pdp-img-deco pdp-img-deco-2"></div>
         </div>
@@ -288,7 +291,7 @@ const metaDescription = descPlain.length > 0
         {relatedCards.map((c) => (
           <a href={c.href} class="related-card">
             <div class="related-img" style={`background: ${c.grad};`}>
-              {c.image && <Image image={c.image} alt={c.title} />}
+              {c.image ? <Image image={c.image} alt={c.title} /> : <ProductArt type={c.type} title={c.title} />}
             </div>
             <div class="related-body">
               <h3>{c.title}</h3>

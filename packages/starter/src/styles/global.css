@@ -273,3 +273,7 @@ p { margin: 0 0 1rem; }
 .dc-sidebar-qty { color: var(--text-muted) !important; }
 .dc-sidebar-total { font-family: var(--font-mono); color: var(--text) !important; }
 .dc-sidebar-method-amt { font-family: var(--font-mono); color: var(--text-mid) !important; }
+
+/* Drawn placeholder product art (components/ProductArt.astro): hidden in this
+   default theme, which keeps its gradient tiles. A skin shows and styles it. */
+.tpl-art { display: none; }
