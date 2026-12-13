@@ -1,5 +1,22 @@
 # Changelog — @dashcommerce/core
 
+## 0.8.0
+
+### Minor Changes
+
+- [#194](https://github.com/emdashCommerce/dashcommerce/pull/194) [`fcea0bd`](https://github.com/emdashCommerce/dashcommerce/commit/fcea0bd4ef8e968c4b588b7b414e57720336b096) Thanks [@cavewebs](https://github.com/cavewebs)! - Skin loader (v1). A skin restyles the storefront at runtime, with no rebuild (docs/specs/templates-and-skins.md §4).
+
+  - Three built-in skins ship with core: Calm shelf (`calm`), Bold blocks (`bold`) and Dark precision (`precision`).
+  - New **Appearance** admin page: activate a skin or go back to the template's default look, preview a skin in a new tab, upload a skin (a `.zip`, or its `dashcommerce-skin.json` and CSS file), delete uploaded skins, and let any visitor preview skins with `?skin=<id>` (for demo stores).
+  - Uploads are checked with the same rules as `docs/specs/tools/check-skin.mjs` (scoped selectors, required tokens, 40 KB limit, no `@import`/`url()`/`</style>`, no hiding core components or the merchant's hero media), then parsed and re-serialised with postcss. Only the re-serialised CSS is stored, and it is served from `skins/css` as `text/css` with `X-Content-Type-Options: nosniff`, never inlined into the page.
+  - New settings `storefrontSkin` and `allowSkinPreview` (admin-only), and a `skins` storage collection.
+  - `@dashcommerce/core/astro` exports `getActiveSkin(Astro)`, `SkinHead`, `withoutSkinParam` and `hasSkinPreviewParam` for layouts. Signed-in admins can always preview with `?skin=<id>`; the choice is kept in a `dc_skin` cookie and `?skin=default` clears it.
+  - `postcss` and `fflate` are new dependencies (both run on Cloudflare Workers and Node).
+
+### Patch Changes
+
+- [#188](https://github.com/emdashCommerce/dashcommerce/pull/188) [`519bd2e`](https://github.com/emdashCommerce/dashcommerce/commit/519bd2eebe292449db6229d365db46c7f7b43de8) Thanks [@moset15](https://github.com/moset15)! - Checkout fields fit narrow phones. The hosted checkout's two-field rows (country and postcode, first and last name) kept the inputs' default width, which pushed the form to about 412px and made a 360px screen scroll sideways. Inputs and selects now fill their column and can shrink below that width. The starter's on-page checkout gets the same rule.
+
 ## 0.7.0
 
 ### Minor Changes
