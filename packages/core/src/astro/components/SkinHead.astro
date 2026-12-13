@@ -1,0 +1,35 @@
+---
+// Head links for the active skin (docs/specs/templates-and-skins.md §4.3).
+//
+// Render inside <head>, after the template's own stylesheet so the skin
+// wins ties:
+//
+//   const skin = await getActiveSkin(Astro);
+//   <html data-skin={skin?.id} style={skin ? `color-scheme: ${skin.colorScheme}` : undefined}>
+//   <head> … <SkinHead skin={skin} /> </head>
+//
+// The skin's CSS is always a separate stylesheet served by the plugin as
+// text/css with nosniff; it is never inlined into a <style> element.
+// Renders nothing when no skin is active.
+
+import type { ActiveSkin } from "../skins";
+
+interface Props {
+  skin: ActiveSkin | null | undefined;
+}
+
+const { skin } = Astro.props;
+---
+{skin && (
+  <>
+    <meta name="color-scheme" content={skin.colorScheme} />
+    {skin.fontsHref && (
+      <>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+        <link rel="stylesheet" href={skin.fontsHref} />
+      </>
+    )}
+    <link rel="stylesheet" href={skin.cssHref} data-dc-skin={skin.id} />
+  </>
+)}

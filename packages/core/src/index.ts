@@ -119,6 +119,7 @@ export function dashcommerce(options: DashCommerceOptions = {}): PluginDescripto
 			{ path: "/vendors", label: "Vendors", icon: "store" },
 			{ path: "/menus", label: "Menus", icon: "list" },
 			{ path: "/reports", label: "Reports", icon: "bar-chart" },
+			{ path: "/appearance", label: "Appearance", icon: "palette" },
 			{ path: "/settings", label: "Settings", icon: "settings" },
 		],
 		adminWidgets: [

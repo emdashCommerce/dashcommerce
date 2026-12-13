@@ -259,6 +259,7 @@ React pages served at `/_emdash/admin/plugins/dashcommerce/*`:
 - Vendors (invite, onboarding status, payout history)
 - Menus (storefront nav editor, nested up to 4 levels)
 - Reports (revenue + top products + top customers + MRR)
+- Appearance (storefront skins: activate, preview, upload, delete)
 - Settings (all `settings:*` keys with per-key validation)
 - Dashboard widgets: Revenue, Low Stock, Recent Orders, Pending Reviews, Failed Renewals
 
@@ -294,6 +295,37 @@ Portable Text blocks (for any rich-text field):
 - `product-embed` — single product card by slug
 - `product-grid` — N products from a category slug
 - `review-quote` — inline quote of an approved review
+
+## Skins
+
+A skin restyles the storefront (colours, type, radius, small styling details) at runtime, with no rebuild. It is one CSS file plus a `dashcommerce-skin.json` manifest; see [docs/specs/templates-and-skins.md](../../docs/specs/templates-and-skins.md) §3–4 for the token contract and the rules.
+
+**Activate a built-in skin.** Core ships Calm shelf (`calm`), Bold blocks (`bold`) and Dark precision (`precision`). In the admin, open **Appearance** and click **Activate** on a skin; **Use default look** goes back to the template's own design. The choice is the `storefrontSkin` setting (`""` is the default look), so it can also be set with `POST /admin/settings` `{ "storefrontSkin": "calm" }` or `POST /admin/skins/activate` `{ "id": "calm" }`. Changing skins is for Admins only.
+
+**Upload a skin.** On **Appearance**, choose a skin `.zip` (its `dashcommerce-skin.json` and CSS, optionally in one folder) or pick the manifest and CSS file together. The upload is checked with the same rules as `docs/specs/tools/check-skin.mjs`: every selector scoped under `html[data-skin="<id>"]`, every required token set, CSS at most 40 KB and manifest at most 16 KB, no `@import`, `@font-face`, external `url()` or `</style>`, no hiding core components or the merchant's hero media, and a `prefers-reduced-motion` block for animations. Errors are listed on the page and nothing is saved. A valid skin is parsed and re-serialised with postcss and only that text is stored (`skins` storage collection) and served, from `GET /_emdash/api/plugins/dashcommerce/skins/css?id=<id>&v=<hash>` as `text/css` with `X-Content-Type-Options: nosniff`. Uploading again with the same id replaces the skin. Built-in ids can't be reused, and built-in skins can't be deleted.
+
+**Preview.** Each skin's **Preview** link opens `/?skin=<id>`. A signed-in admin can always preview; turn on **Let any visitor preview skins** (`allowSkinPreview`) for demo stores. The preview is kept in a `dc_skin` cookie for the session; `/?skin=default` clears it. Preview pages get `noindex`, and layouts keep `?skin` out of the canonical URL.
+
+**In a layout** (the starter's `Shop.astro` does this):
+
+```astro
+---
+import { SkinHead, getActiveSkin, withoutSkinParam, hasSkinPreviewParam } from "@dashcommerce/core/astro";
+const skin = await getActiveSkin(Astro);
+const canonical = withoutSkinParam(Astro.url);
+---
+<html data-skin={skin?.id} style={skin ? `color-scheme: ${skin.colorScheme}` : undefined}>
+  <head>
+    <link rel="canonical" href={canonical} />
+    {hasSkinPreviewParam(Astro.url) && <meta name="robots" content="noindex" />}
+    <!-- the template's own stylesheet first -->
+    <SkinHead skin={skin} />
+  </head>
+```
+
+`SkinHead` links the skin's Google Fonts (from the manifest's `fonts`) and its stylesheet; it never inlines skin CSS. With no active skin it renders nothing and the template looks as before.
+
+The built-in skins are generated from `docs/specs/skins/*`; after changing those, run `bun packages/core/scripts/generate-skins.ts` (a test fails when the generated files drift).
 
 ## Events & emails
 

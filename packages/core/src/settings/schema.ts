@@ -10,6 +10,7 @@
 
 import { isValidCountryCode } from "../data/countries";
 import { isValidCurrencyCode, normalizeCurrencyList } from "../data/currencies";
+import { DEFAULT_SKIN_VALUE, SKIN_ID_PATTERN } from "../astro/skin-contract";
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -79,6 +80,8 @@ export const SETTINGS_KEYS = [
 	"stripeWebhookSecret",
 	"checkoutMode",
 	"paymentProvider",
+	"storefrontSkin",
+	"allowSkinPreview",
 ] as const;
 
 export type SettingsKey = (typeof SETTINGS_KEYS)[number];
@@ -159,6 +162,7 @@ export function validateSettingsKey(
 		case "connectPlatformFeePercent":
 			return asPercent(value, key);
 		case "taxAppliesToShipping":
+		case "allowSkinPreview":
 		case "reviewsRequireApproval":
 		case "reviewsRequirePurchase":
 		case "connectEnabled":
@@ -190,6 +194,16 @@ export function validateSettingsKey(
 				return bad("paymentProvider must be a lowercase id (e.g. stripe, paystack, mock)");
 			}
 			return ok(value);
+		}
+		case "storefrontSkin": {
+			// The active skin's id; "" (or "default") is the template's own look.
+			// Whether the skin exists is checked by the caller (it needs storage).
+			if (value === null) return ok("");
+			if (typeof value !== "string") return bad("storefrontSkin must be a string");
+			const id = value.trim();
+			if (id === "" || id === DEFAULT_SKIN_VALUE) return ok("");
+			if (!SKIN_ID_PATTERN.test(id)) return bad(`storefrontSkin "${value}" is not a skin id`);
+			return ok(id);
 		}
 		default:
 			return bad(`Unknown settings key: ${key}`);
@@ -230,7 +244,12 @@ export interface SettingsValidationReport {
  */
 export function validateSettings(
 	patch: Record<string, unknown>,
-	context: { currentEnabledCurrencies?: unknown; extraSecret?: ExtraSecretSetting } = {},
+	context: {
+		currentEnabledCurrencies?: unknown;
+		extraSecret?: ExtraSecretSetting;
+		/** True when a skin with this id exists (built-in or uploaded). */
+		skinExists?: (id: string) => boolean;
+	} = {},
 ): SettingsValidationReport {
 	const values: Record<string, unknown> = {};
 	const errors: Record<string, string> = {};
@@ -272,6 +291,13 @@ export function validateSettings(
 		const def = values.defaultCurrency as string;
 		if (nextCurrencies.length > 0 && !nextCurrencies.includes(def)) {
 			errors.defaultCurrency = `defaultCurrency ${def} must be one of enabledCurrencies: ${nextCurrencies.join(", ")}`;
+		}
+	}
+
+	if (typeof values.storefrontSkin === "string" && values.storefrontSkin !== "") {
+		const id = values.storefrontSkin;
+		if (context.skinExists && !context.skinExists(id)) {
+			errors.storefrontSkin = `storefrontSkin "${id}" is not a built-in or uploaded skin`;
 		}
 	}
 

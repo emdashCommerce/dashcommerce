@@ -1,0 +1,307 @@
+/**
+ * Skin routes (docs/specs/templates-and-skins.md §4).
+ *
+ *   GET  skins/css?id=<id>&v=<hash>   public: the skin's CSS as text/css
+ *   GET  admin/skins                  Editors: built-in + uploaded skins
+ *   POST admin/skins/upload           Admins: { manifest, css } JSON
+ *   POST admin/skins/upload-zip       Admins: a skin zip (raw bytes)
+ *   POST admin/skins/delete           Admins: { id } of an uploaded skin
+ *   POST admin/skins/activate         Admins: { id } ("" restores the default)
+ *
+ * Uploaded CSS is validated (validate.ts), parsed and re-serialised with
+ * postcss; only the re-serialised text is stored and served. It is only
+ * ever served from `skins/css` as a separate `text/css` response with
+ * `X-Content-Type-Options: nosniff`, never inlined into a page.
+ */
+
+import type { PluginContext, RouteContext } from "emdash";
+import {
+	ALLOW_SKIN_PREVIEW_SETTING,
+	DEFAULT_SKIN_VALUE,
+	SKIN_ID_PATTERN,
+	STOREFRONT_SKIN_SETTING,
+	skinCssHref,
+} from "../astro/skin-contract";
+import {
+	deleteUploadedSkin,
+	getSkinCss,
+	isBuiltinSkin,
+	listSkins,
+	saveUploadedSkin,
+	skinExists,
+	type StoredSkin,
+} from "../skins/store";
+import { MAX_BYTES, MAX_MANIFEST_BYTES, validateSkin } from "../skins/validate";
+import { MAX_ZIP_BYTES, readSkinZip } from "../skins/zip";
+import { EDITOR_ROUTE_PERMISSION } from "./route-permissions";
+
+function json(body: unknown, status = 200): Response {
+	return new Response(JSON.stringify(body), {
+		status,
+		headers: { "Content-Type": "application/json" },
+	});
+}
+
+function getCtx(routeCtx: RouteContext, _ctx?: PluginContext): PluginContext {
+	return (_ctx ?? (routeCtx as unknown as PluginContext)) as PluginContext;
+}
+
+/** EmDash's `Role.ADMIN`. */
+const EMDASH_ADMIN_ROLE = 50;
+
+function isAdmin(routeCtx: RouteContext): boolean {
+	const role = routeCtx.user?.role;
+	return typeof role === "number" && role >= EMDASH_ADMIN_ROLE;
+}
+
+function adminOnly(): Response {
+	return json(
+		{ error: { code: "ADMIN_ONLY", message: "Only an admin can change the store's skins." } },
+		403,
+	);
+}
+
+function byteLength(s: string): number {
+	return new TextEncoder().encode(s).length;
+}
+
+/** A year: the URL changes with the CSS hash, so a matching `v` never goes stale. */
+const IMMUTABLE_CACHE = "public, max-age=31536000, immutable";
+/** No or old `v`: cache briefly so a re-upload shows up soon. */
+const SHORT_CACHE = "public, max-age=60";
+
+function notFoundCss(): Response {
+	return new Response("/* skin not found */\n", {
+		status: 404,
+		headers: {
+			"Content-Type": "text/css; charset=utf-8",
+			"X-Content-Type-Options": "nosniff",
+			"Cache-Control": "no-store",
+		},
+	});
+}
+
+async function serveSkinCss(ctx: PluginContext, request: Request): Promise<Response> {
+	const url = new URL(request.url);
+	const id = url.searchParams.get("id") ?? "";
+	if (!SKIN_ID_PATTERN.test(id)) return notFoundCss();
+	const skin = await getSkinCss(ctx, id);
+	if (!skin) return notFoundCss();
+	const v = url.searchParams.get("v");
+	return new Response(skin.css, {
+		status: 200,
+		headers: {
+			"Content-Type": "text/css; charset=utf-8",
+			"X-Content-Type-Options": "nosniff",
+			"Cache-Control": v === skin.hash ? IMMUTABLE_CACHE : SHORT_CACHE,
+			ETag: `"${skin.hash}"`,
+		},
+	});
+}
+
+async function storeValidatedSkin(
+	routeCtx: RouteContext,
+	ctx: PluginContext,
+	input: { manifest: unknown; css: unknown },
+): Promise<Response> {
+	const result = await validateSkin(input);
+	if (!result.ok || !result.manifest || result.css === null || !result.hash) {
+		return json(
+			{
+				error: "This skin can't be used. Fix the errors below and upload it again.",
+				errors: result.errors,
+				warnings: result.warnings,
+			},
+			422,
+		);
+	}
+	const id = result.manifest.id;
+	if (id === DEFAULT_SKIN_VALUE || isBuiltinSkin(id)) {
+		return json(
+			{
+				error: `"${id}" is the id of a built-in skin. Give the uploaded skin its own id.`,
+				errors: [`manifest: id "${id}" is reserved`],
+				warnings: result.warnings,
+			},
+			422,
+		);
+	}
+	const replaced = await skinExists(ctx, id);
+	const user = routeCtx.user as { email?: string; id?: string } | undefined;
+	const uploadedBy = user?.email || user?.id;
+	const record: StoredSkin = {
+		id,
+		manifest: result.manifest,
+		css: result.css,
+		hash: result.hash,
+		size: result.size ?? byteLength(result.css),
+		uploadedAt: new Date().toISOString(),
+		...(uploadedBy ? { uploadedBy } : {}),
+	};
+	await saveUploadedSkin(ctx, record);
+	ctx.log.info("Skin uploaded", { id, hash: record.hash, replaced });
+	return json({
+		ok: true,
+		replaced,
+		warnings: result.warnings,
+		skin: {
+			id,
+			source: "uploaded",
+			manifest: record.manifest,
+			hash: record.hash,
+			size: record.size,
+			uploadedAt: record.uploadedAt,
+		},
+	});
+}
+
+function readId(input: unknown): string | null {
+	const id = (input as { id?: unknown } | null | undefined)?.id;
+	return typeof id === "string" ? id.trim() : null;
+}
+
+export const skinsRoutes = {
+	"skins/css": {
+		public: true,
+		handler: async (routeCtx: RouteContext, _c?: PluginContext) =>
+			serveSkinCss(getCtx(routeCtx, _c), routeCtx.request),
+	},
+
+	"admin/skins": {
+		permission: EDITOR_ROUTE_PERMISSION,
+		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
+			const ctx = getCtx(routeCtx, _c);
+			const active = (await ctx.kv.get<string>(`settings:${STOREFRONT_SKIN_SETTING}`)) ?? "";
+			const allowPreview =
+				(await ctx.kv.get<boolean>(`settings:${ALLOW_SKIN_PREVIEW_SETTING}`)) === true;
+			const skins = (await listSkins(ctx)).map((s) => ({
+				...s,
+				active: s.id === active,
+				cssHref: skinCssHref(s.id, s.hash),
+			}));
+			return json({
+				skins,
+				activeSkin: skins.some((s) => s.active) ? active : "",
+				allowSkinPreview: allowPreview,
+				canManage: isAdmin(routeCtx),
+				limits: { cssBytes: MAX_BYTES, manifestBytes: MAX_MANIFEST_BYTES, zipBytes: MAX_ZIP_BYTES },
+			});
+		},
+	},
+
+	"admin/skins/upload": {
+		methods: ["POST"],
+		request: { body: "json", maxBytes: 256 * 1024 },
+		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
+			if (!isAdmin(routeCtx)) return adminOnly();
+			const ctx = getCtx(routeCtx, _c);
+			const body = (routeCtx.input ?? {}) as { manifest?: unknown; css?: unknown };
+			let manifest = body.manifest;
+			if (typeof manifest === "string") {
+				if (byteLength(manifest) > MAX_MANIFEST_BYTES) {
+					return json(
+						{ error: "The manifest is over 16 KB.", errors: ["manifest is over 16 KB"] },
+						413,
+					);
+				}
+				try {
+					manifest = JSON.parse(manifest);
+				} catch (err) {
+					const reason = err instanceof Error ? err.message : String(err);
+					return json(
+						{
+							error: "dashcommerce-skin.json is not valid JSON.",
+							errors: [`manifest is not valid JSON: ${reason}`],
+						},
+						422,
+					);
+				}
+			} else if (
+				manifest !== undefined &&
+				byteLength(JSON.stringify(manifest)) > MAX_MANIFEST_BYTES
+			) {
+				return json(
+					{ error: "The manifest is over 16 KB.", errors: ["manifest is over 16 KB"] },
+					413,
+				);
+			}
+			if (manifest === undefined) {
+				return json({ error: "Send the skin's manifest.", errors: ["manifest is missing"] }, 400);
+			}
+			if (typeof body.css !== "string") {
+				return json({ error: "Send the skin's CSS.", errors: ["css is missing"] }, 400);
+			}
+			if (byteLength(body.css) > MAX_BYTES) {
+				const kb = (byteLength(body.css) / 1024).toFixed(1);
+				return json(
+					{ error: "The CSS is too large.", errors: [`CSS is ${kb} KB (limit 40 KB)`] },
+					413,
+				);
+			}
+			return storeValidatedSkin(routeCtx, ctx, { manifest, css: body.css });
+		},
+	},
+
+	"admin/skins/upload-zip": {
+		methods: ["POST"],
+		request: { body: "bytes", maxBytes: MAX_ZIP_BYTES },
+		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
+			if (!isAdmin(routeCtx)) return adminOnly();
+			const ctx = getCtx(routeCtx, _c);
+			let bytes: Uint8Array | null = routeCtx.input instanceof Uint8Array ? routeCtx.input : null;
+			if (!bytes) {
+				// EmDash without declared request bodies: read the raw body ourselves.
+				try {
+					bytes = new Uint8Array(await routeCtx.request.clone().arrayBuffer());
+				} catch {
+					bytes = null;
+				}
+			}
+			if (!bytes || bytes.byteLength === 0) {
+				return json({ error: "Send the skin as a .zip file.", errors: ["empty upload"] }, 400);
+			}
+			const read = readSkinZip(bytes);
+			if ("errors" in read) {
+				return json(
+					{ error: "This zip can't be used as a skin.", errors: read.errors, warnings: [] },
+					422,
+				);
+			}
+			return storeValidatedSkin(routeCtx, ctx, read);
+		},
+	},
+
+	"admin/skins/delete": {
+		methods: ["POST"],
+		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
+			if (!isAdmin(routeCtx)) return adminOnly();
+			const ctx = getCtx(routeCtx, _c);
+			const id = readId(routeCtx.input);
+			if (!id || !SKIN_ID_PATTERN.test(id)) return json({ error: "Unknown skin." }, 404);
+			if (isBuiltinSkin(id)) {
+				return json({ error: "Built-in skins can't be deleted." }, 400);
+			}
+			const res = await deleteUploadedSkin(ctx, id);
+			if (!res.deleted) return json({ error: "Unknown skin." }, 404);
+			ctx.log.info("Skin deleted", { id, wasActive: res.wasActive });
+			return json({ ok: true, wasActive: res.wasActive });
+		},
+	},
+
+	"admin/skins/activate": {
+		methods: ["POST"],
+		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
+			if (!isAdmin(routeCtx)) return adminOnly();
+			const ctx = getCtx(routeCtx, _c);
+			const raw = readId(routeCtx.input);
+			if (raw === null) return json({ error: "Send the skin id to activate." }, 400);
+			const id = raw === DEFAULT_SKIN_VALUE ? "" : raw;
+			if (id !== "" && !(SKIN_ID_PATTERN.test(id) && (await skinExists(ctx, id)))) {
+				return json({ error: `There is no skin "${raw}".` }, 404);
+			}
+			await ctx.kv.set(`settings:${STOREFRONT_SKIN_SETTING}`, id);
+			ctx.log.info("Storefront skin changed", { id: id || "default" });
+			return json({ ok: true, activeSkin: id });
+		},
+	},
+};

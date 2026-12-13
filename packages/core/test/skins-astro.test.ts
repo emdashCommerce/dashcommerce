@@ -1,0 +1,158 @@
+/**
+ * getActiveSkin(): the store's skin setting, and the `?skin=` preview rules
+ * of spec §4.3 (admins, or everyone when allowSkinPreview is on; dc_skin
+ * cookie; ?skin=default clears it).
+ */
+
+import { describe, expect, it } from "bun:test";
+import {
+	SKIN_PREVIEW_COOKIE,
+	getActiveSkin,
+	hasSkinPreviewParam,
+	withoutSkinParam,
+} from "../src/astro/skins";
+import { BUILTIN_SKINS } from "../src/astro/skins-builtin.generated";
+
+function jar(initial: Record<string, string> = {}) {
+	const values = new Map(Object.entries(initial));
+	const ops: string[] = [];
+	return {
+		ops,
+		values,
+		get: (name: string) => (values.has(name) ? { value: values.get(name) as string } : undefined),
+		set: (name: string, value: string) => {
+			values.set(name, value);
+			ops.push(`set ${name}=${value}`);
+		},
+		delete: (name: string) => {
+			values.delete(name);
+			ops.push(`delete ${name}`);
+		},
+	};
+}
+
+function settings(values: Record<string, unknown>) {
+	return async (key: string) => values[key];
+}
+
+const precision = BUILTIN_SKINS.find((s) => s.manifest.id === "precision");
+const ADMIN_LOCALS = { user: { role: 50 } };
+
+describe("getActiveSkin", () => {
+	it("returns null when no skin is set", async () => {
+		const skin = await getActiveSkin(
+			{ url: new URL("https://s.example/"), cookies: jar() },
+			settings({}),
+		);
+		expect(skin).toBeNull();
+	});
+
+	it("returns the stored built-in skin with its CSS and font links", async () => {
+		const skin = await getActiveSkin(
+			{ url: new URL("https://s.example/shop"), cookies: jar() },
+			settings({ storefrontSkin: "precision" }),
+		);
+		expect(skin).toEqual({
+			id: "precision",
+			colorScheme: "dark",
+			cssHref: `/_emdash/api/plugins/dashcommerce/skins/css?id=precision&v=${precision?.hash}`,
+			fontsHref: `https://fonts.googleapis.com/css2?${precision?.manifest.fonts}&display=swap`,
+			preview: false,
+		});
+	});
+
+	it("resolves uploaded skins through the index and ignores bad index entries", async () => {
+		const index = {
+			mine: { colorScheme: "light", hash: "0123456789abcdef" },
+			broken: { colorScheme: "light", hash: '"><script>' },
+		};
+		const mine = await getActiveSkin(
+			{ url: new URL("https://s.example/"), cookies: jar() },
+			settings({ storefrontSkin: "mine", uploadedSkinsIndex: index }),
+		);
+		expect(mine?.cssHref).toBe(
+			"/_emdash/api/plugins/dashcommerce/skins/css?id=mine&v=0123456789abcdef",
+		);
+		expect(mine?.fontsHref).toBeNull();
+		const broken = await getActiveSkin(
+			{ url: new URL("https://s.example/"), cookies: jar() },
+			settings({ storefrontSkin: "broken", uploadedSkinsIndex: index }),
+		);
+		expect(broken).toBeNull();
+	});
+
+	it("ignores ?skin= for anonymous visitors when preview is off", async () => {
+		const cookies = jar();
+		const skin = await getActiveSkin(
+			{ url: new URL("https://s.example/?skin=bold"), cookies },
+			settings({ storefrontSkin: "calm" }),
+		);
+		expect(skin?.id).toBe("calm");
+		expect(skin?.preview).toBe(false);
+		expect(cookies.ops).toEqual([]);
+	});
+
+	it("honours ?skin= for admins and keeps it in the dc_skin cookie", async () => {
+		const cookies = jar();
+		const skin = await getActiveSkin(
+			{ url: new URL("https://s.example/?skin=bold"), cookies, locals: ADMIN_LOCALS },
+			settings({ storefrontSkin: "calm" }),
+		);
+		expect(skin?.id).toBe("bold");
+		expect(skin?.preview).toBe(true);
+		expect(cookies.ops).toEqual([`set ${SKIN_PREVIEW_COOKIE}=bold`]);
+	});
+
+	it("honours ?skin= and the cookie for anyone when allowSkinPreview is on", async () => {
+		const on = settings({ storefrontSkin: "", allowSkinPreview: true });
+		const viaParam = await getActiveSkin(
+			{ url: new URL("https://s.example/?skin=precision"), cookies: jar() },
+			on,
+		);
+		expect(viaParam?.id).toBe("precision");
+		const viaCookie = await getActiveSkin(
+			{ url: new URL("https://s.example/shop"), cookies: jar({ dc_skin: "bold" }) },
+			on,
+		);
+		expect(viaCookie?.id).toBe("bold");
+		expect(viaCookie?.preview).toBe(true);
+	});
+
+	it("?skin=default clears the cookie and shows the template default", async () => {
+		const cookies = jar({ dc_skin: "bold" });
+		const skin = await getActiveSkin(
+			{ url: new URL("https://s.example/?skin=default"), cookies },
+			settings({ storefrontSkin: "calm", allowSkinPreview: true }),
+		);
+		expect(skin).toBeNull();
+		expect(cookies.ops).toEqual([`delete ${SKIN_PREVIEW_COOKIE}`]);
+	});
+
+	it("falls back to the stored skin for an unknown preview id", async () => {
+		const skin = await getActiveSkin(
+			{ url: new URL("https://s.example/?skin=nope"), cookies: jar(), locals: ADMIN_LOCALS },
+			settings({ storefrontSkin: "calm" }),
+		);
+		expect(skin?.id).toBe("calm");
+	});
+
+	it("ignores ids that are not skin ids", async () => {
+		const skin = await getActiveSkin(
+			{ url: new URL('https://s.example/?skin="><x'), cookies: jar(), locals: ADMIN_LOCALS },
+			settings({ storefrontSkin: "../x" }),
+		);
+		expect(skin).toBeNull();
+	});
+});
+
+describe("canonical helpers", () => {
+	it("drops only the skin parameter", () => {
+		expect(withoutSkinParam("https://s.example/shop?skin=bold&page=2")).toBe(
+			"https://s.example/shop?page=2",
+		);
+		expect(withoutSkinParam(new URL("https://s.example/?skin=bold"))).toBe("https://s.example/");
+		expect(withoutSkinParam("https://s.example/a?b=1")).toBe("https://s.example/a?b=1");
+		expect(hasSkinPreviewParam(new URL("https://s.example/?skin=x"))).toBe(true);
+		expect(hasSkinPreviewParam(new URL("https://s.example/"))).toBe(false);
+	});
+});
