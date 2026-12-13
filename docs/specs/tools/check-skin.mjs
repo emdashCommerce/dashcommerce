@@ -636,6 +636,17 @@ export function resolveCssPath(dir, cssField) {
 	return { path: resolved };
 }
 
+// Media the merchant chose for a hero slide (its background image, video or embed, and the same
+// media in the side-by-side panel). A skin may restyle it but never hide it: hiding it overrides
+// the merchant's own content. The slide's Layout field decides full width vs side by side.
+export const MERCHANT_CONTENT_CLASSES = new Set([
+	"hero-bg-media",
+	"hero-bg-img",
+	"hero-bg-video",
+	"hero-bg-iframe",
+	"hero-visual-photo",
+]);
+
 // Class names used by core's storefront components and islands: a skin may restyle them but not hide or reorder them.
 export function coreClasses(root = repo) {
 	const roots = ["packages/core/src/astro/components", "packages/core/src/astro/islands"].map((p) =>
@@ -714,7 +725,8 @@ export function checkSkin(dir, core = coreClasses()) {
 				if (isHidingDecl(d)) {
 					const classes = [...s.matchAll(/\.([a-z][a-z0-9_-]+)/gi)].map((x) => x[1]);
 					const hitsCore = classes.filter((c) => core.has(c));
-					const key = hitsCore.length ? "core" : "template";
+					const hitsContent = classes.filter((c) => MERCHANT_CONTENT_CLASSES.has(c));
+					const key = hitsCore.length ? "core" : hitsContent.length ? "content" : "template";
 					const list = hidden.get(key) || [];
 					list.push(`${s.slice(0, 70)} { ${d.slice(0, 40)} }`);
 					hidden.set(key, list);
@@ -728,6 +740,8 @@ export function checkSkin(dir, core = coreClasses()) {
 		if (missing.length) errors.push(`required tokens not set on ${scope}: ${missing.join(" ")}`);
 	}
 	for (const h of hidden.get("core") || []) errors.push(`hides or reorders a core component: ${h}`);
+	for (const h of hidden.get("content") || [])
+		errors.push(`hides the merchant's hero media (style it, don't hide it): ${h}`);
 	const tpl = hidden.get("template") || [];
 	if (tpl.length)
 		warnings.push(`hides or reorders ${tpl.length} template (non-core) element(s), e.g. ${tpl[0]}`);
