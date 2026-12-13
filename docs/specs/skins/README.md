@@ -31,10 +31,11 @@ Each folder has `dashcommerce-skin.json` (validates against `../schemas/dashcomm
 | 4 | 40–56 `!important` declarations per skin, mostly to beat inline styles and Astro-scoped rules in the starter. | Allowed for v1 (warning). Moving the starter onto tokens (and dropping inline background styles) should remove most of them. |
 | 5 | Placeholder product art (`.tpl-art`) is markup the demo added to the starter, hidden by an unscoped `.tpl-art { display: none }`. A skin can't add markup. | Art stays a template feature: the starter gets the `ProductArt` component and the default-hidden rule; skins only style it. The unscoped rule was dropped from the skins. |
 | 6 | The starter's hero slider keeps auto-advancing with `prefers-reduced-motion: reduce`. | Starter fix, separate from skins (spec §1.4 already requires it). |
+| 7 | The demo's skins hid the slide's background image or video (`.hero-bg-media`) and forced every slide side by side. On a real store that throws away the merchant's hero photo or video. The checker missed it because it treated the media as a template decoration. | Hero slides get a **Layout** field (Auto, Full width, Side by side) in the starter; the skins style both layouts (full width puts the copy on a card in the skin's style over the merchant's media); the checker rejects hiding hero media (`MERCHANT_CONTENT_CLASSES`). |
 
 ## Before the loader
 
-- Apply finding 2 and 5 to the starter (`html:not([data-skin])` for default-only rules, `ProductArt` and its hidden-by-default rule).
+- Findings 2, 5, 6 and the starter half of 7 are in the starter (`ProductArt`, the reduced-motion slider and the hero **Layout** field, which replaces the `html:not([data-skin])` hero rules).
 - Decide where the active skin is stored (`storefront.skin` setting vs a stored record) and how skins are delivered (see the open questions in the spec and the note on uploads below).
 
 ## Note on delivery

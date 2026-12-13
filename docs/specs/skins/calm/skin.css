@@ -178,19 +178,15 @@ html[data-skin="calm"] .hero-slide {
 	background: var(--hero-bg) !important;
 	padding: clamp(2.5rem, 6vw, 5rem) 0 clamp(4rem, 7vw, 6rem);
 }
-html[data-skin="calm"] :is(.hero-bg-media, .hero-bg-overlay, .hero-accent-bar, .hero-progress) {
+/* The slide's background media and overlay are the merchant's: never hidden. Only decorations go. */
+html[data-skin="calm"] :is(.hero-accent-bar, .hero-progress) {
 	display: none;
 }
-html[data-skin="calm"] .hero-slide-inner,
-html[data-skin="calm"] .hero-slide.hero-bg-image .hero-slide-inner,
-html[data-skin="calm"] .hero-slide.hero-bg-video .hero-slide-inner {
+/* Side by side (the slide's Layout field): text left, the slide's media or the featured product right. */
+html[data-skin="calm"] .hero-layout-split .hero-slide-inner {
 	grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
 	gap: clamp(2rem, 5vw, 4.5rem);
 	padding-top: 0;
-}
-html[data-skin="calm"] .hero-slide.hero-bg-image .hero-visual,
-html[data-skin="calm"] .hero-slide.hero-bg-video .hero-visual {
-	display: flex;
 }
 html[data-skin="calm"] .hero-visual-inner {
 	position: relative;
@@ -244,20 +240,40 @@ html[data-skin="calm"] .hero-controls {
 html[data-skin="calm"] .hero-headline {
 	white-space: pre-line;
 }
+/* Full width (the slide's Layout field): the merchant's image or video fills the slide and the
+   copy sits on a card in this skin's style, so it reads over any photo. */
+html[data-skin="calm"] .hero-layout-full .hero-slide-inner {
+	grid-template-columns: minmax(0, 1fr);
+}
+html[data-skin="calm"] .hero-layout-full:has(.hero-bg-media) {
+	display: flex;
+	align-items: center;
+	min-height: clamp(30rem, 72vh, 44rem);
+}
+html[data-skin="calm"] .hero-layout-full:has(.hero-bg-media) .hero-slide-inner {
+	width: 100%;
+}
+html[data-skin="calm"] .hero-layout-full:has(.hero-bg-media) .hero-copy {
+	max-width: 34rem;
+	background: var(--bg);
+	color: var(--text);
+	border-radius: var(--radius-xl);
+	padding: clamp(1.5rem, 3vw, 2.5rem);
+	box-shadow: 0 24px 60px -28px rgba(0, 0, 0, 0.45);
+}
 @media (max-width: 900px) {
 	html[data-skin="calm"] .hero-slide-inner.container {
 		padding: 0 max(16px, 1.25rem);
 		gap: 2rem;
 	}
-	html[data-skin="calm"] .hero-slide-inner,
-	html[data-skin="calm"] .hero-slide.hero-bg-image .hero-slide-inner,
-	html[data-skin="calm"] .hero-slide.hero-bg-video .hero-slide-inner {
+	html[data-skin="calm"] .hero-layout-split .hero-slide-inner {
 		grid-template-columns: minmax(0, 1fr);
 	}
-	html[data-skin="calm"] .hero-slide .hero-visual,
-	html[data-skin="calm"] .hero-slide.hero-bg-image .hero-visual,
-	html[data-skin="calm"] .hero-slide.hero-bg-video .hero-visual {
+	html[data-skin="calm"] .hero-layout-split .hero-visual {
 		display: flex;
+	}
+	html[data-skin="calm"] .hero-layout-full:has(.hero-bg-media) {
+		min-height: clamp(26rem, 80vh, 34rem);
 	}
 	html[data-skin="calm"] .hero-visual-inner {
 		aspect-ratio: 4 / 3;

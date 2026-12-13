@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import {
 	FONTS_PATTERN,
 	FONTS_PATTERN_SOURCE,
+	MERCHANT_CONTENT_CLASSES,
 	REQUIRED_TOKENS,
 	checkSkin,
 	coreClasses,
@@ -331,5 +332,32 @@ describe("walk()", () => {
 		const r = walk('a[x="oops{color:red}');
 		expect(Date.now() - start).toBeLessThan(500);
 		expect(r.errors).toContain("unterminated string");
+	});
+});
+
+describe("merchant hero media", () => {
+	for (const cls of MERCHANT_CONTENT_CLASSES) {
+		it(`rejects hiding .${cls}`, () => {
+			const dir = writeSkin({
+				css: `${tokenBlock("fixture")}html[data-skin="fixture"] .hero-slide .${cls}{display:none}`,
+			});
+			expect(checkSkin(dir, core).errors.some((e) => /merchant's hero media/.test(e))).toBe(true);
+		});
+	}
+
+	it("allows restyling the media", () => {
+		const dir = writeSkin({
+			css: `${tokenBlock("fixture")}html[data-skin="fixture"] .hero-visual-photo{border-radius:12px;object-fit:cover}`,
+		});
+		expect(checkSkin(dir, core).errors).toEqual([]);
+	});
+
+	it("still only warns for template decorations", () => {
+		const dir = writeSkin({
+			css: `${tokenBlock("fixture")}html[data-skin="fixture"] .hero-accent-bar{display:none}`,
+		});
+		const r = checkSkin(dir, core);
+		expect(r.errors).toEqual([]);
+		expect(r.warnings.some((w) => /template/.test(w))).toBe(true);
 	});
 });
