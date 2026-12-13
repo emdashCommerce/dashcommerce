@@ -353,6 +353,9 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
     font-family: var(--font-sans); font-size: .9rem;
     transition: border-color .2s, box-shadow .2s;
   }
+  /* Fill the column, and let it shrink below the fields' default width on narrow phones. */
+  .co-label input,
+  .co-label select { inline-size: 100%; min-inline-size: 0; box-sizing: border-box; }
   .co-label select { min-block-size: 2.6rem; }
   .co-label input::placeholder { color: var(--text-subtle); }
   .co-label input:focus,

@@ -255,6 +255,9 @@ const payHint = hasProviderChoice
     font-family: var(--font-sans); font-size: .9rem;
     transition: border-color .2s, box-shadow .2s;
   }
+  /* Fill the column, and let it shrink below the fields' default width on narrow phones. */
+  .hc-label input,
+  .hc-label select { inline-size: 100%; min-inline-size: 0; box-sizing: border-box; }
   .hc-label select { min-block-size: 2.6rem; }
   .hc-label input:focus,
   .hc-label select:focus {
