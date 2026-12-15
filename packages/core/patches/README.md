@@ -16,6 +16,7 @@ Patches are version-exact (Bun `patchedDependencies` keys include the resolved v
 | 1.6.0 | `patches/emdash@1.6.0.patch` |
 | 1.7.0 | `patches/emdash@1.7.0.patch` |
 | 1.7.1 | `patches/emdash@1.7.1.patch` |
+| 1.8.0 | `patches/emdash@1.8.0.patch` |
 
 Patches target hashed dist filenames, so they only apply to that exact version. Every EmDash release renames these chunks, patch releases included (1.3.0 to 1.3.1 renamed `routes-*` and `http-route-dispatch-*`), so `emdash@1.3.2` will not pick up the 1.3.1 patch. When the installed EmDash is in the supported range but has no shipped patch, DashCommerce prints a loud warning in the dev/build terminal (from `dashcommerce()` in `astro.config`) and again at plugin init.
 
@@ -34,8 +35,8 @@ DashCommerce requires one EmDash fix for most routes, and optionally a legacy bo
 ### 1b. Request Body Cloning (`request.clone().json()`) — legacy hosts only
 
 If an older DashCommerce build has not yet declared the webhook body, EmDash's default JSON parse
-consumes the stream and breaks `request.clone().text()`. The patch changes `request.json()` to
-`request.clone().json()` so undeclared routes can still verify signatures.
+consumes the stream and breaks `request.clone().text()`. The patch preserves the original request body by parsing a clone. EmDash 1.8 uses
+`readRequestText(request.clone(), ...)` so its request-size limit remains enforced.
 
 On 0.37 this lives in a hashed `dist/menus-*.mjs` chunk. On 1.1 through 1.7.x it lives in `dist/routes-*.mjs` (the hash changes per version).
 
@@ -74,7 +75,8 @@ This lives in hashed `dist/context-*.mjs` and in `src/database/repositories/plug
     "emdash@1.5.0": "patches/emdash@1.5.0.patch",
     "emdash@1.6.0": "patches/emdash@1.6.0.patch",
     "emdash@1.7.0": "patches/emdash@1.7.0.patch",
-    "emdash@1.7.1": "patches/emdash@1.7.1.patch"
+    "emdash@1.7.1": "patches/emdash@1.7.1.patch",
+    "emdash@1.8.0": "patches/emdash@1.8.0.patch"
   }
 }
 
@@ -98,7 +100,8 @@ bun install
       "emdash@1.5.0": "patches/emdash@1.5.0.patch",
       "emdash@1.6.0": "patches/emdash@1.6.0.patch",
       "emdash@1.7.0": "patches/emdash@1.7.0.patch",
-      "emdash@1.7.1": "patches/emdash@1.7.1.patch"
+      "emdash@1.7.1": "patches/emdash@1.7.1.patch",
+    "emdash@1.8.0": "patches/emdash@1.8.0.patch"
     }
   }
 }
@@ -130,7 +133,7 @@ cp node_modules/@dashcommerce/core/patches/emdash@1.4.0.patch patches/
 cp node_modules/@dashcommerce/core/patches/emdash@1.5.0.patch patches/
 cp node_modules/@dashcommerce/core/patches/emdash@1.6.0.patch patches/
 cp node_modules/@dashcommerce/core/patches/emdash@1.7.0.patch patches/
-cp node_modules/@dashcommerce/core/patches/emdash@1.7.1.patch patches/
+cp node_modules/@dashcommerce/core/patches/emdash@1.8.0.patch patches/
 
 # Run:
 npm install

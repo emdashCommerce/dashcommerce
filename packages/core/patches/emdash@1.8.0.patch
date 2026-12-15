@@ -1,0 +1,145 @@
+diff --git a/dist/context-CCdOquOm.mjs b/dist/context-CCdOquOm.mjs
+index 9eae82d..b740f33 100644
+--- a/dist/context-CCdOquOm.mjs
++++ b/dist/context-CCdOquOm.mjs
+@@ -419,7 +419,7 @@ var PluginStorageRepository = class PluginStorageRepository {
+ 	async get(id) {
+ 		const row = await this.db.selectFrom("_plugin_storage").select("data").where("plugin_id", "=", this.pluginId).where("collection", "=", this.collection).where("id", "=", id).executeTakeFirst();
+ 		if (!row) return null;
+-		return JSON.parse(row.data);
++		return typeof row.data === "string" ? JSON.parse(row.data) : row.data;
+ 	}
+ 	/**
+ 	* Store a document
+@@ -458,7 +458,7 @@ var PluginStorageRepository = class PluginStorageRepository {
+ 		const row = await this.db.selectFrom("_plugin_storage").select(["data", "revision"]).where("plugin_id", "=", this.pluginId).where("collection", "=", this.collection).where("id", "=", id).executeTakeFirst();
+ 		if (!row) return null;
+ 		return {
+-			value: JSON.parse(row.data),
++			value: typeof row.data === "string" ? JSON.parse(row.data) : row.data,
+ 			revision: row.revision
+ 		};
+ 	}
+@@ -515,7 +515,7 @@ var PluginStorageRepository = class PluginStorageRepository {
+ 		const result = /* @__PURE__ */ new Map();
+ 		for (const batch of chunks(ids, SQL_BATCH_SIZE)) {
+ 			const rows = await this.db.selectFrom("_plugin_storage").select(["id", "data"]).where("plugin_id", "=", this.pluginId).where("collection", "=", this.collection).where("id", "in", batch).execute();
+-			for (const row of rows) result.set(row.id, JSON.parse(row.data));
++			for (const row of rows) result.set(row.id, typeof row.data === "string" ? JSON.parse(row.data) : row.data);
+ 		}
+ 		return result;
+ 	}
+@@ -602,7 +602,7 @@ var PluginStorageRepository = class PluginStorageRepository {
+ 		const hasMore = rows.length > limit;
+ 		const items = rows.slice(0, limit).map((row) => ({
+ 			id: row.id,
+-			data: JSON.parse(row.data)
++			data: typeof row.data === "string" ? JSON.parse(row.data) : row.data
+ 		}));
+ 		let nextCursor;
+ 		if (hasMore) {
+@@ -610,7 +610,7 @@ var PluginStorageRepository = class PluginStorageRepository {
+ 			if (lastItem) {
+ 				let sortValues;
+ 				if (orderEntries.length > 0) {
+-					const candidate = sortBoundaries(JSON.parse(lastItem.data), orderEntries.map(([field]) => field));
++					const candidate = sortBoundaries(typeof lastItem.data === "string" ? JSON.parse(lastItem.data) : lastItem.data, orderEntries.map(([field]) => field));
+ 					if (candidate.every(isScalarSortBoundary)) sortValues = candidate;
+ 				}
+ 				nextCursor = encodeCursor(lastItem.created_at, lastItem.id, sortValues);
+@@ -657,7 +657,7 @@ var PluginStorageRepository = class PluginStorageRepository {
+ 		if (!row) return { applied: false };
+ 		return {
+ 			applied: true,
+-			data: JSON.parse(row.data)
++			data: typeof row.data === "string" ? JSON.parse(row.data) : row.data
+ 		};
+ 	}
+ };
+diff --git a/dist/http-route-dispatch-D8USuaLi.mjs b/dist/http-route-dispatch-D8USuaLi.mjs
+index 02c6e6f..3c67768 100644
+--- a/dist/http-route-dispatch-D8USuaLi.mjs
++++ b/dist/http-route-dispatch-D8USuaLi.mjs
+@@ -187,6 +187,11 @@ async function dispatchPluginApiRequest({ runtime, pluginId, path, request, user
+ 		const details = code !== "INTERNAL_ERROR" && result.error && "details" in result.error ? result.error.details : void 0;
+ 		return apiError(code, message, status, isRecord(details) ? details : void 0);
+ 	}
++	// DashCommerce patch: let plugin route handlers return a raw Response
++	// (cookies, redirects, webhook 200s). apiSuccess would serialize it to {}.
++	// Official response: "raw" also strips Set-Cookie via the wire allowlist.
++	// Duck-type: `instanceof Response` fails across realms.
++	if (result.data && typeof result.data === "object" && typeof result.data.status === "number" && typeof result.data.clone === "function" && typeof result.data.headers?.get === "function") return result.data;
+ 	let response;
+ 	if (routeMeta.response === "raw") try {
+ 		response = pluginRouteResponseFromWire(await pluginRouteResponseToWire(result.data, routeMeta.public ? {
+diff --git a/dist/routes-B8AtRBFF.mjs b/dist/routes-B8AtRBFF.mjs
+index 0c1e79b..0e4eaf4 100644
+--- a/dist/routes-B8AtRBFF.mjs
++++ b/dist/routes-B8AtRBFF.mjs
+@@ -87,7 +87,7 @@ async function parseRouteInput(request, declaration) {
+ 	if (BODY_METHODS.has(request.method.toUpperCase())) {
+ 		let text;
+ 		try {
+-			text = await readRequestText(request, UNDECLARED_PLUGIN_ROUTE_BODY_BYTES);
++			text = await readRequestText(request.clone(), UNDECLARED_PLUGIN_ROUTE_BODY_BYTES);
+ 		} catch (error) {
+ 			if (error instanceof BodyTooLargeError) throw new PluginRouteRequestError(`Plugin route request body exceeds ${UNDECLARED_PLUGIN_ROUTE_BODY_BYTES} bytes`, 413);
+ 			return;
+diff --git a/src/database/repositories/plugin-storage.ts b/src/database/repositories/plugin-storage.ts
+index 2a81460..edea0c0 100644
+--- a/src/database/repositories/plugin-storage.ts
++++ b/src/database/repositories/plugin-storage.ts
+@@ -194,7 +194,7 @@ export class PluginStorageRepository<T = unknown> implements StorageCollection<T
+ 
+ 		if (!row) return null;
+ 		// eslint-disable-next-line typescript/no-unsafe-type-assertion -- JSON.parse returns any; generic callers provide T
+-		return JSON.parse(row.data) as T;
++		return (typeof row.data === "string" ? JSON.parse(row.data) : row.data) as T;
+ 	}
+ 
+ 	/**
+@@ -243,7 +243,7 @@ export class PluginStorageRepository<T = unknown> implements StorageCollection<T
+ 			.where("id", "=", id)
+ 			.executeTakeFirst();
+ 		if (!row) return null;
+-		return { value: JSON.parse(row.data), revision: row.revision };
++		return { value: typeof row.data === "string" ? JSON.parse(row.data) : row.data, revision: row.revision };
+ 	}
+ 
+ 	async compareAndSet(
+@@ -345,7 +345,7 @@ export class PluginStorageRepository<T = unknown> implements StorageCollection<T
+ 
+ 			for (const row of rows) {
+ 				// eslint-disable-next-line typescript/no-unsafe-type-assertion -- JSON.parse returns any; generic callers provide T
+-				result.set(row.id, JSON.parse(row.data) as T);
++				result.set(row.id, (typeof row.data === "string" ? JSON.parse(row.data) : row.data) as T);
+ 			}
+ 		}
+ 		return result;
+@@ -528,7 +528,7 @@ export class PluginStorageRepository<T = unknown> implements StorageCollection<T
+ 		const items = rows.slice(0, limit).map((row) => ({
+ 			id: row.id,
+ 			// eslint-disable-next-line typescript/no-unsafe-type-assertion -- JSON.parse returns any; generic callers provide T
+-			data: JSON.parse(row.data) as T,
++			data: (typeof row.data === "string" ? JSON.parse(row.data) : row.data) as T,
+ 		}));
+ 
+ 		// Generate cursor for next page if there are more results
+@@ -538,7 +538,7 @@ export class PluginStorageRepository<T = unknown> implements StorageCollection<T
+ 			if (lastItem) {
+ 				let sortValues: SortFieldBoundary[] | undefined;
+ 				if (orderEntries.length > 0) {
+-					const parsed: unknown = JSON.parse(lastItem.data);
++					const parsed: unknown = typeof lastItem.data === "string" ? JSON.parse(lastItem.data) : lastItem.data;
+ 					const candidate = sortBoundaries(
+ 						parsed,
+ 						orderEntries.map(([field]) => field),
+@@ -626,7 +626,7 @@ export class PluginStorageRepository<T = unknown> implements StorageCollection<T
+ 		}
+ 		if (!row) return { applied: false };
+ 		// eslint-disable-next-line typescript/no-unsafe-type-assertion -- JSON.parse returns any; generic callers provide T
+-		const data = JSON.parse(row.data) as T;
++		const data = (typeof row.data === "string" ? JSON.parse(row.data) : row.data) as T;
+ 		return { applied: true, data };
+ 	}
+ }
