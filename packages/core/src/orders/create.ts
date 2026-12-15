@@ -373,6 +373,7 @@ export async function createOrderFromPaymentIntent(
 		shippingTotal: cart.shippingTotal,
 		taxTotal: cart.taxTotal,
 		total: cart.total,
+		...(cart.inclusiveTax ? { inclusiveTax: cart.inclusiveTax } : {}),
 		paidTotal: money(cart.currency, paidMinor),
 		refundedTotal: zero(cart.currency),
 		taxLines: cart.taxLines,

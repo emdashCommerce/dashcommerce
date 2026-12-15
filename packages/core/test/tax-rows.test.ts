@@ -50,6 +50,12 @@ describe("taxRows", () => {
 		expect(taxRows(undefined, kes(500))).toEqual([{ label: "Tax", amount: kes(500) }]);
 		expect(taxRows([], kes(0))).toEqual([]);
 	});
+
+	it("marks inclusive tax as already included in the total", () => {
+		expect(taxRows([{ label: "VAT", amount: kes(13636), rate: 10 }], kes(13636), true)).toEqual([
+			{ label: "VAT 10% (included)", amount: kes(13636) },
+		]);
+	});
 });
 
 describe("flat-rate tax", () => {
@@ -128,6 +134,14 @@ describe("the receipt email", () => {
 		expect(email.text).toContain("VAT 16%: ");
 		expect(email.html).not.toContain("<td>Tax</td>");
 	});
+
+	it("labels inclusive tax without adding it to the order total", () => {
+		const inclusiveOrder = { ...order, inclusiveTax: { rate: 16, label: "VAT" }, total: kes(150099) };
+		const email = composeOrderReceipt({ order: inclusiveOrder, items: [], siteName: "My Shop" });
+		expect(email.html).toContain("<td>VAT 16% (included)</td>");
+		expect(email.text).toContain("VAT 16% (included): ");
+		expect(email.html).toContain("KES 1,500.99");
+	});
 });
 
 describe("cart and checkout summary", () => {
@@ -136,7 +150,7 @@ describe("cart and checkout summary", () => {
 	it("render their tax rows from the cart's tax lines", () => {
 		for (const island of ["CheckoutSidebarIsland.tsx", "CartPageIsland.tsx"]) {
 			const src = source(`../src/astro/islands/${island}`);
-			expect(src).toContain("taxRows(cart.taxLines, cart.taxTotal)");
+			expect(src).toContain("taxRows(cart.taxLines, cart.taxTotal, Boolean(cart.inclusiveTax))");
 			expect(src).not.toContain("<span>Tax</span>");
 		}
 	});
