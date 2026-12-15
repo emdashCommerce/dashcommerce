@@ -185,6 +185,60 @@ The wrapper does not change stored tax settings or accept a flag from
 storefront requests. DashCommerce still validates and reprices the cart, binds
 the exact total to the draft, and settles the order.
 
+### Prices that include tax
+
+Many shops list prices and shipping charges that already include tax (GST, VAT).
+Turn on **Prices include tax** on the Tax page (or set `settings:pricesIncludeTax`
+to `true`) and DashCommerce takes the tax out of the price instead of adding it:
+
+- The shopper pays the listed prices and shipping charge. The total does not move
+  when an address is added or the tax table changes.
+- The tax inside the price comes from the same flat rate or tax table as before,
+  and is shown on the cart, checkout, order and receipt as included. (The
+  thank-you page shows only the total; it does not list tax.)
+- Tax is worked out on the discounted total and rounded once, half up, in exact
+  decimal arithmetic (a 2.4% rate is 2.4, not a binary float). With several table
+  rates the tax is shared between them so the lines add up exactly; equal
+  remainders go to the earlier rate. A matched rate whose share rounds to nothing
+  keeps a zero line, as in exclusive mode.
+- Shipping is part of the price. A table rate taxes the shipping charge when its
+  own **Applies to shipping** flag is on, or when **Apply tax to shipping** is on
+  for the whole shop (then every rate taxes it). The flat rate follows the
+  shop-wide setting. Goods and freight are priced on separate bases, so a goods-only
+  5% and a 10% on both are each taken from the right amount.
+- Hosted checkout is sent the listed total with no separate tax line, so the
+  gateway takes the same amount the cart shows. Refunds work on the amount paid.
+- Checkout freezes the tax policy (mode, rates, shipping setting) into the draft.
+  When the order is created, its tax lines are worked out from the final address
+  (which may first arrive at the gateway, or differ from the one the shopper
+  started with) using that frozen policy, so later edits to settings or the tax
+  table cannot change a sale. An address with no matching rate gives no tax. The
+  amount charged never moves.
+- Discounts come off the goods first and any excess off the shipping charge, so
+  tax is never more than what is paid.
+- It works with the flat and table tax modes. It cannot be combined with Stripe
+  Tax: checkout refuses with `prices_include_tax_unsupported` rather than let
+  Stripe add tax on top of the listed price.
+- With the setting off (the default), tax is added on top as before.
+- A trusted integration using `withPrecalculatedTax` still takes precedence for
+  its own carts, including a fresh quote supplied at checkout, embedded or hosted.
+  Trusted quotes behave exactly as in #142: the first trusted call saves the quote
+  on the cart (a trusted read included), and later reads, edits and checkout keep
+  it. A trusted quote also replaces the shop's own marker when its numbers happen to
+  be the same. Cart reads and edits keep their existing read-modify-write behaviour,
+  so the existing limits on overlapping calls are unchanged.
+
+Limits:
+
+- Every cart line is in the standard tax class today, so a cart mixing taxed and
+  tax-free (zero-rated) products is not modelled: all lines are taxed at the matched
+  rates.
+- The tax is rounded once on the whole sale, not per line, so per-line tax added up
+  by hand can differ from the order's tax by a cent or two. The price never differs.
+- `compound` keeps its existing meaning (a compound rate is charged on the price
+  plus the compound taxes before it, not on earlier non-compound taxes).
+- Refunds are amount-based and carry no tax split.
+
 ### Admin-gated routes
 
 Same prefix, gated by emdash's admin auth:

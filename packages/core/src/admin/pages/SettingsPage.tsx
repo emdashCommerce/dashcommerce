@@ -96,6 +96,7 @@ interface SettingsShape {
 	taxMode: TaxMode | null;
 	flatTaxRatePercent: number | null;
 	taxAppliesToShipping: boolean | null;
+	pricesIncludeTax: boolean | null;
 	reviewsRequireApproval: boolean | null;
 	reviewsRequirePurchase: boolean | null;
 	downloadTokenTtlHours: number | null;

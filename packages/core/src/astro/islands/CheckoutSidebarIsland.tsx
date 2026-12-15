@@ -12,6 +12,7 @@
  * the host page may trigger.
  */
 
+import { formatMoneyAmount as formatCurrency } from "../format-money";
 import { useCallback, useEffect, useState } from "react";
 import { extractErrorMessage } from "../extract-error-message";
 import { type TaxLineLike, taxRows } from "../tax-rows";
@@ -50,16 +51,10 @@ interface CartState {
 
 const API = "/_emdash/api/plugins/dashcommerce";
 
-function formatMoney(m: Money | null | undefined, locale = "en-US") {
+export function formatMoney(m: Money | null | undefined, locale = "en-US") {
 	if (!m) return "—";
-	try {
-		return new Intl.NumberFormat(locale, {
-			style: "currency",
-			currency: m.currency,
-		}).format(m.amount / 100);
-	} catch {
-		return `${m.currency} ${m.amount / 100}`;
-	}
+	// Currency-aware: a zero-decimal currency such as JPY has no cents.
+	return formatCurrency(m, locale);
 }
 
 /** Whether the summary lists shipping options to choose from. */

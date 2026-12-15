@@ -18,7 +18,13 @@
 import type { PluginContext, RouteContext } from "emdash";
 import { type PricingPolicy, recalculate } from "../cart/calculate";
 import { createLock, newLock, releaseLock, sumActiveLocksForProduct } from "../cart/lock";
-import { readPricingPolicy } from "../cart/pricing-policy";
+import {
+	PRICES_INCLUDE_TAX_UNSUPPORTED,
+	freezeIncludedTax,
+	hasTrustedQuote,
+	includedWithStripeTax,
+	readPricingPolicy,
+} from "../cart/pricing-policy";
 import { getCart, save } from "../cart/store";
 import { refreshAppliedCoupons } from "../coupons/refresh";
 import { money, zero } from "../money";
@@ -215,7 +221,12 @@ function totalsChanged(before: CartState, after: CartState): boolean {
 		before.subtotal.amount !== after.subtotal.amount ||
 		before.discountTotal.amount !== after.discountTotal.amount ||
 		before.shippingTotal.amount !== after.shippingTotal.amount ||
-		before.taxTotal.amount !== after.taxTotal.amount
+		// Tax inside a store-priced cart does not change what the shopper pays, so a
+		// store marker on either side (a quote taking over it, or its own repricing)
+		// is not a change to confirm. Two trusted quotes that differ still are, as in #142.
+		(before.inclusiveTax?.source !== "store" &&
+			after.inclusiveTax?.source !== "store" &&
+			before.taxTotal.amount !== after.taxTotal.amount)
 	);
 }
 
@@ -234,7 +245,10 @@ async function finalizeCheckoutCart(
 	let next: CartState = { ...cart, items: repricedItems };
 	next = await refreshAppliedCoupons(ctx, next);
 	next = await requoteShipping(ctx, next);
-	const renewalPolicy = cart.inclusiveTax && policy.inclusiveTax
+	// A trusted quote already saved on the cart is kept as saved. A cart holding
+	// the shop's own inclusive marker takes a freshly supplied quote.
+	const savedTrusted = cart.inclusiveTax && cart.inclusiveTax.source !== "store";
+	const renewalPolicy = savedTrusted && policy.inclusiveTax
 		? { ...policy, inclusiveTax: undefined }
 		: policy;
 	return recalculate(next, renewalPolicy);
@@ -325,6 +339,9 @@ export const checkoutRoutes = {
 			}
 
 			const policy = await readPricingPolicy(ctx);
+			if (includedWithStripeTax(policy, hasTrustedQuote(policy, withContact))) {
+				return Response.json(PRICES_INCLUDE_TAX_UNSUPPORTED, { status: 409 });
+			}
 			const recalculated = await finalizeCheckoutCart(ctx, withContact, items, policy);
 			if (totalsChanged(withContact, recalculated)) {
 				await save(ctx, recalculated);
@@ -360,7 +377,7 @@ export const checkoutRoutes = {
 
 			// Snapshot for webhook replay.
 			await ctx.kv.set(`${DRAFT_PREFIX}${orderDraftId}`, {
-				cart: recalculated,
+				cart: freezeIncludedTax(recalculated, policy),
 				ttlMs: DRAFT_TTL_MS,
 				createdAt: new Date().toISOString(),
 			});
@@ -586,11 +603,17 @@ export const checkoutRoutes = {
 			}
 
 			const policy = await readPricingPolicy(ctx);
+			if (includedWithStripeTax(policy, hasTrustedQuote(policy, cart))) {
+				return Response.json(PRICES_INCLUDE_TAX_UNSUPPORTED, { status: 409 });
+			}
 			// Stripe Tax is calculated by Stripe at checkout; core deliberately
 			// returns zero tax for this mode. A provider that does not implement
 			// Stripe's automatic_tax would charge the pre-tax total, so fail
 			// loudly instead of silently undercharging.
-			if (policy.taxMode === "stripe_tax" && !cart.inclusiveTax && provider.id !== "stripe") {
+			// Only a trusted quote exempts a cart: the shop's own inclusive marker on a
+			// saved cart is stale once the mode is Stripe Tax.
+			const trustedQuote = hasTrustedQuote(policy, cart);
+			if (policy.taxMode === "stripe_tax" && !trustedQuote && provider.id !== "stripe") {
 				return new Response(
 					JSON.stringify({
 						error:
@@ -657,7 +680,7 @@ export const checkoutRoutes = {
 			}
 
 			await ctx.kv.set(`${DRAFT_PREFIX}${orderDraftId}`, {
-				cart: recalculated,
+				cart: freezeIncludedTax(recalculated, policy),
 				ttlMs: DRAFT_TTL_MS,
 				createdAt: new Date().toISOString(),
 				providerId: provider.id,
@@ -1048,7 +1071,7 @@ export const checkoutRoutes = {
 				);
 			}
 			const snapshot: CheckoutDraftSnapshot = {
-				cart: recalculated,
+				cart: freezeIncludedTax(recalculated, policy),
 				ttlMs: DRAFT_TTL_MS,
 				createdAt: new Date().toISOString(),
 				providerId: provider.id,

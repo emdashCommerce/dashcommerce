@@ -1,3 +1,4 @@
+import { formatMoneyAmount as formatCurrency } from "../format-money";
 import { useEffect, useRef, useState } from "react";
 
 interface Money {
@@ -29,15 +30,9 @@ export interface OrderSummaryIslandProps {
 	maxDurationMs?: number;
 }
 
-function formatMoney(m: Money, locale = "en-US") {
-	try {
-		return new Intl.NumberFormat(locale, {
-			style: "currency",
-			currency: m.currency,
-		}).format(m.amount / 100);
-	} catch {
-		return `${m.currency} ${m.amount / 100}`;
-	}
+export function formatMoney(m: Money, locale = "en-US") {
+	// Currency-aware: a zero-decimal currency such as JPY has no cents.
+	return formatCurrency(m, locale);
 }
 
 export default function OrderSummaryIsland({
