@@ -101,7 +101,7 @@ bun install
       "emdash@1.6.0": "patches/emdash@1.6.0.patch",
       "emdash@1.7.0": "patches/emdash@1.7.0.patch",
       "emdash@1.7.1": "patches/emdash@1.7.1.patch",
-    "emdash@1.8.0": "patches/emdash@1.8.0.patch"
+      "emdash@1.8.0": "patches/emdash@1.8.0.patch"
     }
   }
 }
@@ -133,6 +133,7 @@ cp node_modules/@dashcommerce/core/patches/emdash@1.4.0.patch patches/
 cp node_modules/@dashcommerce/core/patches/emdash@1.5.0.patch patches/
 cp node_modules/@dashcommerce/core/patches/emdash@1.6.0.patch patches/
 cp node_modules/@dashcommerce/core/patches/emdash@1.7.0.patch patches/
+cp node_modules/@dashcommerce/core/patches/emdash@1.7.1.patch patches/
 cp node_modules/@dashcommerce/core/patches/emdash@1.8.0.patch patches/
 
 # Run:
