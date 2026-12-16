@@ -430,6 +430,8 @@ export const cartRoutes = {
 				);
 			} else {
 				const lineId = randomId();
+				const weightGrams = variant?.weightGrams ?? fields.weightGrams;
+				const imageMediaId = variant?.imageMediaId;
 				const newItem: CartLineItem = {
 					lineId,
 					productId,
@@ -449,7 +451,10 @@ export const cartRoutes = {
 					...(fields.shippingClassSlug !== null
 						? { shippingClassSlug: fields.shippingClassSlug }
 						: {}),
-					...(fields.weightGrams !== null ? { weightGrams: fields.weightGrams } : {}),
+					...(weightGrams !== null && weightGrams !== undefined
+						? { weightGrams }
+						: {}),
+					...(imageMediaId ? { imageMediaId } : {}),
 				};
 				items = [...cart.items, newItem];
 			}

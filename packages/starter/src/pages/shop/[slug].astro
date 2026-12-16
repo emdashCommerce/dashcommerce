@@ -140,6 +140,35 @@ function blocksToPlain(blocks: PortableTextBlock[]): string {
 const descBlocks = toBlocks(d.description);
 const descPlain = blocksToPlain(descBlocks);
 
+// Active variants for the picker. The island also fetches this route if
+// the list is empty (older storefronts that have not been ported).
+type StorefrontVariant = {
+  id: string;
+  sku: string;
+  prices: Record<string, { amount: number; compareAtAmount?: number }>;
+  stockQuantity: number | null;
+  attributes: Record<string, string>;
+  imageMediaId?: string;
+  imageUrl?: string;
+};
+let variants: StorefrontVariant[] = [];
+if (d.type === "variable") {
+  try {
+    const variantsUrl = new URL(
+      "/_emdash/api/plugins/dashcommerce/products/variants",
+      Astro.url,
+    );
+    variantsUrl.searchParams.set("productId", productDbId);
+    const variantsRes = await fetch(variantsUrl);
+    if (variantsRes.ok) {
+      const body = (await variantsRes.json()) as { items?: StorefrontVariant[] };
+      if (Array.isArray(body.items)) variants = body.items;
+    }
+  } catch {
+    // Island fetch is the fallback.
+  }
+}
+
 // JSON-LD
 const jsonLd = JSON.stringify({
   "@context": "https://schema.org/",
@@ -191,6 +220,7 @@ const metaDescription = descPlain.length > 0
       {hasGallery ? (
         <>
           <div class="pdp-main-img pdp-main-img-real" data-pdp-main>
+            <img class="pdp-variant-img" data-pdp-variant-img hidden alt="" />
             {galleryImages.map((img, i) => (
               <div class="pdp-main-slot" data-pdp-slot={i} data-active={i === 0 ? "true" : "false"}>
                 <Image image={img} alt={`${d.title ?? "Product"} image ${i + 1}`} />
@@ -219,6 +249,7 @@ const metaDescription = descPlain.length > 0
           <ProductArt type={String(d.type ?? "simple")} title={String(d.title ?? "")} />
           <div class="pdp-img-deco pdp-img-deco-1"></div>
           <div class="pdp-img-deco pdp-img-deco-2"></div>
+          <img class="pdp-variant-img" data-pdp-variant-img hidden alt="" />
         </div>
       )}
 
@@ -270,7 +301,11 @@ const metaDescription = descPlain.length > 0
       {SANDBOXED ? (
         <SandboxedProductInfo id={productDbId} data={d as unknown as Record<string, unknown>} />
       ) : (
-        <ProductDetails product={record as unknown as ProductDetailsProduct} currency={currency}>
+        <ProductDetails
+          product={record as unknown as ProductDetailsProduct}
+          currency={currency}
+          variants={variants}
+        >
           {descBlocks.length > 0 && (
             <div slot="description" class="pdp-description">
               {/* Spread drops the non-enumerable EMDASH_EDIT symbol so the
@@ -358,6 +393,12 @@ const metaDescription = descPlain.length > 0
   .pdp-main-slot :global(img) {
     width: 100%; height: 100%; object-fit: cover; display: block;
   }
+  .pdp-variant-img {
+    position: absolute; inset: 0; z-index: 2;
+    width: 100%; height: 100%; object-fit: cover;
+    display: none;
+  }
+  .pdp-variant-img:not([hidden]) { display: block; }
 
   /* Thumbnail strip */
   .pdp-thumbs {
@@ -554,8 +595,7 @@ const metaDescription = descPlain.length > 0
      Zero-dep, vanilla DOM — no hydration cost. */
   (() => {
     const root = document.querySelector<HTMLElement>("[data-pdp-main]");
-    if (!root) return;
-    const slots = root.querySelectorAll<HTMLElement>("[data-pdp-slot]");
+    const slots = root?.querySelectorAll<HTMLElement>("[data-pdp-slot]") ?? [];
     const thumbs = document.querySelectorAll<HTMLButtonElement>("[data-pdp-thumb]");
     function activate(i: number) {
       slots.forEach((s) => {
@@ -570,5 +610,18 @@ const metaDescription = descPlain.length > 0
     thumbs.forEach((t) => {
       t.addEventListener("click", () => activate(Number(t.dataset.pdpThumb)));
     });
+
+    const variantImg = document.querySelector<HTMLImageElement>("[data-pdp-variant-img]");
+    window.addEventListener("dashcommerce:variant-selected", ((event: CustomEvent<{ imageUrl?: string | null }>) => {
+      const url = event.detail?.imageUrl;
+      if (!variantImg) return;
+      if (url) {
+        variantImg.src = url;
+        variantImg.hidden = false;
+      } else {
+        variantImg.removeAttribute("src");
+        variantImg.hidden = true;
+      }
+    }) as EventListener);
   })();
 </script>

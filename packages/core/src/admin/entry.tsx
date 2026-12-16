@@ -23,6 +23,7 @@ import { SettingsPage } from "./pages/SettingsPage";
 import { ShippingPage } from "./pages/ShippingPage";
 import { SubscriptionsPage } from "./pages/SubscriptionsPage";
 import { TaxPage } from "./pages/TaxPage";
+import { VariantsPage } from "./pages/VariantsPage";
 import { VendorsPage } from "./pages/VendorsPage";
 
 import { BgTypeSelect } from "./fields/BgTypeSelect";
@@ -61,6 +62,7 @@ export const pages: Record<string, ComponentType> = {
 	"/orders": withPortals(OrdersPage),
 	"/customers": withPortals(CustomersPage),
 	"/coupons": withPortals(CouponsPage),
+	"/variants": withPortals(VariantsPage),
 	"/shipping": withPortals(ShippingPage),
 	"/tax": withPortals(TaxPage),
 	"/subscriptions": withPortals(SubscriptionsPage),

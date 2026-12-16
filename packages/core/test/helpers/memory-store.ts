@@ -39,6 +39,12 @@ export function memoryCollection<T extends object>() {
 		async put(id: string, data: T): Promise<void> {
 			write(id, data);
 		},
+		async delete(id: string): Promise<boolean> {
+			const existed = rows.has(id);
+			rows.delete(id);
+			revisions.delete(id);
+			return existed;
+		},
 		async getMany(ids: string[]): Promise<Map<string, T>> {
 			const out = new Map<string, T>();
 			for (const id of ids) {

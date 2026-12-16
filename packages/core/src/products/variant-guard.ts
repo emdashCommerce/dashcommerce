@@ -19,3 +19,13 @@ export function isVariantOfProduct(
 	if (!productId) return false;
 	return variant.productId === productId && variant.isActive === true;
 }
+
+/**
+ * True when the variant is sellable from a stock perspective. `null`
+ * stock means the variant is not tracked (always available).
+ */
+export function isVariantInStock(variant: ProductVariant): boolean {
+	if (!variant.isActive) return false;
+	if (variant.stockQuantity === null) return true;
+	return variant.stockQuantity > 0;
+}

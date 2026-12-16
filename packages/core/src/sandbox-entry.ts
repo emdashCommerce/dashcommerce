@@ -48,6 +48,7 @@ import { configCheckRoutes } from "./routes/config-check";
 import { customerPortalRoutes } from "./routes/customer-portal";
 import { downloadsRoutes } from "./routes/downloads";
 import { ordersPublicRoutes } from "./routes/orders-public";
+import { productsPublicRoutes } from "./routes/products-public";
 import { reviewsPublicRoutes } from "./routes/reviews-public";
 import { skinsRoutes } from "./routes/skins";
 import { subscriptionsPublicRoutes } from "./routes/subscriptions-public";
@@ -108,6 +109,7 @@ export const ROUTES = {
 	...customerPortalRoutes,
 	...downloadsRoutes,
 	...ordersPublicRoutes,
+	...productsPublicRoutes,
 	...reviewsPublicRoutes,
 	...subscriptionsPublicRoutes,
 	...stockRoutes,

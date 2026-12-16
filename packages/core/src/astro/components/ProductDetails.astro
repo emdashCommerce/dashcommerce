@@ -4,6 +4,11 @@
 // Reads emdash content entry `data` with snake_case field slugs —
 // matches `defineProductsCollection()` output exactly. Callers don't
 // need to pre-normalize.
+//
+// Variable products: pass `variants` from GET /products/variants (or
+// omit and the island fetches them). Option selects update price, stock
+// and image; add-to-cart sends variantId; out-of-stock options are
+// disabled.
 
 import AddToCartIsland from "../islands/AddToCartIsland.tsx";
 import { shopperCurrency } from "../currency";
@@ -14,7 +19,9 @@ interface Variant {
 	prices: Record<string, { amount: number; compareAtAmount?: number }>;
 	stockQuantity: number | null;
 	attributes: Record<string, string>;
-	isActive: boolean;
+	isActive?: boolean;
+	imageMediaId?: string;
+	imageUrl?: string;
 }
 
 interface RawPrice {
@@ -76,6 +83,7 @@ for (const v of variants) {
 }
 
 const isExternal = d.type === "external";
+const isVariable = d.type === "variable";
 const outOfStock = d.stock_status === "outofstock";
 ---
 <article class="dc-product-details">
@@ -93,7 +101,7 @@ const outOfStock = d.stock_status === "outofstock";
 		)}
 	</header>
 
-	{price ? (
+	{!isVariable && price ? (
 		<p class="dc-price">
 			{price.compareAtAmount && price.compareAtAmount > price.amount ? (
 				<>
@@ -104,13 +112,15 @@ const outOfStock = d.stock_status === "outofstock";
 				<strong>{formatMoney(price.amount)}</strong>
 			)}
 		</p>
-	) : (
+	) : !isVariable && !price ? (
 		<p class="dc-unavailable">Not available in {cc}.</p>
-	)}
+	) : null}
 
 	<div class="dc-product-meta">
-		<p><strong>SKU:</strong> {d.sku}</p>
-		{outOfStock && <p class="dc-outofstock">Out of stock</p>}
+		{!isVariable && (
+			<p><strong>SKU:</strong> {d.sku}</p>
+		)}
+		{outOfStock && !isVariable && <p class="dc-outofstock">Out of stock</p>}
 	</div>
 
 	<slot name="description" />
@@ -140,10 +150,19 @@ const outOfStock = d.stock_status === "outofstock";
 				attributes: v.attributes,
 				stockQuantity: v.stockQuantity,
 				priceMinor: v.prices[cc]?.amount ?? null,
+				compareAtMinor: v.prices[cc]?.compareAtAmount ?? null,
 				currency: cc,
+				...(v.imageMediaId ? { imageMediaId: v.imageMediaId } : {}),
+				...(v.imageUrl ? { imageUrl: v.imageUrl } : {}),
 			}))}
 			attributeKeys={Array.from(attributeKeys)}
-			disabled={outOfStock}
+			disabled={outOfStock && !isVariable}
+			fetchVariants={isVariable && variants.length === 0}
+			basePriceMinor={price?.amount ?? null}
+			compareAtMinor={price?.compareAtAmount ?? null}
+			currency={cc}
+			locale={locale ?? "en-US"}
+			showSelection={isVariable}
 		/>
 	)}
 </article>
