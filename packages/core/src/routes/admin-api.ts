@@ -1504,6 +1504,15 @@ async function patchVendor(
 	if (input.payoutCountry !== undefined && patch.payoutCountry === undefined) {
 		// Set on its own, for a vendor onboarded before it was recorded. The
 		// provider is asked when an account is attached.
+		if (current.stripeAccountId) {
+			return json(
+				{
+					error:
+						"This vendor's payout country comes from their Stripe account. Refresh the vendor to fill it in.",
+				},
+				400,
+			);
+		}
 		const payout = await checkPayoutCountry(ctx, null, null, current, input.payoutCountry);
 		if (!payout.ok) return json({ error: payout.error }, payout.status);
 		patch.payoutCountry = payout.country;
@@ -1917,7 +1926,7 @@ async function refreshVendorFromStripe(ctx: PluginContext, vendorId: string): Pr
 			: account.details_submitted
 				? "restricted"
 				: "pending";
-		const payoutCountry = current.payoutCountry ?? account.country?.toUpperCase();
+		const payoutCountry = account.country?.toUpperCase() ?? current.payoutCountry;
 		const next: Vendor = {
 			...current,
 			...(payoutCountry ? { payoutCountry } : {}),

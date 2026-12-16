@@ -164,7 +164,7 @@ export async function upsertVendorFromStripeAccount(
 ): Promise<Vendor | null> {
 	const existing = await findVendorByStripeAccountId(ctx, account.id);
 	if (!existing) return null;
-	const payoutCountry = existing.payoutCountry ?? account.country?.toUpperCase();
+	const payoutCountry = account.country?.toUpperCase() ?? existing.payoutCountry;
 	const updated: Vendor = {
 		...existing,
 		...(payoutCountry ? { payoutCountry } : {}),

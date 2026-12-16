@@ -241,4 +241,19 @@ describe("Stripe Connect onboarding", () => {
 
 		expect(updated?.payoutCountry).toBe("FR");
 	});
+
+	it("takes a Stripe vendor's country from Stripe, never from the form", async () => {
+		const { ctx, getCol } = makeRouteContext({ "settings:connectEnabled": true });
+		getCol("vendors").set("v1", vendor({ stripeAccountId: "acct_old" }));
+
+		const routeCtx = {
+			request: new Request("http://test/admin/vendors/item?id=v1", { method: "PATCH" }),
+			input: { payoutCountry: "NG" },
+			user: ADMIN_USER,
+		} as unknown as RouteContext;
+		const res = (await adminApiRoutes["admin/vendors/item"].handler(routeCtx, ctx)) as Response;
+
+		expect(res.status).toBe(400);
+		expect((getCol("vendors").get("v1") as Vendor).payoutCountry).toBeUndefined();
+	});
 });
