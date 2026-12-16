@@ -1,5 +1,11 @@
 # @dashcommerce/mailer
 
+## 0.4.0
+
+### Minor Changes
+
+- [#203](https://github.com/emdashCommerce/dashcommerce/pull/203) [`0053fbf`](https://github.com/emdashCommerce/dashcommerce/commit/0053fbfb0f0cf8c6a87f5e3390922752cc33c928) Thanks [@cavewebs](https://github.com/cavewebs)! - Register DashCommerce Mailer as EmDash's exclusive `email:deliver` transport (`hooks.email-transport:register`) so Settings > Email lists `dashcommerce-mailer` and auth mail uses the store's configured provider. The Mailer admin page shows configured/not status and links to Settings > Email. Existing store sends and encrypted secrets are unchanged.
+
 ## 0.3.1
 
 ### Patch Changes
