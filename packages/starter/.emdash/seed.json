@@ -347,7 +347,7 @@
 					"options": [
 						{
 							"value": "auto",
-							"label": "Auto (grows with the copy, up to a max)"
+							"label": "Auto (up to about 720px, then wrap)"
 						},
 						{
 							"value": "narrow",
@@ -362,7 +362,7 @@
 							"label": "Full width of the slide"
 						}
 					],
-					"help": "Auto sizes the panel to the headline and body, then wraps. Narrow, wide and full set a fixed max."
+					"help": "Auto grows the panel up to about 720px, then wraps. Narrow, wide and full set a fixed max."
 				},
 				{
 					"slug": "panel_align",

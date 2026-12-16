@@ -2,4 +2,4 @@
 "@dashcommerce/starter": patch
 ---
 
-Hero text panel sizes to its copy (fit-content up to a max) so a long headline wraps inside the card instead of overflowing. Editors can set panel style (card or none), width, and alignment per slide; skins target `data-hero-panel`, `data-hero-width` and `data-hero-align`.
+Hero text panel in auto mode grows to 45rem (720px) before wrapping, beating built-in skin caps. The headline uses container-query units so the longest word fits; overflow-wrap is last resort. Editors can set panel style (card or none), width, and alignment per slide; skins target `data-hero-panel`, `data-hero-width` and `data-hero-align`.

@@ -144,10 +144,12 @@ Decided: **uploads first** (Q5), then npm.
   | Attribute | Values | Default | Meaning |
   |---|---|---|---|
   | `data-hero-panel` | `card` \| `none` | `card` | `card`: background behind eyebrow, headline, body and buttons. `none`: no fill; a text shadow keeps copy readable over a photo |
-  | `data-hero-width` | `auto` \| `narrow` \| `wide` \| `full` | `auto` | `auto`: `width: fit-content` up to a max, then the headline wraps. `narrow` / `wide` / `full` set the max |
+  | `data-hero-width` | `auto` \| `narrow` \| `wide` \| `full` | `auto` | `auto`: `min(100%, 45rem)` (720px) then wrap. `narrow` 22rem, `wide` 48rem, `full` 100%. `.hero-copy` uses a definite width so `container-type: inline-size` can size the headline; `fit-content` plus size containment collapses the box |
   | `data-hero-align` | `left` \| `center` \| `right` | `left` | Where the panel sits in the slide |
 
   Stable selectors (use these, not generated class hashes): `.hero-copy`, `.hero-panel`, `.hero-headline`, `.hero-eyebrow`, `.hero-sub`, `.hero-cta-row`. Example: `html[data-skin="<id>"] .hero-copy[data-hero-panel="card"]` and `html[data-skin="<id>"] .hero-copy[data-hero-panel="none"]`.
+
+  `.hero-copy` is a container (`container-type: inline-size`). The template sets `--hero-panel-max` and `--hero-headline-size: clamp(1.75rem, max(0.9rem + 3.5vw, 8cqi), min(4.5rem, 8.5cqi))` so the longest word fits before wrapping. Skins should restyle via those variables (or `[data-hero-width]`) rather than a fixed `max-width` or a viewport-only `font-size` on `.hero-headline`. The headline uses `hyphens: auto` (follows `html[lang]`) and `overflow-wrap: break-word` only as a last resort.
 - Rules that exist only for the template's default look, and that a skin may need to undo, are scoped `html:not([data-skin])`, so they switch off when any skin is active. Prefer a merchant-facing choice (like the Layout field) over default-only rules where the difference is really content.
 - Avoid inline `style` attributes for colours and backgrounds; use tokens, so skins can change them without `!important`.
 - Decorative placeholder markup (such as drawn product art for products without photos) belongs to the template, hidden by default; skins only style it.

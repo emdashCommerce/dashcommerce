@@ -473,7 +473,7 @@ const marqueeLoop = marqueeItems.length
             data-hero-align={slide.panelAlign}
           >
             <p class="hero-eyebrow">{slide.eyebrow}</p>
-            <h1 class="hero-headline">{slide.headline}</h1>
+            <h1 class="hero-headline" lang={Astro.preferredLocale ?? "en"}>{slide.headline}</h1>
             <p class="hero-sub">{slide.sub}</p>
             <div class="hero-cta-row">
               <a href={slide.cta.href} class="btn-primary">{slide.cta.label}</a>
@@ -793,18 +793,30 @@ const marqueeLoop = marqueeItems.length
 
   /* Text panel. Skins restyle both panel states via data-hero-panel /
      data-hero-width / data-hero-align on .hero-slide and .hero-copy
-     (docs/specs/templates-and-skins.md §5.1.1). Auto width is fit-content
-     up to a max so a short headline stays compact and a long one grows,
-     then wraps instead of painting outside the card. */
+     (docs/specs/templates-and-skins.md §5.1.1).
+     Auto: grow to --hero-panel-max (45rem / 720px), then wrap.
+     Headline size uses cqi so the longest word fits; overflow-wrap is last resort.
+     Built-in skins still set max-width: 34rem and a large viewport clamp on
+     .hero-headline; the rules below are specific enough to win until v2 zips. */
   .hero-copy {
+    /* Definite inline size (not fit-content): container-type:inline-size
+       contains inline size, so fit-content would collapse to padding. */
+    container-type: inline-size;
+    container-name: hero-panel;
     box-sizing: border-box;
-    min-width: 0;
-    width: fit-content;
-    max-width: min(100%, 32.5rem);
+    --hero-panel-max: 45rem;
+    --hero-headline-size: clamp(
+      1.75rem,
+      max(0.9rem + 3.5vw, 8cqi),
+      min(4.5rem, 8.5cqi)
+    );
+    width: min(100%, var(--hero-panel-max));
+    max-width: min(100%, var(--hero-panel-max));
   }
-  .hero-copy[data-hero-width="narrow"] { max-width: min(100%, 22rem); }
-  .hero-copy[data-hero-width="wide"] { max-width: min(100%, 48rem); }
+  .hero-copy[data-hero-width="narrow"] { --hero-panel-max: 22rem; }
+  .hero-copy[data-hero-width="wide"] { --hero-panel-max: 48rem; }
   .hero-copy[data-hero-width="full"] {
+    --hero-panel-max: 100%;
     width: 100%;
     max-width: 100%;
   }
@@ -863,10 +875,14 @@ const marqueeLoop = marqueeItems.length
   :global(html[data-skin]) .hero-layout-full:has(.hero-bg-media) .hero-copy[data-hero-panel="none"] :is(.hero-headline, .hero-sub, .hero-eyebrow) {
     color: #fff;
   }
-  /* Overflow-proof sizing still applies when a skin sets max-width on .hero-copy. */
+  /* Beat built-in skins that cap .hero-copy at 34rem regardless of data-hero-width. */
   :global(html[data-skin]) .hero-layout-full:has(.hero-bg-media) .hero-copy {
-    width: fit-content;
-    min-width: 0;
+    container-type: inline-size;
+    width: min(100%, var(--hero-panel-max, 45rem));
+  }
+  :global(html[data-skin]) .hero-layout-full:has(.hero-bg-media) .hero-copy[data-hero-width="auto"] {
+    width: min(100%, var(--hero-panel-max, 45rem));
+    max-width: min(100%, var(--hero-panel-max, 45rem));
   }
   :global(html[data-skin]) .hero-layout-full:has(.hero-bg-media) .hero-copy[data-hero-width="narrow"] {
     max-width: min(100%, 22rem);
@@ -889,16 +905,25 @@ const marqueeLoop = marqueeItems.length
   }
   .hero-headline {
     font-family: var(--font-display);
-    font-size: clamp(1.75rem, 1.1rem + 4.2vw, 5.5rem);
+    font-size: var(--hero-headline-size);
     font-weight: 700;
     line-height: 1.05;
     letter-spacing: -.035em;
     color: var(--text);
     white-space: pre-line;
+    hyphens: auto;
+    -webkit-hyphens: auto;
     overflow-wrap: break-word;
     max-width: 100%;
-    min-width: 0;
     margin: 0 0 1.5rem;
+  }
+  /* Beat html[data-skin] .hero-headline { font-size: clamp(3rem, 7vw, 6.2rem) }. */
+  :global(html) .hero-copy.hero-panel .hero-headline,
+  :global(html[data-skin]) .hero-copy.hero-panel .hero-headline {
+    font-size: var(--hero-headline-size);
+    hyphens: auto;
+    -webkit-hyphens: auto;
+    overflow-wrap: break-word;
   }
   .hero-sub {
     font-size: 1rem;
@@ -1506,7 +1531,7 @@ const marqueeLoop = marqueeItems.length
     .hero-visual { display: none; }
     /* Side by side with the slide's own media: stack it under the text. */
     .hero-layout-split .hero-visual:has(.hero-visual-photo) { display: flex; }
-    .hero-headline { font-size: clamp(1.75rem, 1rem + 6vw, 4rem); }
+    /* Headline size follows --hero-headline-size / cqi; no extra viewport clamp. */
     .mid-banner-inner { grid-template-columns: 1fr; }
     .mid-banner-art { display: none; }
   }

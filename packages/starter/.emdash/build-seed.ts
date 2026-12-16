@@ -118,12 +118,12 @@ const heroSlidesCollection = {
 			required: false,
 			defaultValue: "auto",
 			options: [
-				{ value: "auto", label: "Auto (grows with the copy, up to a max)" },
+				{ value: "auto", label: "Auto (up to about 720px, then wrap)" },
 				{ value: "narrow", label: "Narrow" },
 				{ value: "wide", label: "Wide" },
 				{ value: "full", label: "Full width of the slide" },
 			],
-			help: "Auto sizes the panel to the headline and body, then wraps. Narrow, wide and full set a fixed max.",
+			help: "Auto grows the panel up to about 720px, then wraps. Narrow, wide and full set a fixed max.",
 		},
 		{
 			slug: "panel_align",
