@@ -79,6 +79,14 @@ For provider authors, `PaymentProvider` can declare:
 - `parseWebhookEvent` may return `subscription.updated` for a cancellation or status change outside a charge. Core updates the local row and does not create an order.
 - Keep your own transaction fee on the platform (Paystack's `bearer_type: account`, Flutterwave's default) so each vendor receives exactly the share core computed.
 
+## Live shipping rate providers
+
+A sibling plugin (print-on-demand) can quote live rates for the cart items it owns. Import the package in the same server module as payment providers and call `registerShippingRateProvider` from `@dashcommerce/core/shipping-rate-provider`. Add the provider API host to `dashcommerce({ allowedHosts })`.
+
+`POST /cart/shipping-methods`, `POST /cart/shipping-method` and checkout requote call `resolveShippingRates`. Merchant zone methods still apply to everything else. Mixed carts combine both. A provider timeout or error falls back to the merchant's own rates. Successful quotes are cached in KV (`shipquote:*`) for five minutes. Stores with no registered provider are unchanged.
+
+Rates are quotes only. The order is created in DashCommerce; a POD plugin opens a draft at the provider after payment. See `docs/specs/shipping-rate-providers.md`.
+
 `parseWebhookEvent` may return `refund.updated` to move a pending refund to `succeeded` or `failed`. A failed refund stops counting against its order: the refunded total, payment status and order status are worked out again, and stock the refund put back is taken back off.
 
 Event-level dedup skips a repeated delivery even if the first one failed, so a duplicate side effect never runs. The exception is a failure to confirm the payment with the provider (`getPaymentStatus` throwing or not reporting paid). That failure happens before any side effect, so the provider's retry is processed.
@@ -126,7 +134,7 @@ DELETE /cart/coupon/remove?code={code}    Remove coupon
 POST   /cart/shipping-location            Set country + postal (hosted checkout pre-flight)
 POST   /cart/shipping-address             Full address (embedded checkout)
 POST   /cart/contact                      Email + billing address
-POST   /cart/shipping-methods             List rates for current ship-to
+POST   /cart/shipping-methods             List rates for current ship-to (merchant methods plus any registered live providers)
 POST   /cart/shipping-method              Choose method id
 GET    /cart/restore?token={t}            Abandoned-cart recovery link
 
@@ -281,6 +289,7 @@ cart:{sessionId}            active carts (30-day TTL via cookie)
 lock:{productId}:{variant}  stock soft-locks during checkout
 abandoned:{sessionId}       abandoned-cart marker (sent / not sent)
 email-throttle:{category}:* per-customer email de-duplication keys
+shipquote:{sha256}          live shipping quote cache (5 min)
 ```
 
 ## Admin surface

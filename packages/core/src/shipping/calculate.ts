@@ -6,14 +6,27 @@
  * applicable method rates.
  */
 
+import type { PluginContext } from "emdash";
 import { add, money, zero, type Money } from "../money";
 import type {
 	Address,
 	CartLineItem,
+	CartState,
 	ShippingMethod,
 	ShippingRateOption,
 	ShippingZone,
 } from "../types";
+import {
+	getShippingRateProvider,
+	listShippingRateProviders,
+	mixMethodId,
+	partitionClaimedItems,
+	quoteProviderRates,
+	readCachedQuotes,
+	shippingCartHash,
+	writeCachedQuotes,
+	type ProviderQuoteResult,
+} from "./rate-provider";
 
 /** Country and region codes match whatever their case or surrounding spaces. */
 function normaliseCode(value: string | undefined): string {
@@ -31,10 +44,7 @@ export function matchesZone(address: Address, zone: ShippingZone): boolean {
 	return false;
 }
 
-export function pickZone(
-	address: Address,
-	zones: ShippingZone[],
-): ShippingZone | null {
+export function pickZone(address: Address, zones: ShippingZone[]): ShippingZone | null {
 	const sorted = [...zones].sort((a, b) => a.order - b.order);
 	for (const zone of sorted) {
 		if (matchesZone(address, zone)) return zone;
@@ -123,4 +133,133 @@ export function calculateRates(input: CalculateRatesInput): ShippingRateOption[]
 	}
 
 	return options;
+}
+
+function combineMerchantAndLive(
+	merchant: ShippingRateOption[],
+	live: ShippingRateOption[],
+): ShippingRateOption[] {
+	if (live.length === 0) return merchant;
+	if (merchant.length === 0) return live;
+	const combined: ShippingRateOption[] = [];
+	for (const m of merchant) {
+		for (const l of live) {
+			combined.push({
+				methodId: mixMethodId(m.methodId, l.methodId),
+				label: `${m.label} + ${l.label}`,
+				amount: add(m.amount, l.amount),
+				...(l.deliveryEstimate ? { deliveryEstimate: l.deliveryEstimate } : {}),
+			});
+		}
+	}
+	return combined;
+}
+
+export interface ResolveShippingRatesInput {
+	ctx: PluginContext;
+	cart: CartState;
+	methods: ShippingMethod[];
+	timeoutMs?: number;
+}
+
+/**
+ * Merchant zone rates plus any registered live providers (POD, etc).
+ *
+ * Timeouts and provider errors fall back to `calculateRates` on the full
+ * cart so mixed and provider-owned items still get the merchant flat rate.
+ * Successful quotes are cached per cart hash.
+ */
+export async function resolveShippingRates(
+	input: ResolveShippingRatesInput,
+): Promise<ShippingRateOption[]> {
+	const { ctx, cart, methods } = input;
+	const couponsGiveFreeShipping = cart.coupons.some((c) => c.freeShipping);
+	const merchantAll = () =>
+		calculateRates({
+			items: cart.items,
+			currency: cart.currency,
+			methods,
+			couponsGiveFreeShipping,
+		});
+
+	if (!cart.shippingAddress || listShippingRateProviders().length === 0) {
+		return calculateRates({
+			items: cart.items,
+			currency: cart.currency,
+			methods,
+			couponsGiveFreeShipping,
+		});
+	}
+
+	const { unclaimed, claimed } = partitionClaimedItems(cart.items);
+	if (claimed.size === 0) {
+		return calculateRates({
+			items: cart.items,
+			currency: cart.currency,
+			methods,
+			couponsGiveFreeShipping,
+		});
+	}
+
+	const hash = await shippingCartHash(cart, cart.shippingAddress);
+	const cached = await readCachedQuotes(ctx.kv, hash);
+	const byProvider: Record<string, { ok: true; options: ShippingRateOption[] }> = {
+		...(cached?.byProvider ?? {}),
+	};
+	const runtime = { http: ctx.http, log: ctx.log, kv: ctx.kv };
+	let cacheDirty = false;
+	let fallbackAll = false;
+	const live: ShippingRateOption[] = [];
+
+	for (const [providerId, items] of claimed) {
+		const provider = getShippingRateProvider(providerId);
+		if (!provider) continue;
+		const result: ProviderQuoteResult | { ok: true; options: ShippingRateOption[] } =
+			byProvider[providerId] ??
+			(await quoteProviderRates(
+				provider,
+				{
+					items,
+					address: cart.shippingAddress,
+					currency: cart.currency,
+					couponsGiveFreeShipping,
+				},
+				runtime,
+				input.timeoutMs,
+			));
+		if (!byProvider[providerId] && result.ok) {
+			byProvider[providerId] = result;
+			cacheDirty = true;
+		}
+		if (!result.ok) {
+			fallbackAll = true;
+			break;
+		}
+		live.push(...result.options);
+	}
+
+	if (cacheDirty) {
+		try {
+			await writeCachedQuotes(ctx.kv, hash, byProvider);
+		} catch (err) {
+			ctx.log.warn("shipping rate cache write failed", {
+				error: err instanceof Error ? err.message : String(err),
+			});
+		}
+	}
+
+	if (fallbackAll) return merchantAll();
+
+	const merchant =
+		unclaimed.length > 0
+			? calculateRates({
+					items: unclaimed,
+					currency: cart.currency,
+					methods,
+					couponsGiveFreeShipping,
+				})
+			: [];
+
+	if (live.length === 0 && claimed.size > 0) return [];
+	return combineMerchantAndLive(merchant, live);
 }

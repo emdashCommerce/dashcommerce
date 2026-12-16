@@ -7,15 +7,12 @@
 
 import type { PluginContext } from "emdash";
 import type { CartState, ShippingMethod, ShippingZone } from "../types";
-import { calculateRates, pickZone } from "./calculate";
+import { calculateRates, pickZone, resolveShippingRates } from "./calculate";
 
 /**
  * Pure helper: re-quote given methods already loaded (for unit tests).
  */
-export function requoteShippingMethod(
-	cart: CartState,
-	methods: ShippingMethod[],
-): CartState {
+export function requoteShippingMethod(cart: CartState, methods: ShippingMethod[]): CartState {
 	if (!cart.shippingMethod) return cart;
 	const options = calculateRates({
 		items: cart.items,
@@ -23,7 +20,7 @@ export function requoteShippingMethod(
 		methods,
 		couponsGiveFreeShipping: cart.coupons.some((c) => c.freeShipping),
 	});
-	const chosen = options.find((o) => o.methodId === cart.shippingMethod!.id);
+	const chosen = options.find((o) => o.methodId === cart.shippingMethod?.id);
 	if (!chosen) {
 		return { ...cart, shippingMethod: undefined };
 	}
@@ -42,10 +39,7 @@ export function requoteShippingMethod(
  * Clears `shippingMethod` when the address no longer matches a zone or
  * the method is no longer offered.
  */
-export async function requoteShipping(
-	ctx: PluginContext,
-	cart: CartState,
-): Promise<CartState> {
+export async function requoteShipping(ctx: PluginContext, cart: CartState): Promise<CartState> {
 	if (!cart.shippingMethod) return cart;
 	if (!cart.shippingAddress) {
 		return { ...cart, shippingMethod: undefined };
@@ -81,11 +75,19 @@ export async function requoteShipping(
 
 	const methods = (await methodsStore.query({ limit: 200 })).items
 		.map((r) => ({ ...r.data, id: r.id }))
-		.filter(
-			(m) =>
-				m.zoneId === zone.id &&
-				(m.enabled === true || (m.enabled as unknown) === 1),
-		);
+		.filter((m) => m.zoneId === zone.id && (m.enabled === true || (m.enabled as unknown) === 1));
 
-	return requoteShippingMethod(cart, methods);
+	const options = await resolveShippingRates({ ctx, cart, methods });
+	const chosen = options.find((o) => o.methodId === cart.shippingMethod?.id);
+	if (!chosen) {
+		return { ...cart, shippingMethod: undefined };
+	}
+	return {
+		...cart,
+		shippingMethod: {
+			id: chosen.methodId,
+			label: chosen.label,
+			amount: chosen.amount,
+		},
+	};
 }
