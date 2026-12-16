@@ -47,6 +47,25 @@ export function getPublicSiteUrl(ctx: PluginContext): string {
 }
 
 /**
+ * A caller-supplied link, kept only when it points back at this store;
+ * anything else becomes `fallbackPath`. These links end up behind buttons in
+ * mail the store sends, so one to another site is a phishing redirect.
+ */
+export function ownSiteUrl(ctx: PluginContext, candidate: unknown, fallbackPath: string): string {
+	const siteUrl = getPublicSiteUrl(ctx);
+	const fallback = `${siteUrl}${fallbackPath}`;
+	if (typeof candidate !== "string") return fallback;
+	try {
+		const site = new URL(siteUrl);
+		const url = new URL(candidate, `${siteUrl}/`);
+		// The protocol check keeps out `blob:` URLs, which report the origin inside them.
+		return url.origin === site.origin && url.protocol === site.protocol ? url.href : fallback;
+	} catch {
+		return fallback;
+	}
+}
+
+/**
  * Returns true if the site URL appears to be a production deployment
  * (not localhost, not common dev ports).
  */

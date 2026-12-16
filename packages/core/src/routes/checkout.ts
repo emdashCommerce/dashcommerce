@@ -326,7 +326,32 @@ export const checkoutRoutes = {
 			}
 
 			const policy = await readPricingPolicy(ctx);
+			// A PaymentIntent has no automatic_tax, and core returns zero tax for
+			// this mode, so charging here would collect no tax at all.
+			if (policy.taxMode === "stripe_tax" && !cart.inclusiveTax) {
+				return Response.json(
+					{
+						error:
+							"Stripe Tax needs Stripe's hosted checkout. Set the checkout mode to hosted in Settings, or set the tax mode to flat or table in Settings → Tax.",
+						code: "stripe_tax_requires_hosted_checkout",
+					},
+					{ status: 409 },
+				);
+			}
 			const recalculated = await finalizeCheckoutCart(ctx, withContact, items, policy);
+			// Same rule as create-session: the form asks for the intent as soon as
+			// the address is saved, which is before the shopper picks a rate.
+			if (recalculated.items.some((line) => !line.isDigital) && !recalculated.shippingMethod) {
+				await save(ctx, recalculated);
+				return Response.json(
+					{
+						error: "Choose an available delivery option before paying.",
+						code: "shipping_selection_required",
+						cart: recalculated,
+					},
+					{ status: 409 },
+				);
+			}
 			if (totalsChanged(withContact, recalculated)) {
 				await save(ctx, recalculated);
 				return new Response(

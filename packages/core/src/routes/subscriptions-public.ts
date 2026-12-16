@@ -32,7 +32,7 @@ import { cancel, pause, resume } from "../subscriptions/lifecycle";
 import { renewalAmountOf } from "../subscriptions/renewal-amount";
 import { verifyToken } from "../subscriptions/tokens";
 import type { Customer, Subscription } from "../types";
-import { getPublicSiteUrl } from "../util/site-url";
+import { ownSiteUrl } from "../util/site-url";
 
 async function loadStripeClient(ctx: PluginContext): Promise<StripeClientOptions | null> {
 	const secret = await ctx.kv.get<string>("settings:stripeSecretKey");
@@ -262,8 +262,7 @@ async function handlePortal(routeCtx: RouteContext, _ctx?: PluginContext): Promi
 	const client = await loadStripeClient(ctx);
 	if (!client) return jsonResponse({ error: "Stripe not configured" }, 500);
 
-	const siteUrl = getPublicSiteUrl(ctx);
-	const returnUrl = input.returnUrl ?? `${siteUrl}/account`;
+	const returnUrl = ownSiteUrl(ctx, input.returnUrl, "/account");
 
 	try {
 		const portal = await createBillingPortalSession(
