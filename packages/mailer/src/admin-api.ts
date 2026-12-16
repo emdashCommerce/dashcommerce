@@ -5,8 +5,10 @@
 
 import type { PluginContext, RouteContext } from "emdash";
 import { resolveEncryptionSecret } from "./crypto";
+import { EMAIL_DELIVER_HOOK, EMDASH_EMAIL_SETTINGS_PATH } from "./email-deliver";
 import { inspectMailerEnv } from "./env";
 import { collectEnv } from "./env-collect";
+import { pluginFetch } from "./plugin-fetch";
 import { resolveMailer } from "./resolve";
 import { EDITOR_ROUTE_PERMISSION } from "./route-permissions";
 import {
@@ -16,13 +18,6 @@ import {
 	saveStoredSettings,
 	toPublicSettings,
 } from "./settings";
-import type { FetchLike } from "./types";
-
-function pluginFetch(ctx: PluginContext): FetchLike | undefined {
-	const fetchFn = ctx.http?.fetch;
-	if (!fetchFn) return undefined;
-	return (input, init) => fetchFn(String(input instanceof Request ? input.url : input), init);
-}
 
 const EMDASH_ADMIN_ROLE = 50;
 
@@ -80,10 +75,16 @@ async function settingsPayload(ctx: PluginContext) {
 		source: resolved.source,
 		provider: resolved.provider,
 		from: resolved.from ?? null,
+		configured: resolved.source !== "console",
 		env: inspectMailerEnv(env),
 		encryption: {
 			ready: Boolean(encryption),
 			envVar: encryption?.envVar ?? null,
+		},
+		emdash: {
+			pluginId: ctx.plugin?.id ?? "dashcommerce-mailer",
+			hook: EMAIL_DELIVER_HOOK,
+			settingsPath: EMDASH_EMAIL_SETTINGS_PATH,
 		},
 	};
 }

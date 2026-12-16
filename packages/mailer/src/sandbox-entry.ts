@@ -15,6 +15,7 @@ import {
 } from "emdash";
 
 import { adminApiRoutes } from "./admin-api";
+import { EMAIL_TRANSPORT_CAPABILITY, deliverEmail } from "./email-deliver";
 
 type RouteRequestDecl = {
 	body: "none" | "json" | "text" | "bytes" | "form-data";
@@ -30,9 +31,20 @@ type RouteEntry = {
 	handler: (routeCtx: RouteContext, ctx: PluginContext) => Promise<unknown>;
 };
 
-const DEFAULT_CAPABILITIES: PluginCapability[] = ["network:request", "email:send"];
+const DEFAULT_CAPABILITIES: PluginCapability[] = [
+	"network:request",
+	"email:send",
+	EMAIL_TRANSPORT_CAPABILITY,
+];
 
 const ADMIN_PAGES: PluginAdminPage[] = [{ path: "/settings", label: "Mailer", icon: "mail" }];
+
+const HOOKS = {
+	"email:deliver": {
+		exclusive: true as const,
+		handler: deliverEmail,
+	},
+};
 
 export const ROUTES = adminApiRoutes as unknown as Record<string, RouteEntry>;
 
@@ -76,7 +88,7 @@ export function createPlugin(options: CreatePluginOptions = {}) {
 		storage: toStorageConfig({
 			settings: { indexes: ["updatedAt"] },
 		}),
-		hooks: {},
+		hooks: HOOKS,
 		routes: toNativeRoutes(ROUTES),
 		admin: {
 			pages: ADMIN_PAGES,
@@ -84,4 +96,4 @@ export function createPlugin(options: CreatePluginOptions = {}) {
 	});
 }
 
-export default { hooks: {}, routes: ROUTES };
+export default { hooks: HOOKS, routes: ROUTES };

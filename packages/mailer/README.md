@@ -83,7 +83,7 @@ Pass `{ fetch }` into the HTTP adapters in tests. Pass `{ transport }` into SMTP
 
 ## EmDash plugin and admin
 
-Register the plugin so store owners can pick a provider in the EmDash admin (Mailer tab):
+Register the plugin so store owners can pick a provider in the EmDash admin (Mailer tab). The plugin also registers as EmDash's exclusive `email:deliver` transport (`hooks.email-transport:register`), so **Settings > Email** lists `dashcommerce-mailer` and, when that provider is selected, EmDash auth mail (magic links, invites, password resets) and plugin `ctx.email.send` go through this mailer once:
 
 ```ts
 import { mailer } from "@dashcommerce/mailer/plugin";
@@ -92,6 +92,10 @@ emdash({
   plugins: [mailer()],
 });
 ```
+
+Configure Resend, Postmark, SES, or SMTP on **Plugins > Mailer** (`/_emdash/admin/plugins/dashcommerce-mailer/settings`). If it is the only plugin email transport, EmDash auto-selects it. Otherwise open **Settings > Email** and choose `dashcommerce-mailer`. EmDash's Email settings page labels plugins by id only and has no slot for a config URL, so the Mailer page links back to Settings > Email and states that email is managed by DashCommerce Mailer.
+
+The Mailer **Send test email** button talks to the provider directly. The test button on Settings > Email goes through EmDash's pipeline and lands in the same `email:deliver` handler. Do not call `ctx.email.send` from that handler (EmDash's recursion guard would reject it).
 
 Saved API keys, tokens, and SMTP passwords are encrypted with Web Crypto AES-GCM. Set `DASHCOMMERCE_SECRET_KEY` on the server (or `EMDASH_AUTH_SECRET`, which EmDash already uses). The admin never returns raw secrets: it shows a preview such as `re_••••4x9k` and keeps the saved value if you leave the field blank.
 

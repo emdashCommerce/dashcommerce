@@ -75,7 +75,7 @@ const STORAGE = {
 export function mailer(options: MailerPluginOptions = {}) {
 	const id = options.id ?? MAILER_PLUGIN_ID;
 	const allowedHosts = resolveAllowedHosts(options.allowedHosts);
-	const capabilities = ["network:request", "email:send"] as const;
+	const capabilities = ["network:request", "email:send", "hooks.email-transport:register"] as const;
 
 	return {
 		id,
