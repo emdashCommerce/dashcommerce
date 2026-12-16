@@ -1,5 +1,11 @@
 # @dashcommerce/mailer
 
+## 0.3.1
+
+### Patch Changes
+
+- [#198](https://github.com/emdashCommerce/dashcommerce/pull/198) [`9b0ee3d`](https://github.com/emdashCommerce/dashcommerce/commit/9b0ee3d9bf934656900196af2881d0b4afa7be7f) Thanks [@cavewebs](https://github.com/cavewebs)! - Widen the EmDash peer range to `>=0.37.0 <0.38.0 || >=1.1.0 <1.9.0` so stores on EmDash 1.8.x pass peer checks. Keep the 0.37 line. Cap below 1.9 so the next untested EmDash minor is still rejected.
+
 ## 0.3.0
 
 ### Minor Changes

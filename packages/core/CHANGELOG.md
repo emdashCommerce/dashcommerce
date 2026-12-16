@@ -1,5 +1,23 @@
 # Changelog — @dashcommerce/core
 
+## 0.9.0
+
+### Minor Changes
+
+- [#146](https://github.com/emdashCommerce/dashcommerce/pull/146) [`9700a5a`](https://github.com/emdashCommerce/dashcommerce/commit/9700a5a4677d54a5127469cb092cd66fd14e2789) Thanks [@alexasomba](https://github.com/alexasomba)! - Require an available delivery rate after hosted checkout reprices the cart. A physical product bundled with a file still requires delivery and keeps its download grant; grant issuance no longer depends on `isDigital`.
+
+  Existing shops: downloadable products with Virtual turned off now require a delivery option. Turn Virtual on for download-only products that should not ship.
+
+  Expose cart delivery destinations for checkout forms using the current currency, available methods, and configured region precedence.
+
+- [#142](https://github.com/emdashCommerce/dashcommerce/pull/142) [`01c0e2e`](https://github.com/emdashCommerce/dashcommerce/commit/01c0e2e7406bd09f93f4566001802542dbc533bc) Thanks [@alexasomba](https://github.com/alexasomba)! - Let trusted native checkout integrations report tax already included in a server quote, keep that mode across storefront calls, and preserve the charged total. Ordinary carts continue using the store's tax policy, and request bodies cannot enable the override.
+
+- [#147](https://github.com/emdashCommerce/dashcommerce/pull/147) [`3bbe9ab`](https://github.com/emdashCommerce/dashcommerce/commit/3bbe9ab2aad94f17bbecdb75ce9b905825dc713a) Thanks [@alexasomba](https://github.com/alexasomba)! - Record Stripe renewal invoice refunds separately from ordinary order refunds. A private admin route exposes the current refund history and confirmed total for a linked invoice.
+
+### Patch Changes
+
+- [#196](https://github.com/emdashCommerce/dashcommerce/pull/196) [`cfa2620`](https://github.com/emdashCommerce/dashcommerce/commit/cfa2620a810609938860fcee11f3dd266c04522c) Thanks [@alexasomba](https://github.com/alexasomba)! - Support EmDash 1.8.0 with a version-specific host patch and an updated compatibility range.
+
 ## 0.8.0
 
 ### Minor Changes
