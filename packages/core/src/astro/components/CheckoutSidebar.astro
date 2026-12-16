@@ -2,6 +2,7 @@
 // Order-summary sidebar for the checkout page. Wraps CheckoutSidebarIsland.
 
 import CheckoutSidebarIsland from "../islands/CheckoutSidebarIsland.tsx";
+import { loadStorefrontTextOverrides } from "../storefront-text";
 
 interface Props {
 	locale?: string;
@@ -20,10 +21,12 @@ interface Props {
 }
 
 const { locale, shippingPicker = true, couponEntry = true } = Astro.props;
+const text = await loadStorefrontTextOverrides();
 ---
 <CheckoutSidebarIsland
 	client:load
 	locale={locale}
 	shippingPicker={shippingPicker}
 	couponEntry={couponEntry}
+	text={text}
 />

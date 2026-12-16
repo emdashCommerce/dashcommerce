@@ -150,7 +150,7 @@ describe("cart and checkout summary", () => {
 	it("render their tax rows from the cart's tax lines", () => {
 		for (const island of ["CheckoutSidebarIsland.tsx", "CartPageIsland.tsx"]) {
 			const src = source(`../src/astro/islands/${island}`);
-			expect(src).toContain("taxRows(cart.taxLines, cart.taxTotal, Boolean(cart.inclusiveTax))");
+			expect(src).toContain("taxRows(cart.taxLines, cart.taxTotal, Boolean(cart.inclusiveTax)");
 			expect(src).not.toContain("<span>Tax</span>");
 		}
 	});

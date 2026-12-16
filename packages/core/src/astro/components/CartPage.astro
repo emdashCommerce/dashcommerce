@@ -3,6 +3,7 @@
 // Wraps CartPageIsland.
 
 import CartPageIsland from "../islands/CartPageIsland.tsx";
+import { loadStorefrontTextOverrides } from "../storefront-text";
 
 interface Props {
 	checkoutHref?: string;
@@ -11,10 +12,12 @@ interface Props {
 }
 
 const { checkoutHref = "/checkout", shopHref = "/shop", locale } = Astro.props;
+const text = await loadStorefrontTextOverrides();
 ---
 <CartPageIsland
 	client:load
 	checkoutHref={checkoutHref}
 	shopHref={shopHref}
 	locale={locale}
+	text={text}
 />

@@ -14,6 +14,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { extractErrorMessage } from "../extract-error-message";
+import { t, type StorefrontTextMap } from "../storefront-text";
 import { type TaxLineLike, taxRows } from "../tax-rows";
 import CouponBox, { type AppliedCoupon } from "./CouponBox";
 
@@ -81,14 +82,17 @@ export function shippingTotalRow(
 	method: { label: string } | undefined,
 	total: Money,
 	format: (m: Money) => string,
+	text?: StorefrontTextMap,
 ): { label: string; value: string } | null {
 	if (!shippingPicker && method) {
 		return {
-			label: `Shipping · ${method.label}`,
-			value: total.amount > 0 ? format(total) : "Free",
+			label: t("cart.shippingNamed", text, { label: method.label }),
+			value: total.amount > 0 ? format(total) : t("cart.shippingFree", text),
 		};
 	}
-	return total.amount > 0 ? { label: "Shipping", value: format(total) } : null;
+	return total.amount > 0
+		? { label: t("cart.shipping", text), value: format(total) }
+		: null;
 }
 
 export interface CheckoutSidebarIslandProps {
@@ -106,12 +110,14 @@ export interface CheckoutSidebarIslandProps {
 	 * Pay, so they keep the box.
 	 */
 	couponEntry?: boolean;
+	text?: StorefrontTextMap;
 }
 
 export default function CheckoutSidebarIsland({
 	locale = "en-US",
 	shippingPicker = true,
 	couponEntry = true,
+	text,
 }: CheckoutSidebarIslandProps) {
 	const [cart, setCart] = useState<CartState | null>(null);
 	const [methods, setMethods] = useState<ShippingRateOption[]>([]);
@@ -123,7 +129,7 @@ export default function CheckoutSidebarIsland({
 			const res = await fetch(`${API}/cart`, { credentials: "include" });
 			if (!res.ok) {
 				const fail = (await res.json().catch(() => ({}))) as { error?: unknown };
-				setError(extractErrorMessage(fail, `Failed to load cart (${res.status})`));
+				setError(extractErrorMessage(fail, t("cart.loadFailed", text, { status: res.status })));
 				return;
 			}
 			const body = (await res.json()) as { cart: CartState };
@@ -139,7 +145,7 @@ export default function CheckoutSidebarIsland({
 				}
 			}
 		} catch (err) {
-			setError(extractErrorMessage(err, "Network error"));
+			setError(extractErrorMessage(err, t("cart.networkError", text)));
 		}
 	}, [shippingPicker]);
 
@@ -162,7 +168,7 @@ export default function CheckoutSidebarIsland({
 			});
 			if (!res.ok) {
 				const body = (await res.json().catch(() => ({}))) as { error?: unknown };
-				setError(extractErrorMessage(body, `Could not set shipping (${res.status})`));
+				setError(extractErrorMessage(body, t("checkout.saveMethodFailed", text)));
 				return;
 			}
 			const body = (await res.json()) as { cart: CartState };
@@ -171,7 +177,7 @@ export default function CheckoutSidebarIsland({
 				new CustomEvent("dashcommerce:cart-updated", { detail: { silent: true } }),
 			);
 		} catch (err) {
-			setError(extractErrorMessage(err, "Network error"));
+			setError(extractErrorMessage(err, t("cart.networkError", text)));
 		} finally {
 			setPending(false);
 		}
@@ -181,20 +187,20 @@ export default function CheckoutSidebarIsland({
 		return (
 			<aside
 				className="dc-checkout-sidebar"
-				aria-label="Order summary"
+				aria-label={t("checkout.orderSummary", text)}
 				style={{
 					color: "var(--text-muted, #666)",
 					fontSize: "0.9em",
 				}}
 			>
-				Loading summary…
+				{t("checkout.loadingSummary", text)}
 			</aside>
 		);
 	}
 
 	return (
-		<aside className="dc-checkout-sidebar" aria-label="Order summary">
-			<h3>Order summary</h3>
+		<aside className="dc-checkout-sidebar" aria-label={t("checkout.orderSummary", text)}>
+			<h3>{t("checkout.orderSummary", text)}</h3>
 			{error && <p role="alert" className="dc-sidebar-error">{error}</p>}
 			<ul className="dc-sidebar-items">
 				{cart.items.map((it) => (
@@ -210,7 +216,7 @@ export default function CheckoutSidebarIsland({
 
 			{showsShippingOptions(shippingPicker, Boolean(cart.shippingAddress), methods.length) && (
 				<section className="dc-sidebar-shipping">
-					<h4>Shipping</h4>
+					<h4>{t("cart.shipping", text)}</h4>
 					<ul>
 						{methods.map((m) => (
 							<li key={m.methodId}>
@@ -241,17 +247,18 @@ export default function CheckoutSidebarIsland({
 					disabled={pending}
 					headingLevel={4}
 					locale={locale}
+					text={text}
 				/>
 			)}
 
 			<section className="dc-sidebar-totals">
 				<div className="dc-row">
-					<span>Subtotal</span>
+					<span>{t("cart.subtotal", text)}</span>
 					<span>{formatMoney(cart.subtotal, locale)}</span>
 				</div>
 				{cart.discountTotal.amount > 0 && (
 					<div className="dc-row">
-						<span>Discount</span>
+						<span>{t("cart.discount", text)}</span>
 						<span>−{formatMoney(cart.discountTotal, locale)}</span>
 					</div>
 				)}
@@ -261,6 +268,7 @@ export default function CheckoutSidebarIsland({
 						cart.shippingMethod,
 						cart.shippingTotal,
 						(m) => formatMoney(m, locale),
+						text,
 					);
 					return row ? (
 						<div className="dc-row">
@@ -269,14 +277,14 @@ export default function CheckoutSidebarIsland({
 						</div>
 					) : null;
 				})()}
-				{taxRows(cart.taxLines, cart.taxTotal, Boolean(cart.inclusiveTax)).map((row, i) => (
+				{taxRows(cart.taxLines, cart.taxTotal, Boolean(cart.inclusiveTax), text).map((row, i) => (
 					<div className="dc-row" key={`${i}-${row.label}`}>
 						<span>{row.label}</span>
 						<span>{formatMoney(row.amount, locale)}</span>
 					</div>
 				))}
 				<div className="dc-row dc-row-grand">
-					<strong>Total</strong>
+					<strong>{t("cart.total", text)}</strong>
 					<strong>{formatMoney(cart.total, locale)}</strong>
 				</div>
 			</section>

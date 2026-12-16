@@ -142,7 +142,7 @@ describe("the starter's embedded checkout form", () => {
 	it("marks both postcode fields optional and requires neither", () => {
 		expect(form).toContain('<input id="postalCode" autocomplete="shipping postal-code" />');
 		expect(form).toContain('<input id="bPostalCode" autocomplete="billing postal-code" />');
-		expect(form.match(/Postal code <small>\(optional\)<\/small>/g)?.length).toBe(2);
+		expect(form.match(/\{t\("checkout\.postal", text\)\} <small>\{t\("checkout\.optional", text\)\}<\/small>/g)?.length).toBe(2);
 		const required = form.match(/const required = \[([^\]]*)\]/)?.[1] ?? "";
 		expect(required).toContain('"bCountry"');
 		expect(required).not.toContain("bPostalCode");

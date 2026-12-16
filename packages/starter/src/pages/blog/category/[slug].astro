@@ -8,11 +8,13 @@ import {
 } from "emdash";
 import { Image } from "emdash/ui";
 import Shop from "../../../layouts/Shop.astro";
+import { loadStorefrontTextOverrides, t } from "@dashcommerce/core/astro";
 
 export const prerender = false;
 
+const text = await loadStorefrontTextOverrides();
 const { slug } = Astro.params;
-if (!slug) return new Response("Category not found", { status: 404 });
+if (!slug) return new Response(t("category.notFound", text), { status: 404 });
 
 const term = await getTerm("post_category", slug);
 if (!term) return Astro.redirect("/blog", 302);
@@ -85,18 +87,18 @@ const cards: Card[] = sorted.map((p) => ({
   <!-- Hero -->
   <section class="blog-hero" style={`background: ${bg};`}>
     <div class="container blog-hero-inner">
-      <nav class="article-breadcrumb" aria-label="Breadcrumb">
-        <a href="/">Home</a>
+      <nav class="article-breadcrumb" aria-label={t("header.breadcrumbAria", text)}>
+        <a href="/">{t("nav.home", text)}</a>
         <span aria-hidden="true">›</span>
-        <a href="/blog">Journal</a>
+        <a href="/blog">{t("nav.journal", text)}</a>
         <span aria-hidden="true">›</span>
         <span aria-current="page">{term.label}</span>
       </nav>
-      <p class="blog-eyebrow">Category</p>
+      <p class="blog-eyebrow">{t("blog.categoryEyebrow", text)}</p>
       <h1 class="blog-title">{term.label}</h1>
       {term.description && <p class="blog-sub">{term.description}</p>}
       <div class="blog-count">
-        {cards.length} {cards.length === 1 ? "post" : "posts"}
+        {cards.length} {cards.length === 1 ? t("blog.postOne", text) : t("blog.postMany", text)}
       </div>
     </div>
   </section>
@@ -104,8 +106,8 @@ const cards: Card[] = sorted.map((p) => ({
   <!-- Chips -->
   <div class="blog-nav-strip">
     <div class="container blog-nav-inner">
-      <span class="blog-nav-label">Filter</span>
-      <a href="/blog" class="blog-chip">All</a>
+      <span class="blog-nav-label">{t("blog.filter", text)}</span>
+      <a href="/blog" class="blog-chip">{t("blog.all", text)}</a>
       {allTerms.map((t) =>
         t.slug === slug ? (
           <span class="blog-chip is-active">{t.label}</span>
@@ -121,9 +123,9 @@ const cards: Card[] = sorted.map((p) => ({
     {cards.length === 0 ? (
       <div class="blog-empty">
         <div class="blog-empty-icon" aria-hidden="true">✦</div>
-        <h2>No posts in this category yet</h2>
+        <h2>{t("blog.categoryEmpty", text)}</h2>
         <p>
-          Check back soon, or <a href="/blog">browse all posts</a>.
+          Check back soon, or <a href="/blog">{t("blog.browseAll", text)}</a>.
         </p>
       </div>
     ) : (
@@ -135,7 +137,7 @@ const cards: Card[] = sorted.map((p) => ({
                 {c.cover && (
                   <Image image={c.cover} alt="" class="blog-card-cover" loading="lazy" />
                 )}
-                <div class="blog-card-view">Read →</div>
+                <div class="blog-card-view">{t("blog.read", text)}</div>
               </div>
               <div class="blog-card-body">
                 <h3 class="blog-card-title">{c.title}</h3>

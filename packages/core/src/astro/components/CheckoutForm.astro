@@ -6,6 +6,7 @@
 // the client doesn't fetch it separately.
 
 import CheckoutFormIsland from "../islands/CheckoutFormIsland.tsx";
+import { loadStorefrontTextOverrides, t } from "../storefront-text";
 
 interface Props {
   publishableKey: string;
@@ -13,17 +14,19 @@ interface Props {
 }
 
 const { publishableKey, returnUrl } = Astro.props;
+const text = await loadStorefrontTextOverrides();
 ---
 {publishableKey ? (
   <CheckoutFormIsland
     client:load
     publishableKey={publishableKey}
     returnUrl={returnUrl}
+    text={text}
   />
 ) : (
   <div class="dc-checkout-unconfigured">
-    <h3>Checkout is not configured</h3>
-    <p>Ask the site admin to add a Stripe publishable key in plugin settings.</p>
+    <h3>{t("checkout.notConfiguredTitle", text)}</h3>
+    <p>{t("checkout.notConfiguredBody", text)}</p>
   </div>
 )}
 <style>

@@ -4,7 +4,7 @@ import { Image } from "emdash/ui";
 import Shop from "../../layouts/Shop.astro";
 import ProductArt from "../../components/ProductArt.astro";
 import { formatPrice, type PriceMap } from "../../lib/price";
-import { shopperCurrency } from "@dashcommerce/core/astro";
+import { loadStorefrontTextOverrides, shopperCurrency, t } from "@dashcommerce/core/astro";
 
 export const prerender = false;
 
@@ -13,13 +13,14 @@ if (cacheHint) Astro.cache.set(cacheHint);
 
 const filterParam = Astro.url.searchParams.get("type") ?? "all";
 
+const text = await loadStorefrontTextOverrides();
 const typeLabels: Record<string, string> = {
-  all: "All",
-  simple: "Physical",
-  variable: "Variable",
-  subscription: "Subscriptions",
-  grouped: "Bundles",
-  external: "External",
+  all: t("shop.tabAll", text),
+  simple: t("shop.tabPhysical", text),
+  variable: t("shop.tabVariable", text),
+  subscription: t("shop.tabSubscription", text),
+  grouped: t("shop.tabGrouped", text),
+  external: t("shop.tabExternal", text),
 };
 
 const products = filterParam === "all"
@@ -56,24 +57,30 @@ const productCards = products.map((p) => {
 
 const availableTypes = Array.from(new Set(allProducts.map((p) => p.data.type as string))).filter(Boolean);
 const tabs = ["all", ...availableTypes];
+const shopHeroTitle = t("shop.heroTitle", text);
+const shopHeroNl = shopHeroTitle.indexOf("\n");
 ---
 
 <Shop
-  title="Shop"
-  description={`Browse ${allProducts.length} products — physical goods, digital downloads, subscriptions and more.`}
+  title={t("footer.colShop", text)}
+  description={t("shop.metaBrowse", text, { count: allProducts.length })}
 >
 
   <!-- Page header -->
   <div class="shop-hero">
     <div class="container">
-      <p class="shop-eyebrow">The full catalog</p>
-      <h1 class="shop-title">Everything,<br /><em>in one place</em></h1>
+      <p class="shop-eyebrow">{t("shop.heroEyebrow", text)}</p>
+      {shopHeroNl === -1 ? (
+        <h1 class="shop-title">{shopHeroTitle}</h1>
+      ) : (
+        <h1 class="shop-title">{shopHeroTitle.slice(0, shopHeroNl)}<br /><em>{shopHeroTitle.slice(shopHeroNl + 1)}</em></h1>
+      )}
     </div>
   </div>
 
   <div class="container shop-layout">
     <!-- Filter tabs -->
-    <nav class="filter-tabs" aria-label="Filter by product type">
+    <nav class="filter-tabs" aria-label={t("shop.filterAria", text)}>
       {tabs.map((type) => (
         <a
           href={type === "all" ? "/shop" : `/shop?type=${type}`}
@@ -90,19 +97,19 @@ const tabs = ["all", ...availableTypes];
 
     <!-- Result count -->
     <p class="result-count" aria-live="polite">
-      {products.length} {products.length === 1 ? "product" : "products"}
-      {filterParam !== "all" && <span> · <a href="/shop">Clear filter ×</a></span>}
+      {products.length} {products.length === 1 ? t("shop.productOne", text) : t("shop.productMany", text)}
+      {filterParam !== "all" && <span> · <a href="/shop">{t("shop.clearFilter", text)}</a></span>}
     </p>
 
     <!-- Grid -->
     {products.length === 0 ? (
       <div class="shop-empty">
         <div class="shop-empty-icon" aria-hidden="true">◈</div>
-        <h2>No products found</h2>
+        <h2>{t("shop.emptyTitle", text)}</h2>
         <p>
           {filterParam === "all"
-            ? <>Run <code>bun run seed</code> to load demo products.</>
-            : <>No products of this type yet. <a href="/shop">Browse all →</a></>}
+            ? t("shop.emptySeed", text)
+            : <>{t("shop.emptyType", text)} <a href="/shop">{t("shop.browseAll", text)}</a></>}
         </p>
       </div>
     ) : (
@@ -112,9 +119,9 @@ const tabs = ["all", ...availableTypes];
             <a href={c.href} class="pcard" aria-label={`${c.title}${c.price ? ` — ${c.price}` : ""}`}>
               <div class="pcard-img" style={`background: ${c.grad};`}>
                 {c.image ? <Image image={c.image} alt={c.title} /> : <ProductArt type={c.type} title={c.title} />}
-                {c.isOut  && <span class="pcard-badge pcard-badge-out">Sold out</span>}
-                {c.isFeat && <span class="pcard-badge pcard-badge-feat">Featured</span>}
-                <div class="pcard-view">View →</div>
+                {c.isOut  && <span class="pcard-badge pcard-badge-out">{t("product.soldOut", text)}</span>}
+                {c.isFeat && <span class="pcard-badge pcard-badge-feat">{t("product.featured", text)}</span>}
+                <div class="pcard-view">{t("product.viewShort", text)}</div>
               </div>
               <div class="pcard-body">
                 <span class="pcard-type">{c.label}</span>

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { t, type StorefrontTextMap } from "../storefront-text";
 
 interface Money {
 	currency: string;
@@ -27,6 +28,7 @@ export interface OrderSummaryIslandProps {
 	orderDraftId: string;
 	pollIntervalMs?: number;
 	maxDurationMs?: number;
+	text?: StorefrontTextMap;
 }
 
 function formatMoney(m: Money, locale = "en-US") {
@@ -44,6 +46,7 @@ export default function OrderSummaryIsland({
 	orderDraftId,
 	pollIntervalMs = 800,
 	maxDurationMs = 60_000,
+	text,
 }: OrderSummaryIslandProps) {
 	const [result, setResult] = useState<PollResponse | null>(null);
 	const [timedOut, setTimedOut] = useState(false);
@@ -104,11 +107,9 @@ export default function OrderSummaryIsland({
 	if (timedOut) {
 		return (
 			<div role="alert">
-				<h2>Processing your payment</h2>
+				<h2>{t("order.processingTitle", text)}</h2>
 				<p>
-					Your payment is still being confirmed. You'll receive a receipt email
-					shortly. If you have any concern, contact support with reference{" "}
-					<code>{orderDraftId}</code>.
+					{t("order.processingBody", text, { id: orderDraftId })}
 				</p>
 			</div>
 		);
@@ -117,8 +118,8 @@ export default function OrderSummaryIsland({
 	if (!result || result.status === "pending") {
 		return (
 			<div>
-				<h2>Confirming your order…</h2>
-				<p>Hold on, we're finalizing your payment.</p>
+				<h2>{t("order.confirming", text)}</h2>
+				<p>{t("order.holdOn", text)}</p>
 			</div>
 		);
 	}
@@ -126,10 +127,9 @@ export default function OrderSummaryIsland({
 	if (result.status === "failed") {
 		return (
 			<div role="alert">
-				<h2>We couldn't confirm your payment</h2>
+				<h2>{t("order.failedTitle", text)}</h2>
 				<p>
-					If you were charged, please contact support with reference{" "}
-					<code>{orderDraftId}</code>.
+					{t("order.failedBody", text, { id: orderDraftId })}
 				</p>
 			</div>
 		);
@@ -138,9 +138,9 @@ export default function OrderSummaryIsland({
 	const { order, items } = result;
 	return (
 		<section className="dc-order-summary">
-			<h2>Thanks for your order, #{order.orderNumber}</h2>
+			<h2>{t("order.thanks", text, { orderNumber: order.orderNumber })}</h2>
 			<p>
-				A receipt has been sent to <strong>{order.customerEmail}</strong>.
+				{t("order.receiptSent", text, { email: order.customerEmail })}
 			</p>
 			<ul>
 				{items.map((it) => (
@@ -150,7 +150,7 @@ export default function OrderSummaryIsland({
 				))}
 			</ul>
 			<p className="dc-total">
-				<strong>Total:</strong> {formatMoney(order.total)}
+				<strong>{t("cart.total", text)}:</strong> {formatMoney(order.total)}
 			</p>
 			<style>{`
         .dc-order-summary {

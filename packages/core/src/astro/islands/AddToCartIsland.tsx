@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { extractErrorMessage } from "../extract-error-message";
+import { t, type StorefrontTextMap } from "../storefront-text";
 
 export interface VariantOption {
 	id: string;
@@ -17,6 +18,7 @@ export interface AddToCartIslandProps {
 	attributeKeys?: string[];
 	label?: string;
 	disabled?: boolean;
+	text?: StorefrontTextMap;
 }
 
 interface CurrencyMismatch {
@@ -30,9 +32,11 @@ export default function AddToCartIsland({
 	variantId,
 	variants = [],
 	attributeKeys = [],
-	label = "Add to cart",
+	label,
 	disabled = false,
+	text,
 }: AddToCartIslandProps) {
+	const addLabel = label ?? t("product.addToCart", text);
 	const [adding, setAdding] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [mismatch, setMismatch] = useState<CurrencyMismatch | null>(null);
@@ -75,7 +79,7 @@ export default function AddToCartIsland({
 		);
 		if (!res.ok) {
 			const body = (await res.json().catch(() => ({}))) as { error?: unknown };
-			setError(extractErrorMessage(body, `Could not switch currency to ${next}`));
+			setError(extractErrorMessage(body, t("product.switchCurrencyFailed", text, { cc: next })));
 			return;
 		}
 		setMismatch(null);
@@ -100,7 +104,7 @@ export default function AddToCartIsland({
 
 	async function add() {
 		if (!productId) {
-			setError("Missing product id. Check the page that renders this component.");
+			setError(t("product.missingId", text));
 			return;
 		}
 		setError(null);
@@ -137,7 +141,7 @@ export default function AddToCartIsland({
 							? (body as { available: number }).available
 							: null;
 					setSoldOut(available === 0);
-					setError(extractErrorMessage(body, "Not enough stock"));
+					setError(extractErrorMessage(body, t("product.notEnoughStock", text)));
 					return;
 				}
 				if (
@@ -151,15 +155,15 @@ export default function AddToCartIsland({
 						cartCurrency: body.cartCurrency,
 						switchableCurrencies: body.switchableCurrencies,
 					});
-					setError(extractErrorMessage(body, "Product not priced in your currency."));
+					setError(extractErrorMessage(body, t("product.notPriced", text)));
 					return;
 				}
-				setError(extractErrorMessage(body, `Could not add to cart (${res.status})`));
+				setError(extractErrorMessage(body, t("product.addFailed", text, { status: res.status })));
 				return;
 			}
 			window.dispatchEvent(new CustomEvent("dashcommerce:cart-updated"));
 		} catch (err) {
-			setError(extractErrorMessage(err, "Network error"));
+			setError(extractErrorMessage(err, t("product.networkError", text)));
 		} finally {
 			setAdding(false);
 		}
@@ -182,7 +186,7 @@ export default function AddToCartIsland({
 										setSelected({ ...selected, [key]: e.currentTarget.value })
 									}
 								>
-									<option value="">Pick {key}</option>
+									<option value="">{t("product.pickAttribute", text, { key })}</option>
 									{values.map((v) => (
 										<option key={v} value={v}>
 											{v}
@@ -196,7 +200,7 @@ export default function AddToCartIsland({
 			)}
 			<div className="dc-qty-row">
 				<label>
-					Qty{" "}
+					{t("product.qty", text)}{" "}
 					<input
 						type="number"
 						min={1}
@@ -210,17 +214,17 @@ export default function AddToCartIsland({
 					onClick={add}
 				>
 					{adding
-						? "Adding…"
+						? t("product.adding", text)
 						: soldOut
-							? "Sold out"
+							? t("product.soldOut", text)
 							: needsVariantPick
-								? "Pick a variant"
-								: label}
+								? t("product.pickVariant", text)
+								: addLabel}
 				</button>
 			</div>
 			{error && <p role="alert" className="dc-add-to-cart__error">{error}</p>}
 			{mismatch && (
-				<div className="dc-currency-mismatch" role="group" aria-label="Switch currency">
+				<div className="dc-currency-mismatch" role="group" aria-label={t("product.switchCurrencyAria", text)}>
 					{mismatch.switchableCurrencies.map((c) => (
 						<button
 							key={c}
@@ -228,7 +232,7 @@ export default function AddToCartIsland({
 							className="dc-currency-mismatch__btn"
 							onClick={() => switchCurrencyAndRetry(c)}
 						>
-							Switch to {c} &amp; add
+							{t("product.switchCurrencyAdd", text, { cc: c })}
 						</button>
 					))}
 				</div>

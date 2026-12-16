@@ -12,6 +12,7 @@
  */
 
 import type { PluginContext } from "emdash";
+import { loadStorefrontTextOverridesFromKv } from "../astro/storefront-text";
 import { composeDunning } from "../emails";
 import type { Customer, Subscription, SubscriptionInvoice } from "../types";
 import { subsStore, upsertInvoiceFromStripe } from "./create";
@@ -74,6 +75,7 @@ async function maybeSendDunningEmail(
 		subscription: sub,
 		invoice,
 		siteName: ctx.site.name,
+		text: await loadStorefrontTextOverridesFromKv(ctx.kv),
 	});
 
 	try {

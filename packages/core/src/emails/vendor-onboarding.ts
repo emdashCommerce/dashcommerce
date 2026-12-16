@@ -12,6 +12,7 @@
  */
 
 import type { PluginContext } from "emdash";
+import { loadStorefrontTextOverridesFromKv, t, type StorefrontTextMap } from "../astro/storefront-text";
 import type { Vendor } from "../types";
 import { escapeHtml, renderHtml } from "./layout";
 import type { ComposedEmail } from "./receipt";
@@ -20,41 +21,44 @@ export interface ComposeVendorInviteInput {
 	vendor: Vendor;
 	onboardingUrl: string;
 	siteName: string;
+	text?: StorefrontTextMap;
 }
 
 export function composeVendorInvite(
 	input: ComposeVendorInviteInput,
 ): ComposedEmail {
-	const { vendor, onboardingUrl, siteName } = input;
-	const subject = `Finish setting up your ${siteName} seller account`;
+	const { vendor, onboardingUrl, siteName, text } = input;
+	const name = vendor.name || t("email.vendor.there", text);
+	const vars = { name, site: siteName };
+	const subject = t("email.vendor.inviteSubject", text, vars);
 
-	const text = [
-		`Hi ${vendor.name || "there"},`,
+	const textBody = [
+		t("email.vendor.hi", text, vars),
 		"",
-		`You've been invited to sell on ${siteName}. To accept payouts we need a few`,
-		"details from Stripe (their standard KYC form — typically under 5 minutes).",
+		t("email.vendor.inviteBody", text, vars),
 		"",
-		`Complete onboarding: ${onboardingUrl}`,
+		`${t("email.vendor.complete", text)}: ${onboardingUrl}`,
 		"",
-		"The link expires after a few minutes for security; request a new one if it has.",
+		t("email.vendor.inviteExpire", text),
 		"",
 		`— ${siteName}`,
 	].join("\n");
 
 	const body = `
-	<h1>Finish setting up your seller account</h1>
-	<p>Hi ${escapeHtml(vendor.name || "there")},</p>
-	<p>You've been invited to sell on <strong>${escapeHtml(siteName)}</strong>. To accept payouts we need a few details from Stripe (their standard KYC form — typically under 5 minutes).</p>
-	<p style="margin-top:20px;"><a class="btn" href="${escapeHtml(onboardingUrl)}">Complete onboarding</a></p>
-	<p class="muted" style="margin-top:16px;">The link expires after a few minutes for security. If it has, request a new one from the merchant.</p>`;
+	<h1>${escapeHtml(t("email.vendor.inviteHeading", text))}</h1>
+	<p>${escapeHtml(t("email.vendor.hi", text, vars))}</p>
+	<p>${escapeHtml(t("email.vendor.inviteBody", text, vars))}</p>
+	<p style="margin-top:20px;"><a class="btn" href="${escapeHtml(onboardingUrl)}">${escapeHtml(t("email.vendor.complete", text))}</a></p>
+	<p class="muted" style="margin-top:16px;">${escapeHtml(t("email.vendor.inviteExpire", text))}</p>`;
 
 	return {
 		subject,
-		text,
+		text: textBody,
 		html: renderHtml({
 			siteName,
-			preheader: `Complete your ${siteName} seller onboarding`,
+			preheader: t("email.vendor.invitePreheader", text, vars),
 			body,
+			footer: escapeHtml(t("email.footer", text, { site: siteName })),
 		}),
 	};
 }
@@ -70,6 +74,7 @@ export async function sendVendorInvite(
 			vendor,
 			onboardingUrl,
 			siteName: ctx.site.name,
+			text: await loadStorefrontTextOverridesFromKv(ctx.kv),
 		});
 		await ctx.email.send({ to: vendor.email, subject, text, html });
 	} catch (err) {
@@ -84,21 +89,23 @@ export interface ComposeVendorActivatedInput {
 	vendor: Vendor;
 	siteName: string;
 	dashboardUrl?: string;
+	text?: StorefrontTextMap;
 }
 
 export function composeVendorActivated(
 	input: ComposeVendorActivatedInput,
 ): ComposedEmail {
-	const { vendor, siteName, dashboardUrl } = input;
-	const subject = `You're approved — welcome to ${siteName}`;
+	const { vendor, siteName, dashboardUrl, text } = input;
+	const name = vendor.name || t("email.vendor.there", text);
+	const vars = { name, site: siteName };
+	const subject = t("email.vendor.activatedSubject", text, vars);
 
-	const text = [
-		`Hi ${vendor.name || "there"},`,
+	const textBody = [
+		t("email.vendor.hi", text, vars),
 		"",
-		`Your seller account is verified and active on ${siteName}.`,
-		"You can now receive orders and payouts to your connected bank.",
+		t("email.vendor.activatedBody", text, vars),
 		"",
-		dashboardUrl ? `Open your seller dashboard: ${dashboardUrl}` : "",
+		dashboardUrl ? `${t("email.vendor.openDashboard", text)}: ${dashboardUrl}` : "",
 		"",
 		`— ${siteName}`,
 	]
@@ -106,18 +113,19 @@ export function composeVendorActivated(
 		.join("\n");
 
 	const body = `
-	<h1>You're approved</h1>
-	<p>Hi ${escapeHtml(vendor.name || "there")},</p>
-	<p>Your seller account is verified and active on <strong>${escapeHtml(siteName)}</strong>. You can now receive orders and payouts to your connected bank.</p>
-	${dashboardUrl ? `<p style="margin-top:20px;"><a class="btn" href="${escapeHtml(dashboardUrl)}">Open seller dashboard</a></p>` : ""}`;
+	<h1>${escapeHtml(t("email.vendor.activatedHeading", text))}</h1>
+	<p>${escapeHtml(t("email.vendor.hi", text, vars))}</p>
+	<p>${escapeHtml(t("email.vendor.activatedBody", text, vars))}</p>
+	${dashboardUrl ? `<p style="margin-top:20px;"><a class="btn" href="${escapeHtml(dashboardUrl)}">${escapeHtml(t("email.vendor.openDashboard", text))}</a></p>` : ""}`;
 
 	return {
 		subject,
-		text,
+		text: textBody,
 		html: renderHtml({
 			siteName,
-			preheader: `Your seller account is active on ${siteName}`,
+			preheader: t("email.vendor.activatedPreheader", text, vars),
 			body,
+			footer: escapeHtml(t("email.footer", text, { site: siteName })),
 		}),
 	};
 }
@@ -144,6 +152,7 @@ export async function sendVendorActivated(
 			vendor,
 			siteName: ctx.site.name,
 			...(dashboardUrl ? { dashboardUrl } : {}),
+			text: await loadStorefrontTextOverridesFromKv(ctx.kv),
 		});
 		await ctx.email.send({ to: vendor.email, subject, text, html });
 		await ctx.kv.set(ACTIVATED_KEY(vendor.id), new Date().toISOString());

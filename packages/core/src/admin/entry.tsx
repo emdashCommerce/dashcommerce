@@ -20,6 +20,7 @@ import { OrdersPage } from "./pages/OrdersPage";
 import { ReportsPage } from "./pages/ReportsPage";
 import { ReviewsPage } from "./pages/ReviewsPage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { StorefrontTextPage } from "./pages/StorefrontTextPage";
 import { ShippingPage } from "./pages/ShippingPage";
 import { SubscriptionsPage } from "./pages/SubscriptionsPage";
 import { TaxPage } from "./pages/TaxPage";
@@ -69,6 +70,7 @@ export const pages: Record<string, ComponentType> = {
 	"/menus": withPortals(MenusPage),
 	"/reports": withPortals(ReportsPage),
 	"/appearance": withPortals(AppearancePage),
+	"/storefront-text": withPortals(StorefrontTextPage),
 	"/settings": withPortals(SettingsPage),
 };
 

@@ -1,38 +1,33 @@
 ---
 import Shop from "../../layouts/Shop.astro";
 import { SANDBOXED } from "../../lib/edition";
+import { loadStorefrontTextOverrides, t } from "@dashcommerce/core/astro";
+
+const text = await loadStorefrontTextOverrides();
 
 // Core-only feature: not available in the sandboxed edition.
 if (SANDBOXED) return new Response("Not found", { status: 404 });
 ---
-<Shop title="Look up an order" description="Find a past order by its ID.">
+<Shop title={t("lookup.title", text)} description={t("lookup.metaDescription", text)}>
 	<div class="container-narrow" style="padding: 3rem 0;">
-		<h1>Look up an order</h1>
-		<p class="lead">
-			Your confirmation email contains a link to your receipt —
-			<code>/thank-you/&lt;orderId&gt;</code>. Paste the ID (or the whole link)
-			below.
-		</p>
+		<h1>{t("lookup.title", text)}</h1>
+		<p class="lead">{t("lookup.lead", text)}</p>
 
-		<form id="lookup" class="lookup-form" novalidate>
+		<form id="lookup" class="lookup-form" novalidate data-invalid-id={t("lookup.invalidId", text)}>
 			<label class="lk-label">
-				<span>Order ID or receipt link</span>
+				<span>{t("lookup.orderId", text)}</span>
 				<input
 					id="orderId"
 					required
 					autocomplete="off"
-					placeholder="01K…  or  https://…/thank-you/01K…"
+					placeholder={t("lookup.placeholder", text)}
 				/>
 			</label>
 			<p id="lk-error" role="alert" class="lk-error"></p>
-			<button type="submit" class="btn-primary">Find my order →</button>
+			<button type="submit" class="btn-primary">{t("lookup.submit", text)}</button>
 		</form>
 
-		<p class="fineprint">
-			Can't find the email? Check spam, or
-			<a href="mailto:support">contact support</a> with the email address and
-			approximate date you placed the order.
-		</p>
+		<p class="fineprint">{t("lookup.fineprint", text)}</p>
 	</div>
 </Shop>
 
@@ -103,7 +98,7 @@ if (SANDBOXED) return new Response("Not found", { status: 404 });
 		setErr(null);
 		const id = extractId(input?.value ?? "");
 		if (!id) {
-			setErr("That doesn't look like an order ID. Check your receipt email.");
+			setErr(form.dataset.invalidId ?? "That doesn't look like an order ID. Check your receipt email.");
 			return;
 		}
 		window.location.href = `/thank-you/${encodeURIComponent(id)}`;

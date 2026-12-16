@@ -7,6 +7,7 @@
 //   <CurrencySwitcher currencies={["USD","GBP"]} current="USD" />
 
 import CurrencySwitcherIsland from "../islands/CurrencySwitcherIsland.tsx";
+import { loadStorefrontTextOverrides } from "../storefront-text";
 
 interface Props {
   currencies?: string[];
@@ -16,6 +17,7 @@ interface Props {
 }
 
 const { currencies, current, label, afterChange } = Astro.props;
+const text = await loadStorefrontTextOverrides();
 ---
 
 <CurrencySwitcherIsland
@@ -24,6 +26,7 @@ const { currencies, current, label, afterChange } = Astro.props;
   current={current}
   label={label}
   afterChange={afterChange}
+  text={text}
 />
 
 <style is:global>

@@ -2,6 +2,9 @@
 import Shop from "../../layouts/Shop.astro";
 import { SANDBOXED } from "../../lib/edition";
 import OrderSummary from "@dashcommerce/core/astro/components/OrderSummary.astro";
+import { loadStorefrontTextOverrides, t } from "@dashcommerce/core/astro";
+
+const text = await loadStorefrontTextOverrides();
 
 export const prerender = false;
 
@@ -10,9 +13,9 @@ const { draft } = Astro.params;
 // Core-only feature: not available in the sandboxed edition.
 if (SANDBOXED) return new Response("Not found", { status: 404 });
 ---
-<Shop title="Thank you">
+<Shop title={t("order.thankYouTitle", text)}>
 	<OrderSummary orderDraftId={draft ?? ""} />
 	<p style="text-align: center; margin-top: 2rem;">
-		<a href="/shop">← Back to shop</a>
+		<a href="/shop">{t("order.backToShop", text)}</a>
 	</p>
 </Shop>

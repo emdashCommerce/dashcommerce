@@ -10,6 +10,7 @@
  */
 
 import type { PluginContext } from "emdash";
+import { loadStorefrontTextOverridesFromKv, t, type StorefrontTextMap } from "../astro/storefront-text";
 import { taxRows } from "../astro/tax-rows";
 import type { Order, OrderItem } from "../types";
 import { formatMoney, greet } from "./format";
@@ -26,6 +27,7 @@ export interface ComposeReceiptInput {
 	siteName: string;
 	viewOrderUrl?: string;
 	downloads?: readonly ReceiptDownload[];
+	text?: StorefrontTextMap;
 }
 
 export interface ComposedEmail {
@@ -35,35 +37,41 @@ export interface ComposedEmail {
 }
 
 export function composeOrderReceipt(input: ComposeReceiptInput): ComposedEmail {
-	const { order, items, siteName, viewOrderUrl, downloads = [] } = input;
+	const { order, items, siteName, viewOrderUrl, downloads = [], text } = input;
+	const vars = {
+		orderNumber: order.orderNumber,
+		site: siteName,
+		total: formatMoney(order.total),
+		url: viewOrderUrl ?? "",
+	};
 
-	const subject = `Your order ${order.orderNumber} from ${siteName}`;
+	const subject = t("email.receipt.subject", text, vars);
 
 	const textLines = [
-		greet(order.billingAddress.firstName),
+		greet(order.billingAddress.firstName, text),
 		"",
-		"Thanks for your order. Payment received — we'll email again when it ships.",
+		t("email.receipt.thanksText", text),
 		"",
 		`Order: ${order.orderNumber}`,
 		...items.map((it) => `  ${it.quantity} × ${it.name} — ${formatMoney(it.total)}`),
 		"",
-		`Subtotal: ${formatMoney(order.subtotal)}`,
+		`${t("cart.subtotal", text)}: ${formatMoney(order.subtotal)}`,
 	];
 	if (order.discountTotal.amount > 0) {
-		textLines.push(`Discount: -${formatMoney(order.discountTotal)}`);
+		textLines.push(`${t("cart.discount", text)}: -${formatMoney(order.discountTotal)}`);
 	}
 	if (order.shippingTotal.amount > 0) {
-		textLines.push(`Shipping: ${formatMoney(order.shippingTotal)}`);
+		textLines.push(`${t("cart.shipping", text)}: ${formatMoney(order.shippingTotal)}`);
 	}
-	for (const row of taxRows(order.taxLines, order.taxTotal, Boolean(order.inclusiveTax))) {
+	for (const row of taxRows(order.taxLines, order.taxTotal, Boolean(order.inclusiveTax), text)) {
 		textLines.push(`${row.label}: ${formatMoney(row.amount)}`);
 	}
-	textLines.push(`Total: ${formatMoney(order.total)}`);
+	textLines.push(`${t("cart.total", text)}: ${formatMoney(order.total)}`);
 	if (viewOrderUrl) {
-		textLines.push("", `View your order: ${viewOrderUrl}`);
+		textLines.push("", t("email.receipt.viewOrderText", text, vars));
 	}
 	if (downloads.length) {
-		textLines.push("", "Downloads", ...downloads.map(({ name, url }) => `${name}: ${url}`));
+		textLines.push("", t("email.receipt.downloads", text), ...downloads.map(({ name, url }) => `${name}: ${url}`));
 	}
 	textLines.push("", `— ${siteName}`);
 
@@ -79,33 +87,33 @@ export function composeOrderReceipt(input: ComposeReceiptInput): ComposedEmail {
 		.join("");
 
 	const totalRows: string[] = [
-		`<tr><td>Subtotal</td><td class="amt">${escapeHtml(formatMoney(order.subtotal))}</td></tr>`,
+		`<tr><td>${escapeHtml(t("cart.subtotal", text))}</td><td class="amt">${escapeHtml(formatMoney(order.subtotal))}</td></tr>`,
 	];
 	if (order.discountTotal.amount > 0) {
 		totalRows.push(
-			`<tr><td>Discount</td><td class="amt">−${escapeHtml(formatMoney(order.discountTotal))}</td></tr>`,
+			`<tr><td>${escapeHtml(t("cart.discount", text))}</td><td class="amt">−${escapeHtml(formatMoney(order.discountTotal))}</td></tr>`,
 		);
 	}
 	if (order.shippingTotal.amount > 0) {
 		totalRows.push(
-			`<tr><td>Shipping</td><td class="amt">${escapeHtml(formatMoney(order.shippingTotal))}</td></tr>`,
+			`<tr><td>${escapeHtml(t("cart.shipping", text))}</td><td class="amt">${escapeHtml(formatMoney(order.shippingTotal))}</td></tr>`,
 		);
 	}
-	for (const row of taxRows(order.taxLines, order.taxTotal, Boolean(order.inclusiveTax))) {
+	for (const row of taxRows(order.taxLines, order.taxTotal, Boolean(order.inclusiveTax), text)) {
 		totalRows.push(
 			`<tr><td>${escapeHtml(row.label)}</td><td class="amt">${escapeHtml(formatMoney(row.amount))}</td></tr>`,
 		);
 	}
 	totalRows.push(
-		`<tr class="grand"><td>Total</td><td class="amt">${escapeHtml(formatMoney(order.total))}</td></tr>`,
+		`<tr class="grand"><td>${escapeHtml(t("cart.total", text))}</td><td class="amt">${escapeHtml(formatMoney(order.total))}</td></tr>`,
 	);
 
 	const button = viewOrderUrl
-		? `<p style="margin-top:20px;"><a class="btn" href="${escapeHtml(viewOrderUrl)}">View order</a></p>`
+		? `<p style="margin-top:20px;"><a class="btn" href="${escapeHtml(viewOrderUrl)}">${escapeHtml(t("email.receipt.viewOrder", text))}</a></p>`
 		: "";
 
 	const downloadLinks = downloads.length
-		? `<h2>Downloads</h2><ul>${downloads
+		? `<h2>${escapeHtml(t("email.receipt.downloads", text))}</h2><ul>${downloads
 				.map(
 					({ name, url }) =>
 						`<li><a href="${escapeHtml(url)}" rel="noreferrer">${escapeHtml(name)}</a></li>`,
@@ -114,26 +122,27 @@ export function composeOrderReceipt(input: ComposeReceiptInput): ComposedEmail {
 		: "";
 
 	const body = `
-	<h1>Order ${escapeHtml(order.orderNumber)} confirmed</h1>
-	<p>${escapeHtml(greet(order.billingAddress.firstName))}</p>
-	<p>Thanks for your order. Your payment of <strong>${escapeHtml(formatMoney(order.total))}</strong> has been received — we'll email again when it ships.</p>
+	<h1>${escapeHtml(t("email.receipt.heading", text, vars))}</h1>
+	<p>${escapeHtml(greet(order.billingAddress.firstName, text))}</p>
+	<p>${t("email.receipt.thanksHtml", text, { total: `<strong>${escapeHtml(formatMoney(order.total))}</strong>` })}</p>
 
-	<h2>Items</h2>
+	<h2>${escapeHtml(t("email.receipt.items", text))}</h2>
 	<table class="lines" role="presentation">${itemsRows}</table>
 
-	<h2>Summary</h2>
+	<h2>${escapeHtml(t("email.receipt.summary", text))}</h2>
 	<table class="totals" role="presentation">${totalRows.join("")}</table>
 ${button}
 ${downloadLinks}
-	<p class="muted" style="margin-top:24px;">Questions? Just reply to this email.</p>`;
+	<p class="muted" style="margin-top:24px;">${escapeHtml(t("email.receipt.questions", text))}</p>`;
 
 	return {
 		subject,
 		text: textLines.join("\n"),
 		html: renderHtml({
 			siteName,
-			preheader: `Order ${order.orderNumber} — ${formatMoney(order.total)}`,
+			preheader: t("email.receipt.preheader", text, vars),
 			body,
+			footer: escapeHtml(t("email.footer", text, { site: siteName })),
 		}),
 	};
 }
@@ -158,6 +167,7 @@ export async function sendOrderReceipt(
 			siteName: ctx.site.name,
 			...(viewOrderUrl ? { viewOrderUrl } : {}),
 			downloads,
+			text: await loadStorefrontTextOverridesFromKv(ctx.kv),
 		});
 		await ctx.email.send({ to: order.customerEmail, subject, text, html });
 	} catch (err) {

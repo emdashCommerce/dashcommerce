@@ -6,11 +6,13 @@
 // /subscriptions/:token/* routes.
 
 import SubscriptionPortalIsland from "../islands/SubscriptionPortalIsland.tsx";
+import { loadStorefrontTextOverrides } from "../storefront-text";
 
 interface Props {
   token: string;
 }
 
 const { token } = Astro.props;
+const text = await loadStorefrontTextOverrides();
 ---
-<SubscriptionPortalIsland client:load token={token} />
+<SubscriptionPortalIsland client:load token={token} text={text} />
