@@ -1080,6 +1080,7 @@ function EditVendorModal({
 		name?: string;
 		platformFeePercent?: number;
 		payoutCountry?: string;
+		suspended?: boolean;
 		paymentAccounts?: Array<{
 			providerId: string;
 			accountReference: string | null;
@@ -1103,6 +1104,7 @@ function EditVendorModal({
 	});
 	const [saving, setSaving] = useState(false);
 	const [payoutCountry, setPayoutCountry] = useState("");
+	const [suspended, setSuspended] = useState(initial.suspended === true);
 	const asksPayoutCountry =
 		!initial.payoutCountry && providers.some((provider) => !provider.payoutOnboarding);
 	const isValid =
@@ -1170,6 +1172,20 @@ function EditVendorModal({
 						max={100}
 						step={0.1}
 						suffix="%"
+						disabled={saving}
+					/>
+				</FormField>
+				<FormField
+					label="Selling"
+					description="A suspended vendor's products cannot be added to a cart or checked out."
+				>
+					<Select
+						value={suspended ? "suspended" : "selling"}
+						onChange={(e) => setSuspended(e.currentTarget.value === "suspended")}
+						options={[
+							{ value: "selling", label: "Selling" },
+							{ value: "suspended", label: "Suspended" },
+						]}
 						disabled={saving}
 					/>
 				</FormField>
@@ -1248,6 +1264,7 @@ function EditVendorModal({
 								name?: string;
 								platformFeePercent?: number;
 								payoutCountry?: string;
+								suspended?: boolean;
 								paymentAccounts?: Array<{
 									providerId: string;
 									accountReference: string | null;
@@ -1255,6 +1272,7 @@ function EditVendorModal({
 								}>;
 							} = {};
 							if (payoutCountry) patch.payoutCountry = payoutCountry;
+							if (suspended !== (initial.suspended === true)) patch.suspended = suspended;
 							if (name.trim() !== initial.name) patch.name = name.trim();
 							if (fee !== initial.platformFeePercent && typeof fee === "number")
 								patch.platformFeePercent = fee;

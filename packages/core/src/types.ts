@@ -647,6 +647,8 @@ export interface Vendor {
 	 * vendors onboarded before it was recorded.
 	 */
 	payoutCountry?: string;
+	/** Set by the operator to stop this vendor's products being sold. */
+	suspended?: boolean;
 	platformFeePercent: number; // override of global setting; 0-100
 	detailsSubmitted: boolean;
 	chargesEnabled: boolean;

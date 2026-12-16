@@ -53,6 +53,8 @@ import type {
 } from "../types";
 import { randomId } from "../util/ids";
 import { requiresShipping } from "../products/types";
+import { getVendor } from "../vendors/onboarding";
+import { SELLER_UNAVAILABLE, vendorSellBlock } from "../vendors/readiness";
 import { readLiveOnHand, recordStamp } from "../inventory/stock";
 import { sumActiveLocksForProduct } from "../cart/lock";
 
@@ -349,6 +351,13 @@ export const cartRoutes = {
 			const fields = normalizeProductFields(
 				product.data as Record<string, unknown>,
 			);
+
+			if (fields.vendorId) {
+				const vendor = await getVendor(ctx, fields.vendorId);
+				if (await vendorSellBlock(ctx, vendor)) {
+					return jsonResponse(SELLER_UNAVAILABLE, withSessionCookie(setCookie, { status: 409 }));
+				}
+			}
 
 			// Resolve product id to the content ULID so variant.productId checks
 			// are stable even when the client passed a slug.

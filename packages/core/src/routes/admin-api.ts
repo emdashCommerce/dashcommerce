@@ -54,6 +54,7 @@ import type { StripeClientOptions } from "../stripe/client";
 import { call as stripeCall } from "../stripe/client";
 import { findVendorByEmail, getVendor, startOnboarding } from "../vendors/onboarding";
 import { checkPayoutCountry } from "../vendors/payout-country";
+import { vendorSellBlock } from "../vendors/readiness";
 import { syncPayoutsFromStripe } from "../vendors/payouts";
 import { assertTransition } from "../orders/status";
 import {
@@ -1438,7 +1439,10 @@ async function listVendors(ctx: PluginContext, req: Request): Promise<Response> 
 				),
 		);
 	}
-	return json({ items, cursor: result.cursor, hasMore: result.hasMore });
+	const withSellBlock = await Promise.all(
+		items.map(async (vendor) => ({ ...vendor, sellBlock: await vendorSellBlock(ctx, vendor) })),
+	);
+	return json({ items: withSellBlock, cursor: result.cursor, hasMore: result.hasMore });
 }
 
 async function patchVendor(
@@ -1455,8 +1459,15 @@ async function patchVendor(
 		paymentAccount?: PaymentAccountInput;
 		paymentAccounts?: PaymentAccountInput[];
 		payoutCountry?: string;
+		suspended?: boolean;
 	};
 	const patch: Partial<Vendor> = {};
+	if (input.suspended !== undefined) {
+		if (typeof input.suspended !== "boolean") {
+			return json({ error: "suspended must be true or false" }, 400);
+		}
+		patch.suspended = input.suspended;
+	}
 	if (typeof input.name === "string") {
 		const trimmed = input.name.trim();
 		if (!trimmed) return json({ error: "Name cannot be empty" }, 400);

@@ -52,7 +52,9 @@ import { createPaymentIntent } from "../stripe/payment-intents";
 import type { CartLineItem, CartState, StockLockEntry } from "../types";
 import { randomId } from "../util/ids";
 import { getPublicSiteUrl } from "../util/site-url";
+import { getVendor } from "../vendors/onboarding";
 import { computeProviderSplit } from "../vendors/provider-split";
+import { vendorSellBlock } from "../vendors/readiness";
 import { computeSplit, connectEnabled } from "../vendors/split";
 import { resolveSessionId } from "./cart";
 
@@ -120,6 +122,19 @@ async function repriceAndCheckStock(ctx: PluginContext, cart: CartState): Promis
 			continue;
 		}
 		const fields = normalizeProductFields(record.data as Record<string, unknown>);
+		if (fields.vendorId) {
+			// Asked again here: the vendor may have been suspended, or lost their
+			// payout account, after the item went into the cart.
+			const vendor = await getVendor(ctx, fields.vendorId);
+			if (await vendorSellBlock(ctx, vendor)) {
+				errors.push({
+					lineId: line.lineId,
+					productId: line.productId,
+					reason: "seller unavailable",
+				});
+				continue;
+			}
+		}
 		if (fields.type === "variable" && !line.variantId) {
 			errors.push({ lineId: line.lineId, productId: line.productId, reason: "variant required" });
 			continue;
