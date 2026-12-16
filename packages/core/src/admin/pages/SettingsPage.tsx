@@ -12,6 +12,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { CheckoutMode, TaxMode } from "../../settings/schema";
 import {
 	Alert,
 	Button,
@@ -29,7 +30,6 @@ import {
 	toast,
 	usePluginAPI,
 } from "../kit";
-import type { CheckoutMode, TaxMode } from "../../settings/schema";
 import { T } from "../theme";
 import { ProviderCards } from "./ProviderCards";
 
@@ -40,7 +40,8 @@ type Group =
 	| "downloads"
 	| "marketing"
 	| "connect"
-	| "stripe";
+	| "stripe"
+	| "extensions";
 
 interface GroupSpec {
 	id: Group;
@@ -87,6 +88,12 @@ const GROUPS: GroupSpec[] = [
 		description:
 			"Enable to onboard vendors and split payouts on each sale. Disable to run as a single seller.",
 	},
+	{
+		id: "extensions",
+		title: "Extensions",
+		description:
+			"Shared secret for sibling plugins such as print-on-demand. They send it as X-DashCommerce-Extension-Secret. EmDash plugins cannot call each other in-process.",
+	},
 ];
 
 interface SettingsShape {
@@ -110,6 +117,7 @@ interface SettingsShape {
 	stripeSecretKey: string | null;
 	stripePublishableKey: string | null;
 	stripeWebhookSecret: string | null;
+	extensionSecret: string | null;
 	checkoutMode: CheckoutMode | null;
 	paymentProvider: string | null;
 	_secrets: Record<string, SecretMeta>;
@@ -402,6 +410,11 @@ export function SettingsPage() {
 							Only an admin can change vendor payout settings.
 						</Alert>
 					)}
+					{group.id === "extensions" && saved._canManagePayments === false && (
+						<Alert type="info" title="Admins only">
+							Only an admin can change the extension secret.
+						</Alert>
+					)}
 					<GroupBody
 						group={group.id}
 						saved={saved}
@@ -413,7 +426,9 @@ export function SettingsPage() {
 						setField={setField}
 						disabled={
 							saving ||
-							((isPaymentGroup(group.id) || group.id === "connect") &&
+							((isPaymentGroup(group.id) ||
+								group.id === "connect" ||
+								group.id === "extensions") &&
 								saved._canManagePayments === false)
 						}
 					/>
@@ -829,6 +844,55 @@ function GroupBody({
 						{...(errors.abandonedCartTokenTtlDays ? { invalid: true } : {})}
 					/>
 				</FormField>
+			</>
+		);
+	}
+
+	if (group === "extensions") {
+		const generated = typeof draft.extensionSecret === "string" ? draft.extensionSecret : "";
+		return (
+			<>
+				{generated ? (
+					<FormField
+						label="Extension shared secret"
+						description="Copy this now, then save. It is masked after save. Sibling plugins send it as X-DashCommerce-Extension-Secret."
+						error={errors.extensionSecret}
+					>
+						<Input
+							value={generated}
+							onChange={(e) => {
+								const raw = e.currentTarget.value;
+								setField("extensionSecret", raw === "" ? undefined : raw);
+							}}
+							autoComplete="off"
+							disabled={disabled}
+						/>
+					</FormField>
+				) : (
+					<SecretField
+						keyName="extensionSecret"
+						label="Extension shared secret"
+						description="At least 16 characters. Sibling plugins send this as X-DashCommerce-Extension-Secret (or Authorization: Bearer). Generate one, copy it, then save."
+						saved={saved}
+						draft={draft}
+						errors={errors}
+						setField={setField}
+						disabled={disabled}
+					/>
+				)}
+				<Button
+					variant="secondary"
+					disabled={disabled}
+					onClick={() => {
+						const bytes = new Uint8Array(32);
+						crypto.getRandomValues(bytes);
+						let hex = "";
+						for (const b of bytes) hex += b.toString(16).padStart(2, "0");
+						setField("extensionSecret", hex);
+					}}
+				>
+					Generate a secret
+				</Button>
 			</>
 		);
 	}

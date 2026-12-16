@@ -144,6 +144,12 @@ POST   /reviews/item                      Submit a review (moderation queue)
 
 GET    /config-check                      Read-only health check (Stripe keys present, etc.)
 
+GET    /extension/orders/item?id=         Authorised extension: order + items
+GET    /extension/orders?since=           Authorised extension: orders changed since
+GET    /extension/events?since=           Authorised extension: outbox (order.paid/cancelled/refunded)
+GET    /extension/products/variants       Authorised extension: product variants
+POST   /extension/orders/fulfill          Authorised extension: mark fulfilled (tracking, emails)
+
 GET    /stock?ids={id,id}                 Live on-hand for product cards (plugin `stock_levels`, not published `stock_quantity`)
 ```
 
@@ -215,7 +221,7 @@ GET    /admin/reports/mrr                 Active subscription MRR by currency
 
 ### Plugin storage collections
 
-24 collections declared in [`storage-collections.ts`](./src/storage-collections.ts):
+25 collections declared in [`storage-collections.ts`](./src/storage-collections.ts):
 
 ```
 orders · order_items · refunds · refund_dispatches · abandoned_cart_reminders
@@ -223,7 +229,7 @@ customers · customer_addresses · product_variants
 coupons · coupon_usage · shipping_zones · shipping_methods · shipping_classes
 tax_rates · subscriptions · subscription_invoices · reviews · review_summaries
 vendors · vendor_payouts · inventory_ledger · stock_levels · download_grants
-stripe_events
+stripe_events · integration_events
 ```
 
 Plus one *content* collection declared by the host via `defineProductsCollection()`:
@@ -382,6 +388,8 @@ The plugin sends these transactional emails via `ctx.email.send` (HTML + plain t
 | Vendor payout | `emails/vendor-payout` | Webhook `payout.paid` |
 
 All senders are idempotent via `ctx.kv` de-dup keys.
+
+Authorised extensions also see an `integration_events` outbox (`order.paid`, `order.cancelled`, `order.refunded`). Auth is `X-DashCommerce-Extension-Secret` matching `settings:extensionSecret`. See [docs/specs/extension-api.md](../../docs/specs/extension-api.md). EmDash plugins cannot call each other in-process.
 
 ## Development
 

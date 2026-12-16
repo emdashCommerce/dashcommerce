@@ -8,9 +8,9 @@
  * need to understand the internal coercion rules — they only check `ok`.
  */
 
+import { DEFAULT_SKIN_VALUE, SKIN_ID_PATTERN } from "../astro/skin-contract";
 import { isValidCountryCode } from "../data/countries";
 import { isValidCurrencyCode, normalizeCurrencyList } from "../data/currencies";
-import { DEFAULT_SKIN_VALUE, SKIN_ID_PATTERN } from "../astro/skin-contract";
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -82,6 +82,7 @@ export const SETTINGS_KEYS = [
 	"paymentProvider",
 	"storefrontSkin",
 	"allowSkinPreview",
+	"extensionSecret",
 ] as const;
 
 export type SettingsKey = (typeof SETTINGS_KEYS)[number];
@@ -89,6 +90,7 @@ export type SettingsKey = (typeof SETTINGS_KEYS)[number];
 export const SECRET_SETTINGS_KEYS: ReadonlySet<string> = new Set<string>([
 	"stripeSecretKey",
 	"stripeWebhookSecret",
+	"extensionSecret",
 ]);
 
 /** Sentinel the admin form writes when a secret is left untouched. */
@@ -194,6 +196,12 @@ export function validateSettingsKey(
 				return bad("paymentProvider must be a lowercase id (e.g. stripe, paystack, mock)");
 			}
 			return ok(value);
+		}
+		case "extensionSecret": {
+			if (typeof value !== "string" || value.trim().length < 16) {
+				return bad("extensionSecret must be at least 16 characters");
+			}
+			return ok(value.trim());
 		}
 		case "storefrontSkin": {
 			// The active skin's id; "" (or "default") is the template's own look.

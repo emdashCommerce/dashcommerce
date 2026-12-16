@@ -47,11 +47,12 @@ import { checkoutRoutes } from "./routes/checkout";
 import { configCheckRoutes } from "./routes/config-check";
 import { customerPortalRoutes } from "./routes/customer-portal";
 import { downloadsRoutes } from "./routes/downloads";
+import { extensionApiRoutes } from "./routes/extension-api";
 import { ordersPublicRoutes } from "./routes/orders-public";
 import { reviewsPublicRoutes } from "./routes/reviews-public";
 import { skinsRoutes } from "./routes/skins";
-import { subscriptionsPublicRoutes } from "./routes/subscriptions-public";
 import { stockRoutes } from "./routes/stock";
+import { subscriptionsPublicRoutes } from "./routes/subscriptions-public";
 import { webhookRoutes } from "./routes/webhook";
 import { DASHCOMMERCE_STORAGE } from "./storage-collections";
 import { validateEmDashCompatibility } from "./version-check";
@@ -107,6 +108,7 @@ export const ROUTES = {
 	...configCheckRoutes,
 	...customerPortalRoutes,
 	...downloadsRoutes,
+	...extensionApiRoutes,
 	...ordersPublicRoutes,
 	...reviewsPublicRoutes,
 	...subscriptionsPublicRoutes,

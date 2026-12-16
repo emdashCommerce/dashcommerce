@@ -284,6 +284,16 @@ export interface Order {
 	paidAt?: IsoDateTime;
 	completedAt?: IsoDateTime;
 	cancelledAt?: IsoDateTime;
+	/** Set when the merchant or an extension marks the order fulfilled. */
+	tracking?: OrderTracking;
+}
+
+/** Shipment tracking stored on the order when it is marked fulfilled. */
+export interface OrderTracking {
+	carrier?: string;
+	trackingNumber?: string;
+	trackingUrl?: string;
+	shippedAt?: IsoDateTime;
 }
 
 export interface OrderItem {
@@ -750,6 +760,25 @@ export interface StripeEventRecord {
 	id: string;
 	stripeEventId: string;
 	type: string;
+	createdAt: IsoDateTime;
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+// Integration outbox (plugin storage)
+// ────────────────────────────────────────────────────────────────────────────
+
+export type IntegrationEventType = "order.paid" | "order.cancelled" | "order.refunded";
+
+/**
+ * Idempotent outbox row for authorised extensions (print-on-demand, etc).
+ * `eventId` is the unique business key; `id` is the storage row id.
+ */
+export interface IntegrationEvent {
+	id: string;
+	eventId: string;
+	type: IntegrationEventType;
+	orderId: string;
+	payload: Record<string, unknown>;
 	createdAt: IsoDateTime;
 }
 

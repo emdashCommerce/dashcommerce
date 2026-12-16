@@ -19,7 +19,11 @@
  */
 
 import type { PluginContext, StorageCollection } from "emdash";
-import { restoreForOrderItem, restoreOrderItems, reverseRestockForRefund } from "../inventory/restore";
+import {
+	restoreForOrderItem,
+	restoreOrderItems,
+	reverseRestockForRefund,
+} from "../inventory/restore";
 import { CurrencyMismatchError, type Money, add, money } from "../money";
 import { loadPaymentProviderCredentials, requirePaymentProvider } from "../payment-provider";
 import type { StripeClientOptions } from "../stripe/client";
@@ -28,6 +32,7 @@ import type { Order, OrderStatus, Refund } from "../types";
 import { randomId } from "../util/ids";
 import { isUniqueViolation } from "../util/storage";
 import { loadOrder, loadOrderItems, refundsStore } from "./create";
+import { emitOrderRefunded } from "./integration-events";
 import { sendRefundReceipt } from "./receipt";
 import { deriveOrderStatusFromRefunds, derivePaymentStatus } from "./status";
 
@@ -325,6 +330,11 @@ async function applyOrderRefund(
 	// Email.
 	await sendRefundReceipt(ctx, updatedOrder, refund);
 
+	await emitOrderRefunded(ctx, updatedOrder, refund.id, {
+		amount: refund.amount,
+		stripeRefundId: refund.stripeRefundId,
+	});
+
 	return refund;
 }
 
@@ -452,15 +462,20 @@ export async function recordRefundFromWebhook(
 		order.paidTotal.amount,
 		newRefundedTotal.amount,
 	);
-	await ordersStore(ctx).put(order.id, {
+	const updatedOrder: Order = {
 		...order,
 		refundedTotal: newRefundedTotal,
 		paymentStatus,
 		status,
 		updatedAt: new Date().toISOString(),
-	});
+	};
+	await ordersStore(ctx).put(order.id, updatedOrder);
 
 	await sendRefundReceipt(ctx, order, refund);
+	await emitOrderRefunded(ctx, updatedOrder, refund.id, {
+		amount: refund.amount,
+		stripeRefundId: refund.stripeRefundId,
+	});
 	return refund;
 }
 
