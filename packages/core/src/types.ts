@@ -162,6 +162,13 @@ export interface InclusiveTaxDetails {
 	label?: string;
 }
 
+/** One vendor's shipping fee on a cart or order. The name is shown to the shopper. */
+export interface VendorShippingFee {
+	vendorId: string;
+	vendorName: string;
+	amount: Money;
+}
+
 export interface CartState {
 	sessionId: string;
 	userId?: string;
@@ -171,6 +178,14 @@ export interface CartState {
 	shippingAddress?: Address;
 	billingAddress?: Address;
 	shippingMethod?: { id: string; label: string; amount: Money };
+	/**
+	 * What each vendor charges to ship their physical lines to the cart's
+	 * country. Refreshed from the vendor records by `refreshVendorShipping`;
+	 * `shippingTotal` is these plus the platform's `shippingMethod`.
+	 */
+	vendorShipping?: VendorShippingFee[];
+	/** Physical lines whose vendor does not ship to the cart's country. */
+	unshippableLineIds?: string[];
 	taxLines: TaxLine[];
 	subtotal: Money;
 	discountTotal: Money;
@@ -243,6 +258,8 @@ export interface Order {
 	shippingAddress: Address;
 	shippingMethodId?: string;
 	shippingMethodLabel?: string;
+	/** The vendors' part of `shippingTotal`; the rest is the platform's method. */
+	vendorShipping?: VendorShippingFee[];
 	subtotal: Money;
 	discountTotal: Money;
 	shippingTotal: Money;
@@ -629,6 +646,13 @@ export interface VendorPaymentAccount {
 	updatedAt: IsoDateTime;
 }
 
+export interface VendorShippingRule {
+	/** ISO-2 countries this rule covers. */
+	countries: string[];
+	/** One fee per order, per currency, in minor units. */
+	fee: Record<CurrencyCode, number>;
+}
+
 export interface Vendor {
 	id: string;
 	/**
@@ -649,6 +673,12 @@ export interface Vendor {
 	payoutCountry?: string;
 	/** Set by the operator to stop this vendor's products being sold. */
 	suspended?: boolean;
+	/**
+	 * Where the vendor ships their physical products and what one order
+	 * costs. A country appears in at most one rule; a country in none is not
+	 * shipped to.
+	 */
+	shippingRules?: VendorShippingRule[];
 	platformFeePercent: number; // override of global setting; 0-100
 	detailsSubmitted: boolean;
 	chargesEnabled: boolean;

@@ -55,6 +55,11 @@ import { randomId } from "../util/ids";
 import { requiresShipping } from "../products/types";
 import { getVendor } from "../vendors/onboarding";
 import { SELLER_UNAVAILABLE, vendorSellBlock } from "../vendors/readiness";
+import {
+	platformShippedItems,
+	refreshVendorShipping,
+	vendorShipToCountries,
+} from "../vendors/shipping";
 import { readLiveOnHand, recordStamp } from "../inventory/stock";
 import { sumActiveLocksForProduct } from "../cart/lock";
 
@@ -253,6 +258,16 @@ export const cartRoutes = {
 			if (items.every((item) => item.isDigital)) {
 				return Response.json({ digitalOnly: true, destinations: [] }, { headers });
 			}
+			// A country is offered when every vendor shipping their own lines has a
+			// rule for it and, if the platform ships any lines, so does the platform.
+			const vendorCountries = await vendorShipToCountries(ctx, items, cart.currency);
+			const platformItems = await platformShippedItems(ctx, items);
+			if (vendorCountries && platformItems.every((item) => item.isDigital)) {
+				const destinations = [...vendorCountries]
+					.sort()
+					.map((country) => ({ country, anyRegion: true, regions: [], excludedRegions: [] }));
+				return Response.json({ digitalOnly: false, destinations }, { headers });
+			}
 			const stores = ctx.storage as unknown as {
 				shipping_zones: StorageCollection<ShippingZone>;
 				shipping_methods: StorageCollection<ShippingMethod>;
@@ -266,7 +281,7 @@ export const cartRoutes = {
 					.filter(
 						({ id }) =>
 							calculateRates({
-								items,
+								items: platformItems,
 								currency: cart.currency,
 								methods: methods.filter((method) => method.zoneId === id),
 								couponsGiveFreeShipping: cart.coupons.some((coupon) => coupon.freeShipping),
@@ -283,6 +298,7 @@ export const cartRoutes = {
 				}
 			}
 			const destinations = [...regionsByCountry]
+				.filter(([country]) => !vendorCountries || vendorCountries.has(country.toUpperCase()))
 				.sort(([a], [b]) => a.localeCompare(b))
 				.flatMap(([country, configured]) => {
 					const supportsRegion = (region: string) => {
@@ -354,7 +370,7 @@ export const cartRoutes = {
 
 			if (fields.vendorId) {
 				const vendor = await getVendor(ctx, fields.vendorId);
-				if (await vendorSellBlock(ctx, vendor)) {
+				if (await vendorSellBlock(ctx, vendor, requiresShipping(fields))) {
 					return jsonResponse(SELLER_UNAVAILABLE, withSessionCookie(setCookie, { status: 409 }));
 				}
 			}
@@ -463,7 +479,7 @@ export const cartRoutes = {
 				items = [...cart.items, newItem];
 			}
 
-			const withItems = { ...cart, items };
+			const withItems = await refreshVendorShipping(ctx, { ...cart, items });
 			const refreshed = await refreshAppliedCoupons(ctx, withItems);
 			const updated = recalculate(refreshed, await readPricingPolicy(ctx));
 			const saved = await save(ctx, updated);
@@ -495,6 +511,8 @@ export const cartRoutes = {
 				items: [],
 				coupons: [],
 				shippingMethod: undefined,
+				vendorShipping: undefined,
+				unshippableLineIds: undefined,
 			};
 			const saved = await save(
 				ctx,
@@ -545,7 +563,7 @@ export const cartRoutes = {
 			const { sessionId, setCookie } = resolveSessionId(routeCtx.request);
 			const cart = await getOrCreate(ctx, sessionId, await defaultCurrency(ctx));
 			const updated = recalculate(
-				{ ...cart, shippingAddress: body.address },
+				await refreshVendorShipping(ctx, { ...cart, shippingAddress: body.address }),
 				await readPricingPolicy(ctx),
 			);
 			const saved = await save(ctx, updated);
@@ -575,7 +593,10 @@ export const cartRoutes = {
 			if (body.billingAddress) next.billingAddress = body.billingAddress;
 			if (body.shippingAddress) next.shippingAddress = body.shippingAddress;
 			if (body.notes !== undefined) next.notes = body.notes;
-			const updated = recalculate(next, await readPricingPolicy(ctx));
+			const updated = recalculate(
+				await refreshVendorShipping(ctx, next),
+				await readPricingPolicy(ctx),
+			);
 			const saved = await save(ctx, updated);
 			return cartResponse(saved, setCookie);
 		},
@@ -672,7 +693,7 @@ export const cartRoutes = {
 				return errorResponse("Cart line not found", 404, setCookie);
 			}
 
-			const withItems = { ...cart, items };
+			const withItems = await refreshVendorShipping(ctx, { ...cart, items });
 			const refreshed = await refreshAppliedCoupons(ctx, withItems);
 			const updated = recalculate(refreshed, await readPricingPolicy(ctx));
 			const saved = await save(ctx, updated);
@@ -823,7 +844,10 @@ export const cartRoutes = {
 				// for the new location.
 				shippingMethod: undefined,
 			};
-			const updated = recalculate(nextCart, await readPricingPolicy(ctx));
+			const updated = recalculate(
+				await refreshVendorShipping(ctx, nextCart),
+				await readPricingPolicy(ctx),
+			);
 			const saved = await save(ctx, updated);
 			return cartResponse(saved, setCookie);
 		},
@@ -833,7 +857,9 @@ export const cartRoutes = {
 	 * Read the shipping rate options for the current cart's shipping
 	 * address. Matches the address against configured zones (first
 	 * match wins by `order`), then calls `calculateRates` with the
-	 * zone's methods.
+	 * zone's methods and the lines the platform ships. `required` is false
+	 * when it ships none of them, as in a cart of vendors' items that each
+	 * carry their own fee: checkout then needs no method.
 	 */
 	"cart/shipping-methods": {
 		public: true,
@@ -868,8 +894,14 @@ export const cartRoutes = {
 			...r.data,
 			id: r.id,
 		}));
+		const items = await platformShippedItems(ctx, cart.items);
+		const required = items.some((item) => !item.isDigital);
 		const zone = pickZone(cart.shippingAddress, zones);
-		if (!zone) return jsonResponse({ options: [] }, withSessionCookie(setCookie));
+		// When every physical line is a vendor's there is nothing for the
+		// platform to quote.
+		if (!zone || (!required && cart.items.some((item) => !item.isDigital))) {
+			return jsonResponse({ options: [], required }, withSessionCookie(setCookie));
+		}
 		// Fetch all methods and filter in JS — EmDash's .where builds SQLite-style
 		// SQL that breaks on Postgres (syntax error near "="). This fetch+filter
 		// approach works across both databases.
@@ -878,12 +910,12 @@ export const cartRoutes = {
 			.filter((m) => m.zoneId === zone.id && (m.enabled === true || (m.enabled as unknown) === 1));
 
 			const options = calculateRates({
-				items: cart.items,
+				items,
 				currency: cart.currency,
 				methods,
 				couponsGiveFreeShipping: cart.coupons.some((c) => c.freeShipping),
 			});
-			return jsonResponse({ options }, withSessionCookie(setCookie));
+			return jsonResponse({ options, required }, withSessionCookie(setCookie));
 		},
 	},
 
@@ -936,7 +968,7 @@ export const cartRoutes = {
 			.map((r) => ({ ...r.data, id: r.id }))
 			.filter((m) => m.zoneId === zone.id && (m.enabled === true || (m.enabled as unknown) === 1));
 			const options = calculateRates({
-				items: cart.items,
+				items: await platformShippedItems(ctx, cart.items),
 				currency: cart.currency,
 				methods,
 				couponsGiveFreeShipping: cart.coupons.some((c) => c.freeShipping),
@@ -953,7 +985,11 @@ export const cartRoutes = {
 					amount: chosen.amount,
 				},
 			};
-			const updated = recalculate(nextCart, await readPricingPolicy(ctx));
+			// Drops the method again when the platform ships none of the lines.
+			const updated = recalculate(
+				await refreshVendorShipping(ctx, nextCart),
+				await readPricingPolicy(ctx),
+			);
 			const saved = await save(ctx, updated);
 			return cartResponse(saved, setCookie);
 		},

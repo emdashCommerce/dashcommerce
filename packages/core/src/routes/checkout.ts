@@ -55,6 +55,7 @@ import { getPublicSiteUrl } from "../util/site-url";
 import { getVendor } from "../vendors/onboarding";
 import { computeProviderSplit } from "../vendors/provider-split";
 import { vendorSellBlock } from "../vendors/readiness";
+import { platformShippedItems, refreshVendorShipping } from "../vendors/shipping";
 import { computeSplit, connectEnabled } from "../vendors/split";
 import { resolveSessionId } from "./cart";
 
@@ -124,9 +125,9 @@ async function repriceAndCheckStock(ctx: PluginContext, cart: CartState): Promis
 		const fields = normalizeProductFields(record.data as Record<string, unknown>);
 		if (fields.vendorId) {
 			// Asked again here: the vendor may have been suspended, or lost their
-			// payout account, after the item went into the cart.
+			// payout account or shipping rules, after the item went into the cart.
 			const vendor = await getVendor(ctx, fields.vendorId);
-			if (await vendorSellBlock(ctx, vendor)) {
+			if (await vendorSellBlock(ctx, vendor, requiresShipping(fields))) {
 				errors.push({
 					lineId: line.lineId,
 					productId: line.productId,
@@ -253,11 +254,37 @@ async function finalizeCheckoutCart(
 ): Promise<CartState> {
 	let next: CartState = { ...cart, items: repricedItems };
 	next = await refreshAppliedCoupons(ctx, next);
+	// From the vendor records, never from the amounts stored on the cart.
+	next = await refreshVendorShipping(ctx, next);
 	next = await requoteShipping(ctx, next);
 	const renewalPolicy = cart.inclusiveTax && policy.inclusiveTax
 		? { ...policy, inclusiveTax: undefined }
 		: policy;
 	return recalculate(next, renewalPolicy);
+}
+
+/**
+ * The 409 for a cart holding physical lines whose vendor does not ship to its
+ * country, or null. The corrected cart is saved so the storefront shows the
+ * same lines.
+ */
+async function vendorDoesNotShip(ctx: PluginContext, cart: CartState): Promise<Response | null> {
+	if (!cart.unshippableLineIds?.length) return null;
+	await save(ctx, cart);
+	return Response.json(
+		{
+			error: "Some items in your cart can't be shipped to your country. Remove them to continue.",
+			code: "vendor_does_not_ship",
+			lineIds: cart.unshippableLineIds,
+			cart,
+		},
+		{ status: 409 },
+	);
+}
+
+/** Whether the shopper has to pick one of the store's own shipping methods. */
+async function platformMethodRequired(ctx: PluginContext, cart: CartState): Promise<boolean> {
+	return (await platformShippedItems(ctx, cart.items)).some((line) => !line.isDigital);
 }
 
 /**
@@ -358,9 +385,11 @@ export const checkoutRoutes = {
 				);
 			}
 			const recalculated = await finalizeCheckoutCart(ctx, withContact, items, policy);
+			const unshippable = await vendorDoesNotShip(ctx, recalculated);
+			if (unshippable) return unshippable;
 			// Same rule as create-session: the form asks for the intent as soon as
 			// the address is saved, which is before the shopper picks a rate.
-			if (recalculated.items.some((line) => !line.isDigital) && !recalculated.shippingMethod) {
+			if ((await platformMethodRequired(ctx, recalculated)) && !recalculated.shippingMethod) {
 				await save(ctx, recalculated);
 				return Response.json(
 					{
@@ -635,7 +664,9 @@ export const checkoutRoutes = {
 					{ status: 409 },
 				);
 			}
-			if (hasPhysical && !recalculated.shippingMethod) {
+			const unshippable = await vendorDoesNotShip(ctx, recalculated);
+			if (unshippable) return unshippable;
+			if ((await platformMethodRequired(ctx, recalculated)) && !recalculated.shippingMethod) {
 				await save(ctx, recalculated);
 				return Response.json(
 					{
@@ -861,16 +892,30 @@ export const checkoutRoutes = {
 				});
 			}
 
-			const shippingOptions: CheckoutShippingOption[] = linesSource.shippingMethod
+			// A provider is given one shipping amount to charge. With vendors'
+			// fees in the cart that is the whole shipping total, under a plain
+			// label; the cart and the order keep the per-seller amounts.
+			const shippingOptions: CheckoutShippingOption[] = linesSource.vendorShipping?.length
 				? [
 						{
-							displayName: linesSource.shippingMethod.label,
-							amount: linesSource.shippingMethod.amount.amount,
-							currency: linesSource.shippingMethod.amount.currency.toLowerCase(),
-							metadata: { shippingMethodId: linesSource.shippingMethod.id },
+							displayName: "Shipping",
+							amount: linesSource.shippingTotal.amount,
+							currency: linesSource.shippingTotal.currency.toLowerCase(),
+							...(linesSource.shippingMethod
+								? { metadata: { shippingMethodId: linesSource.shippingMethod.id } }
+								: {}),
 						},
 					]
-				: [];
+				: linesSource.shippingMethod
+					? [
+							{
+								displayName: linesSource.shippingMethod.label,
+								amount: linesSource.shippingMethod.amount.amount,
+								currency: linesSource.shippingMethod.amount.currency.toLowerCase(),
+								metadata: { shippingMethodId: linesSource.shippingMethod.id },
+							},
+						]
+					: [];
 
 			// Use getPublicSiteUrl() to ensure we never use localhost or stale
 			// database options (emdash:site_url) for Stripe redirect URLs.

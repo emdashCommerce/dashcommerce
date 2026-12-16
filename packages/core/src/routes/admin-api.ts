@@ -55,6 +55,7 @@ import { call as stripeCall } from "../stripe/client";
 import { findVendorByEmail, getVendor, startOnboarding } from "../vendors/onboarding";
 import { checkPayoutCountry } from "../vendors/payout-country";
 import { vendorSellBlock } from "../vendors/readiness";
+import { parseShippingRules } from "../vendors/shipping";
 import { syncPayoutsFromStripe } from "../vendors/payouts";
 import { assertTransition } from "../orders/status";
 import {
@@ -1460,8 +1461,18 @@ async function patchVendor(
 		paymentAccounts?: PaymentAccountInput[];
 		payoutCountry?: string;
 		suspended?: boolean;
+		shippingRules?: unknown;
 	};
 	const patch: Partial<Vendor> = {};
+	if (input.shippingRules !== undefined) {
+		const enabled = await ctx.kv.get<string[]>("settings:enabledCurrencies");
+		const currencies = enabled?.length
+			? enabled
+			: [(await ctx.kv.get<string>("settings:defaultCurrency")) ?? "USD"];
+		const parsed = parseShippingRules(input.shippingRules, currencies);
+		if ("error" in parsed) return json({ error: parsed.error }, 400);
+		patch.shippingRules = parsed.rules;
+	}
 	if (input.suspended !== undefined) {
 		if (typeof input.suspended !== "boolean") {
 			return json({ error: "suspended must be true or false" }, 400);

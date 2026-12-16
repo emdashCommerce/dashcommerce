@@ -7,6 +7,7 @@
 
 import type { PluginContext } from "emdash";
 import type { CartState, ShippingMethod, ShippingZone } from "../types";
+import { platformShippedItems } from "../vendors/shipping";
 import { calculateRates, pickZone } from "./calculate";
 
 /**
@@ -87,5 +88,8 @@ export async function requoteShipping(
 				(m.enabled === true || (m.enabled as unknown) === 1),
 		);
 
-	return requoteShippingMethod(cart, methods);
+	// Quoted from the lines the platform ships, so a vendor's items do not
+	// change a weight-based or free-over-threshold rate.
+	const items = await platformShippedItems(ctx, cart.items);
+	return { ...cart, shippingMethod: requoteShippingMethod({ ...cart, items }, methods).shippingMethod };
 }

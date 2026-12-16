@@ -368,6 +368,7 @@ export async function createOrderFromPaymentIntent(
 		shippingAddress: cart.shippingAddress,
 		...(cart.shippingMethod ? { shippingMethodId: cart.shippingMethod.id } : {}),
 		...(cart.shippingMethod ? { shippingMethodLabel: cart.shippingMethod.label } : {}),
+		...(cart.vendorShipping?.length ? { vendorShipping: cart.vendorShipping } : {}),
 		subtotal: cart.subtotal,
 		discountTotal: cart.discountTotal,
 		shippingTotal: cart.shippingTotal,
