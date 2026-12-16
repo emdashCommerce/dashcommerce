@@ -9,6 +9,7 @@ const SECRET = "admin-api-test-secret";
 function makeCtx(store = memoryStore(), env: Record<string, string | undefined> = {}) {
 	const fetches: Array<{ url: string; init?: RequestInit }> = [];
 	const ctx = {
+		plugin: { id: "dashcommerce-mailer", version: "0.0.0" },
 		storage: { settings: store },
 		env: { DASHCOMMERCE_SECRET_KEY: SECRET, ...env },
 		http: {
@@ -53,9 +54,30 @@ describe("GET /settings", () => {
 		);
 		expect(status).toBe(200);
 		expect(body.source).toBe("console");
+		expect(body.configured).toBe(false);
 		expect(body.settings).toBeNull();
 		expect(JSON.stringify(body)).not.toContain(SECRET);
 		expect((body.encryption as { ready: boolean }).ready).toBe(true);
+		expect(body.emdash).toEqual({
+			pluginId: "dashcommerce-mailer",
+			hook: "email:deliver",
+			settingsPath: "/_emdash/admin/settings/email",
+		});
+	});
+
+	it("marks configured when env can send", async () => {
+		const { ctx } = makeCtx(memoryStore(), {
+			MAILER_PROVIDER: "resend",
+			RESEND_API_KEY: "re_env",
+			MAIL_FROM: "shop@example.com",
+		});
+		const { status, body } = await asJson(
+			await adminApiRoutes.settings.handler(route("GET", "settings"), ctx),
+		);
+		expect(status).toBe(200);
+		expect(body.source).toBe("env");
+		expect(body.configured).toBe(true);
+		expect(body.provider).toBe("resend");
 	});
 });
 
@@ -90,6 +112,7 @@ describe("PUT /settings", () => {
 		expect(put.status).toBe(200);
 		expect(put.body.ok).toBe(true);
 		expect(put.body.source).toBe("admin");
+		expect(put.body.configured).toBe(true);
 		const saved = store.rows.get(SETTINGS_DOCUMENT_ID);
 		expect(JSON.stringify(saved)).not.toContain("re_live_abcxyz4x9k");
 		expect(

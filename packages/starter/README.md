@@ -94,7 +94,7 @@ If neither is set, the store still boots. The form stays on the page and the API
 
 ## Transactional email
 
-Order receipts, refunds, dunning, abandoned-cart reminders and the rest still go through EmDash's `ctx.email.send` from `@dashcommerce/core`. `@dashcommerce/mailer` is the host-side transport when you want Resend, Postmark, Amazon SES, SMTP, or a console logger:
+Order receipts, refunds, dunning, abandoned-cart reminders and the rest still go through EmDash's `ctx.email.send` from `@dashcommerce/core`. The starter registers `@dashcommerce/mailer` as EmDash's `email:deliver` provider, so **Settings > Email** lists `dashcommerce-mailer`. Configure keys on **Plugins > Mailer**; pick that plugin in Settings > Email if it is not already selected. Auth mail (magic links, invites, password resets) then uses the same transport. You can still send composed templates yourself:
 
 ```ts
 import { createMailerFromEnv, asEmDashEmail, sendComposed } from "@dashcommerce/mailer";

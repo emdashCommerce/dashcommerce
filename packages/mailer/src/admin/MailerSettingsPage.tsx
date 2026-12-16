@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { MailerProviderId } from "../types";
 import {
+	AdminLink,
 	Alert,
 	Button,
 	Card,
@@ -38,6 +39,7 @@ interface SettingsResponse {
 	source: "admin" | "env" | "console";
 	provider: MailerProviderId;
 	from: string | null;
+	configured: boolean;
 	env: {
 		provider?: MailerProviderId;
 		from?: string;
@@ -48,6 +50,11 @@ interface SettingsResponse {
 		configured: boolean;
 	};
 	encryption: { ready: boolean; envVar: string | null };
+	emdash?: {
+		pluginId: string;
+		hook: string;
+		settingsPath: string;
+	};
 	ok?: boolean;
 	error?: string;
 	message?: string;
@@ -272,6 +279,30 @@ export function MailerSettingsPage() {
 				Choose who sends receipts and other store email. Keys are encrypted on the server. Leave a
 				secret blank to keep the saved value.
 			</p>
+
+			<Card title="EmDash email">
+				{payload.configured ? (
+					<Alert type="success" title="Configured">
+						{sourceLabel(payload.source)}
+						{payload.provider ? ` · ${payload.provider}` : ""}
+						{payload.from ? ` · from ${payload.from}` : ""}. Magic links, invites, and password
+						resets use this plugin when it is selected in Settings.
+					</Alert>
+				) : (
+					<Alert type="warning" title="Not configured">
+						Messages are logged on the server until you choose a provider below or set env vars.
+						Then select this plugin in Settings if it is not already the active provider.
+					</Alert>
+				)}
+				<p style={{ color: T.textMuted, margin: "0.75rem 0 0", maxWidth: 640 }}>
+					Email is managed by DashCommerce Mailer. EmDash lists this plugin as{" "}
+					<code>{payload.emdash?.pluginId ?? "dashcommerce-mailer"}</code> under{" "}
+					<AdminLink href={payload.emdash?.settingsPath ?? "/_emdash/admin/settings/email"}>
+						Settings {">"} Email
+					</AdminLink>
+					. Select it so EmDash auth mail uses this transport.
+				</p>
+			</Card>
 
 			<Card title="Active source">
 				<p style={{ margin: 0 }}>

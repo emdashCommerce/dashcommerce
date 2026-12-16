@@ -170,6 +170,20 @@ export function ExternalLink({
 	);
 }
 
+/** Same-origin admin page. Do not open in a new tab. */
+export function AdminLink({
+	href,
+	children,
+	style,
+	...rest
+}: AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }) {
+	return (
+		<a {...rest} href={href} style={{ color: T.link, textDecoration: "underline", ...style }}>
+			{children}
+		</a>
+	);
+}
+
 export function Input({
 	label,
 	style,
