@@ -6,7 +6,8 @@
 // We read those slugs verbatim; callers don't need to normalize.
 
 import { storefrontCurrency } from "../currency";
-import { loadStorefrontTextOverrides, t } from "../storefront-text";
+import { t } from "../storefront-text";
+import { loadStorefrontTextOverrides } from "../storefront-text-load";
 
 interface RawPrice {
 	amount: number;

@@ -7,13 +7,15 @@ import {
 	STOREFRONT_TEXT_DEFAULTS,
 	STOREFRONT_TEXT_GROUPS,
 	STOREFRONT_TEXT_KEYS,
-	clearStorefrontTextCache,
 	interpolate,
-	loadStorefrontTextOverrides,
 	parseStorefrontText,
 	t,
 	validateStorefrontText,
 } from "../src/astro/storefront-text";
+import {
+	clearStorefrontTextCache,
+	loadStorefrontTextOverrides,
+} from "../src/astro/storefront-text-load";
 import { SETTINGS_KEYS, validateSettingsKey } from "../src/settings/schema";
 
 describe("storefront text registry", () => {

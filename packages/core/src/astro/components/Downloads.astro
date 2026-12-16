@@ -20,7 +20,8 @@ interface Props {
   locale?: string;
 }
 
-import { loadStorefrontTextOverrides, t } from "../storefront-text";
+import { t } from "../storefront-text";
+import { loadStorefrontTextOverrides } from "../storefront-text-load";
 
 const { grants, locale } = Astro.props;
 const dtFmt = (iso: string) => new Date(iso).toLocaleString(locale ?? "en-US");

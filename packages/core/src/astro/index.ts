@@ -32,17 +32,19 @@ export {
 	STOREFRONT_TEXT_DEFAULTS,
 	STOREFRONT_TEXT_GROUPS,
 	STOREFRONT_TEXT_KEYS,
-	clearStorefrontTextCache,
 	createT,
 	interpolate,
-	loadStorefrontTextOverrides,
 	parseStorefrontText,
-	storefrontT,
 	t,
 	validateStorefrontText,
 	type StorefrontTextMap,
 	type StorefrontTextVars,
 } from "./storefront-text";
+export {
+	clearStorefrontTextCache,
+	loadStorefrontTextOverrides,
+	storefrontT,
+} from "./storefront-text-load";
 export { default as SkinHead } from "./components/SkinHead.astro";
 import ProductEmbedBlock from "./components/ProductEmbedBlock.astro";
 import ProductGridBlock from "./components/ProductGridBlock.astro";
