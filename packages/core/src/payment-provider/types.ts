@@ -619,6 +619,18 @@ export interface PaymentProvider {
 	): Promise<PaymentProviderBank[]>;
 
 	/**
+	 * ISO 3166-1 alpha-2 countries this store's account can pay vendors in.
+	 * Core lets a vendor choose only from these. Return `null` when the
+	 * provider cannot tell for this account; core then accepts any country
+	 * and leaves the refusal to the provider. A provider that omits the
+	 * method is treated the same way.
+	 */
+	listPayoutCountries?(
+		ctx: PaymentProviderRuntimeContext,
+		credentials: PaymentProviderCredentials,
+	): Promise<readonly string[] | null>;
+
+	/**
 	 * ISO 3166-1 alpha-2 countries where `resolvePayoutAccount` can confirm
 	 * an account name, for a provider whose look-up only works in some
 	 * countries. In any other country the Vendors page doesn't ask for a

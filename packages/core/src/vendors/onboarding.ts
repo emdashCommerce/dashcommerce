@@ -114,6 +114,7 @@ export async function startOnboarding(
 			name: input.name,
 			email: input.email.toLowerCase(),
 			onboardingStatus: "pending",
+			...(input.country ? { payoutCountry: input.country } : {}),
 			platformFeePercent: input.platformFeePercent ?? 0,
 			detailsSubmitted: !!stripeAccount.details_submitted,
 			chargesEnabled: !!stripeAccount.charges_enabled,
@@ -124,6 +125,7 @@ export async function startOnboarding(
 	} else {
 		vendor = {
 			...vendor,
+			...(input.country && !vendor.stripeAccountId ? { payoutCountry: input.country } : {}),
 			stripeAccountId: stripeAccount.id,
 			detailsSubmitted: !!stripeAccount.details_submitted,
 			chargesEnabled: !!stripeAccount.charges_enabled,
@@ -162,8 +164,10 @@ export async function upsertVendorFromStripeAccount(
 ): Promise<Vendor | null> {
 	const existing = await findVendorByStripeAccountId(ctx, account.id);
 	if (!existing) return null;
+	const payoutCountry = existing.payoutCountry ?? account.country?.toUpperCase();
 	const updated: Vendor = {
 		...existing,
+		...(payoutCountry ? { payoutCountry } : {}),
 		detailsSubmitted: !!account.details_submitted,
 		chargesEnabled: !!account.charges_enabled,
 		payoutsEnabled: !!account.payouts_enabled,

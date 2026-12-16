@@ -586,6 +586,38 @@ function VendorOnboardingCard({
 	);
 }
 
+/**
+ * Where a vendor is paid. Asked before a payout account is attached, and the
+ * server checks it against the countries the provider can pay.
+ */
+function PayoutCountryField({
+	value,
+	onChange,
+	disabled,
+}: {
+	value: string;
+	onChange: (next: string) => void;
+	disabled: boolean;
+}) {
+	const countries = useMemo(() => countryOptions(), []);
+	return (
+		<FormField
+			label="Payout country"
+			description="Where this vendor is paid. It cannot change while they have a payout account."
+		>
+			<Select
+				value={value}
+				onChange={(e) => onChange(e.currentTarget.value)}
+				options={[
+					{ value: "", label: "Choose a country" },
+					...countries.map((c) => ({ value: c.value, label: c.label })),
+				]}
+				disabled={disabled}
+			/>
+		</FormField>
+	);
+}
+
 function ProviderVendorCard({
 	gate,
 	api,
@@ -600,6 +632,7 @@ function ProviderVendorCard({
 	const [fee, setFee] = useState<number | null>(gate.defaultFeePercent);
 	const [providerId, setProviderId] = useState(gate.splitsProviders[0]?.id ?? "");
 	const [accountReference, setAccountReference] = useState("");
+	const [payoutCountry, setPayoutCountry] = useState("");
 	const [submitting, setSubmitting] = useState(false);
 
 	const valid =
@@ -609,6 +642,7 @@ function ProviderVendorCard({
 		fee >= 0 &&
 		fee <= 100 &&
 		providerId.length > 0 &&
+		payoutCountry.length === 2 &&
 		accountReference.trim().length >= 4;
 
 	async function add(): Promise<void> {
@@ -619,6 +653,7 @@ function ProviderVendorCard({
 				name: name.trim(),
 				email: email.trim(),
 				platformFeePercent: fee ?? 0,
+				payoutCountry,
 				paymentAccount: {
 					providerId,
 					accountReference: accountReference.trim(),
@@ -673,6 +708,7 @@ function ProviderVendorCard({
 					/>
 				</FormField>
 			)}
+			<PayoutCountryField value={payoutCountry} onChange={setPayoutCountry} disabled={submitting} />
 			<FormField
 				label="Payout account"
 				description="The provider's account id for this vendor."
@@ -1043,6 +1079,7 @@ function EditVendorModal({
 	onSave: (patch: {
 		name?: string;
 		platformFeePercent?: number;
+		payoutCountry?: string;
 		paymentAccounts?: Array<{
 			providerId: string;
 			accountReference: string | null;
@@ -1065,6 +1102,9 @@ function EditVendorModal({
 		return out;
 	});
 	const [saving, setSaving] = useState(false);
+	const [payoutCountry, setPayoutCountry] = useState("");
+	const asksPayoutCountry =
+		!initial.payoutCountry && providers.some((provider) => !provider.payoutOnboarding);
 	const isValid =
 		name.trim().length > 0 &&
 		typeof fee === "number" &&
@@ -1133,6 +1173,9 @@ function EditVendorModal({
 						disabled={saving}
 					/>
 				</FormField>
+				{asksPayoutCountry && (
+					<PayoutCountryField value={payoutCountry} onChange={setPayoutCountry} disabled={saving} />
+				)}
 				{providers.map((provider) =>
 					provider.payoutOnboarding ? (
 						<PayoutAccountForm
@@ -1204,12 +1247,14 @@ function EditVendorModal({
 							const patch: {
 								name?: string;
 								platformFeePercent?: number;
+								payoutCountry?: string;
 								paymentAccounts?: Array<{
 									providerId: string;
 									accountReference: string | null;
 									status: VendorPaymentAccount["status"];
 								}>;
 							} = {};
+							if (payoutCountry) patch.payoutCountry = payoutCountry;
 							if (name.trim() !== initial.name) patch.name = name.trim();
 							if (fee !== initial.platformFeePercent && typeof fee === "number")
 								patch.platformFeePercent = fee;

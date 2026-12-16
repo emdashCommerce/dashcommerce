@@ -52,7 +52,8 @@ import { cancel, pause, resume } from "../subscriptions/lifecycle";
 import { listSubscriptionInvoiceRefunds } from "../subscriptions/invoice-refunds";
 import type { StripeClientOptions } from "../stripe/client";
 import { call as stripeCall } from "../stripe/client";
-import { startOnboarding } from "../vendors/onboarding";
+import { findVendorByEmail, getVendor, startOnboarding } from "../vendors/onboarding";
+import { checkPayoutCountry } from "../vendors/payout-country";
 import { syncPayoutsFromStripe } from "../vendors/payouts";
 import { assertTransition } from "../orders/status";
 import {
@@ -1453,6 +1454,7 @@ async function patchVendor(
 		platformFeePercent?: number;
 		paymentAccount?: PaymentAccountInput;
 		paymentAccounts?: PaymentAccountInput[];
+		payoutCountry?: string;
 	};
 	const patch: Partial<Vendor> = {};
 	if (typeof input.name === "string") {
@@ -1474,8 +1476,23 @@ async function patchVendor(
 		for (const raw of accountInputs) {
 			const parsed = parsePaymentAccount(raw);
 			if (!parsed.ok) return json({ error: parsed.error }, 400);
-			if (parsed.account) accounts[parsed.providerId] = parsed.account;
-			else delete accounts[parsed.providerId];
+			if (!parsed.account) {
+				delete accounts[parsed.providerId];
+				continue;
+			}
+			// Saving a vendor resends the accounts they already have; only a
+			// new or changed account has to settle the payout country.
+			if (accounts[parsed.providerId]?.accountReference !== parsed.account.accountReference) {
+				const payout = await checkManualPayoutCountry(
+					ctx,
+					parsed.providerId,
+					current,
+					input.payoutCountry,
+				);
+				if (!payout.ok) return json({ error: payout.error }, payout.status);
+				patch.payoutCountry = payout.country;
+			}
+			accounts[parsed.providerId] = parsed.account;
 		}
 		patch.paymentAccounts = Object.keys(accounts).length > 0 ? accounts : undefined;
 		if (!current.stripeAccountId) {
@@ -1483,6 +1500,13 @@ async function patchVendor(
 				? "active"
 				: "pending";
 		}
+	}
+	if (input.payoutCountry !== undefined && patch.payoutCountry === undefined) {
+		// Set on its own, for a vendor onboarded before it was recorded. The
+		// provider is asked when an account is attached.
+		const payout = await checkPayoutCountry(ctx, null, null, current, input.payoutCountry);
+		if (!payout.ok) return json({ error: payout.error }, payout.status);
+		patch.payoutCountry = payout.country;
 	}
 	if (Object.keys(patch).length === 0) {
 		return json({ error: "No updatable fields provided" }, 400);
@@ -1571,6 +1595,7 @@ async function createVendor(ctx: PluginContext, routeCtx: RouteContext): Promise
 		email?: string;
 		platformFeePercent?: number;
 		paymentAccount?: PaymentAccountInput;
+		payoutCountry?: string;
 	};
 	const name = typeof input.name === "string" ? input.name.trim() : "";
 	if (!name) return json({ error: "name is required" }, 400);
@@ -1584,10 +1609,16 @@ async function createVendor(ctx: PluginContext, routeCtx: RouteContext): Promise
 	}
 
 	const accounts: Record<string, VendorPaymentAccount> = {};
+	let payoutCountry: string | undefined;
 	if (input.paymentAccount) {
 		const parsed = parsePaymentAccount(input.paymentAccount);
 		if (!parsed.ok) return json({ error: parsed.error }, 400);
-		if (parsed.account) accounts[parsed.providerId] = parsed.account;
+		if (parsed.account) {
+			const payout = await checkManualPayoutCountry(ctx, parsed.providerId, null, input.payoutCountry);
+			if (!payout.ok) return json({ error: payout.error }, payout.status);
+			payoutCountry = payout.country;
+			accounts[parsed.providerId] = parsed.account;
+		}
 	}
 
 	const id = randomId();
@@ -1599,6 +1630,7 @@ async function createVendor(ctx: PluginContext, routeCtx: RouteContext): Promise
 		onboardingStatus: Object.values(accounts).some((a) => a.status === "active")
 			? "active"
 			: "pending",
+		...(payoutCountry ? { payoutCountry } : {}),
 		platformFeePercent: fee,
 		detailsSubmitted: false,
 		chargesEnabled: false,
@@ -1609,6 +1641,21 @@ async function createVendor(ctx: PluginContext, routeCtx: RouteContext): Promise
 	};
 	await storeOf<Vendor>(ctx, "vendors").put(id, vendor);
 	return json({ vendor }, 201);
+}
+
+/** Settle a vendor's payout country with `providerId`, asking the provider when it is configured. */
+async function checkManualPayoutCountry(
+	ctx: PluginContext,
+	providerId: string,
+	vendor: Vendor | null,
+	requested: unknown,
+) {
+	const provider = getPaymentProvider(providerId);
+	if (!provider) {
+		return { ok: false as const, status: 400, error: `Unknown payment provider "${providerId}"` };
+	}
+	const credentials = await loadPaymentProviderCredentials(ctx.kv, providerId);
+	return checkPayoutCountry(ctx, provider, credentials, vendor, requested);
 }
 
 function maskAccountNumber(value: string): string {
@@ -1778,6 +1825,9 @@ async function createProviderPayoutAccount(
 		);
 	}
 
+	const payout = await checkPayoutCountry(ctx, provider, credentials, vendor, country);
+	if (!payout.ok) return json({ error: payout.error }, payout.status);
+
 	try {
 		const created = await provider.createPayoutAccount(
 			ctx,
@@ -1824,6 +1874,7 @@ async function createProviderPayoutAccount(
 		const accounts = { ...(vendor.paymentAccounts ?? {}), [providerId]: account };
 		const next: Vendor = {
 			...vendor,
+			payoutCountry: payout.country,
 			paymentAccounts: accounts,
 			...(vendor.stripeAccountId ? {} : { onboardingStatus: "active" }),
 			updatedAt: now,
@@ -1855,6 +1906,7 @@ async function refreshVendorFromStripe(ctx: PluginContext, vendorId: string): Pr
 			details_submitted?: boolean;
 			charges_enabled?: boolean;
 			payouts_enabled?: boolean;
+			country?: string;
 		}>(ctx, {
 			method: "GET",
 			path: `/accounts/${current.stripeAccountId}`,
@@ -1865,8 +1917,10 @@ async function refreshVendorFromStripe(ctx: PluginContext, vendorId: string): Pr
 			: account.details_submitted
 				? "restricted"
 				: "pending";
+		const payoutCountry = current.payoutCountry ?? account.country?.toUpperCase();
 		const next: Vendor = {
 			...current,
+			...(payoutCountry ? { payoutCountry } : {}),
 			detailsSubmitted: !!account.details_submitted,
 			chargesEnabled: !!account.charges_enabled,
 			payoutsEnabled: !!account.payouts_enabled,
@@ -1898,11 +1952,22 @@ async function postVendorOnboardLink(
 	if (!body.email || !body.name || !body.refreshUrl || !body.returnUrl) {
 		return json({ error: "email, name, refreshUrl, returnUrl are required" }, 400);
 	}
+	// A vendor with a Stripe account is only being sent a fresh link. Anyone
+	// else is about to get an account, which is created in one country for good.
+	const existing = body.vendorId
+		? await getVendor(ctx, body.vendorId)
+		: await findVendorByEmail(ctx, body.email.toLowerCase());
+	let country: string | undefined;
+	if (!existing?.stripeAccountId) {
+		const payout = await checkManualPayoutCountry(ctx, "stripe", existing, body.country);
+		if (!payout.ok) return json({ error: payout.error }, payout.status);
+		country = payout.country;
+	}
 	const result = await startOnboarding(ctx, {
 		...(body.vendorId ? { vendorId: body.vendorId } : {}),
 		email: body.email,
 		name: body.name,
-		...(body.country ? { country: body.country } : {}),
+		...(country ? { country } : {}),
 		...(body.platformFeePercent !== undefined
 			? { platformFeePercent: body.platformFeePercent }
 			: {}),

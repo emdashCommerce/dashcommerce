@@ -641,6 +641,12 @@ export interface Vendor {
 	name: string;
 	email: string;
 	onboardingStatus: "pending" | "active" | "restricted";
+	/**
+	 * ISO-2 country the vendor is paid in. Chosen before their payout account
+	 * is created and checked against what the provider can pay. Unset on
+	 * vendors onboarded before it was recorded.
+	 */
+	payoutCountry?: string;
 	platformFeePercent: number; // override of global setting; 0-100
 	detailsSubmitted: boolean;
 	chargesEnabled: boolean;

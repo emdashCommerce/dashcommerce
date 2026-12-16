@@ -16,6 +16,7 @@ import {
 	createCheckoutSession,
 } from "../stripe/checkout-sessions";
 import type { StripeClientOptions } from "../stripe/client";
+import { listAccountCountries } from "../stripe/connect";
 import { type StripePaymentIntent, retrievePaymentIntent } from "../stripe/payment-intents";
 import { createRefund as stripeCreateRefund } from "../stripe/refunds";
 import { verifyStripeSignature } from "../stripe/webhook-verify";
@@ -342,6 +343,10 @@ export const stripePaymentProvider: PaymentProvider = {
 		}
 
 		return unhandled(event.type, event, providerEventId);
+	},
+
+	listPayoutCountries(ctx: PaymentProviderRuntimeContext, credentials: PaymentProviderCredentials) {
+		return listAccountCountries(asPluginContext(ctx), toStripeClient(credentials));
 	},
 
 	async refund(
