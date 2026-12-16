@@ -302,6 +302,30 @@ describe("a cart of one vendor's physical items", () => {
 		]);
 	});
 
+	it("cannot reach payment with a blank ship-to country, on either checkout route", async () => {
+		for (const country of ["", "  "]) {
+			resetPaymentProviders();
+			const hosted = store(MOCK, [vendor("v1", toKenya(300))]);
+			await hosted.add("prod_ticket:v1");
+			await hosted.shipTo(country);
+			const session = await hosted.createSession();
+			expect(session.status).toBe(409);
+			expect(session.body.code).toBe("shipping_location_required");
+			expect(hosted.seen).toEqual([]);
+			expect(hosted.reserved()).toEqual([]);
+
+			// The harness throws on outbound HTTP, so reaching Stripe fails the test.
+			resetPaymentProviders();
+			const embedded = store(CONNECT, [vendor("v1", toKenya(300))]);
+			await embedded.add("prod_ticket:v1");
+			await embedded.shipTo(country);
+			const intent = await embedded.createIntent();
+			expect(intent.status).toBe(409);
+			expect(intent.body.code).toBe("shipping_location_required");
+			expect(embedded.reserved()).toEqual([]);
+		}
+	});
+
 	it("pays the fee through a Stripe PaymentIntent", async () => {
 		const bodies: string[] = [];
 		const s = store(CONNECT, [vendor("v1", toKenya(300))], async (_url, init) => {

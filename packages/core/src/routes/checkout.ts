@@ -55,7 +55,11 @@ import { getPublicSiteUrl } from "../util/site-url";
 import { getVendor } from "../vendors/onboarding";
 import { computeProviderSplit } from "../vendors/provider-split";
 import { vendorSellBlock } from "../vendors/readiness";
-import { platformShippedItems, refreshVendorShipping } from "../vendors/shipping";
+import {
+	platformShippedItems,
+	refreshVendorShipping,
+	vendorShippingSettled,
+} from "../vendors/shipping";
 import { computeSplit, connectEnabled } from "../vendors/split";
 import { resolveSessionId } from "./cart";
 
@@ -269,6 +273,19 @@ async function finalizeCheckoutCart(
  * same lines.
  */
 async function vendorDoesNotShip(ctx: PluginContext, cart: CartState): Promise<Response | null> {
+	// A vendor's physical lines with no fee and no refusal: the country is
+	// blank, so their shipping cannot be priced. Never charge without it.
+	if (!(await vendorShippingSettled(ctx, cart))) {
+		await save(ctx, cart);
+		return Response.json(
+			{
+				error: "Pick a ship-to country before paying.",
+				code: "shipping_location_required",
+				cart,
+			},
+			{ status: 409 },
+		);
+	}
 	if (!cart.unshippableLineIds?.length) return null;
 	await save(ctx, cart);
 	return Response.json(

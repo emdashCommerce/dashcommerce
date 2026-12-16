@@ -136,6 +136,20 @@ export async function refreshVendorShipping(
 }
 
 /**
+ * Whether every vendor with physical lines has either a fee or a refusal on
+ * the cart. Neither means the ship-to country is missing, and nothing may be
+ * charged until it is known.
+ */
+export async function vendorShippingSettled(ctx: PluginContext, cart: CartState): Promise<boolean> {
+	const charged = new Set((cart.vendorShipping ?? []).map((fee) => fee.vendorId));
+	const refused = new Set(cart.unshippableLineIds ?? []);
+	for (const [vendorId, lines] of await vendorPhysicalLines(ctx, cart.items)) {
+		if (!charged.has(vendorId) && !lines.every((line) => refused.has(line.lineId))) return false;
+	}
+	return true;
+}
+
+/**
  * The countries every vendor with physical lines in `items` ships to in
  * `currency`, or null when no vendor ships any of the lines.
  */
