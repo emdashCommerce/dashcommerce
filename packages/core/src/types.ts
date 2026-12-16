@@ -555,6 +555,7 @@ export interface SubscriptionInvoice {
 	providerId?: string;
 	/** The provider's raw invoice/charge id, without the storage prefix. */
 	providerInvoiceId?: string;
+	stripePaymentIntentId?: string;
 	subscriptionId: string;
 	amount: Money;
 	status: "draft" | "open" | "paid" | "uncollectible" | "void";
