@@ -5,10 +5,7 @@ import { isWebResponse } from "../src/http/web-response";
 import { ROUTES, toNativeRoutes } from "../src/sandbox-entry";
 import { cartRoutes } from "../src/routes/cart";
 import { checkoutRoutes } from "../src/routes/checkout";
-import {
-	EMDASH_BODY_CONSUMED_ERROR,
-	webhookRoutes,
-} from "../src/routes/webhook";
+import { EMDASH_BODY_CONSUMED_ERROR, webhookRoutes } from "../src/routes/webhook";
 
 type PluginDispatch = (args: {
 	runtime: unknown;
@@ -42,9 +39,7 @@ async function loadPatchedPluginDispatch(): Promise<PluginDispatch | null> {
 			// not dispatchPluginApiRequest
 		}
 	}
-	throw new Error(
-		`Found ${files[0]} but could not identify patched dispatchPluginApiRequest`,
-	);
+	throw new Error(`Found ${files[0]} but could not identify patched dispatchPluginApiRequest`);
 }
 
 type ParseRouteInput = (request: Request, declaration?: unknown) => Promise<unknown>;
@@ -332,6 +327,14 @@ describe("shared routes through the adapter", () => {
 });
 
 describe("webhook body-clone patch detection", () => {
+	it("loads the real patched parser and dispatcher on EmDash 1.8.0", async () => {
+		const dist = dirname(Bun.resolveSync("emdash", import.meta.dir));
+		const pkg = (await Bun.file(join(dist, "../package.json")).json()) as { version: string };
+		if (pkg.version !== "1.8.0") return;
+		expect(await loadPatchedParseRouteInput()).not.toBeNull();
+		expect(await loadPatchedPluginDispatch()).not.toBeNull();
+	});
+
 	it("fails loudly when the request body was already consumed (unpatched 1.2)", async () => {
 		const req = new Request("http://test/checkout/webhook", {
 			method: "POST",
@@ -376,7 +379,10 @@ describe("signed webhook through real patched dispatch", () => {
 				_path: string,
 				request: Request,
 			) => {
-				const input = await request.clone().json().catch(() => undefined);
+				const input = await request
+					.clone()
+					.json()
+					.catch(() => undefined);
 				const data = await webhookRoutes["checkout/webhook"].handler(
 					{ ...ctx, request, input } as unknown as RouteContext,
 					ctx,

@@ -1,6 +1,6 @@
 {
 	"schemaVersion": 1,
-	"emdashVersion": "1.7.1",
+	"emdashVersion": "1.8.0",
 	"migrationSet": {
 		"names": [
 			"001_initial",
@@ -101,9 +101,11 @@
 			"097_room_storage",
 			"098_user_last_login",
 			"099_editorial_comments",
-			"100_options_prefix_index"
+			"100_options_prefix_index",
+			"101_verify_setup_owner_email",
+			"102_comments_content_order_index"
 		],
-		"fingerprint": "c4f13c9c26ff42f3fa27034ff190cb06262964c6fb6dd13d7390a30ee3783f88"
+		"fingerprint": "b75986111d0bec84d9659335c678b1729cd7a08c5e1a187a6c44c575f91532f1"
 	},
 	"i18n": null,
 	"database": {

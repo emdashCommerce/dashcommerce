@@ -144,6 +144,7 @@ jobs:
           - "1.5.0"   # 1.5 hashed-dist patch (version-exact)
           - "1.6.0"   # 1.6 hashed-dist patch (version-exact)
           - "1.7.0"   # 1.7 hashed-dist patch (version-exact)
+          - "1.8.0"   # 1.8 bounded-body and raw-response patch
           - "1.7.1"   # 1.7.1 renamed hashed chunks (version-exact)
           # Add new versions as they're tested and verified
     steps:

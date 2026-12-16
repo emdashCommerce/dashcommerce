@@ -32,7 +32,11 @@ describe("EmDash patches", () => {
 		const root = readFileSync(join(ROOT_PATCHES, name), "utf8");
 		expect(core).toBe(root);
 		expect(core).toContain(JSONB_PARSE);
-		expect(core).toContain("request.clone().json()");
+		expect(core).toContain(
+			name === "emdash@1.8.0.patch"
+				? "readRequestText(request.clone(), UNDECLARED_PLUGIN_ROUTE_BODY_BYTES)"
+				: "request.clone().json()",
+		);
 		expect(core).toMatch(/result\.data\.clone === "function"/);
 		expect(core).toContain("PluginStorageRepository");
 		expect(core).toContain("dist/context-");
