@@ -139,6 +139,15 @@ Decided: **uploads first** (Q5), then npm.
 ### 5.1.1 Leaving room for skins
 
 - Layout choices belong to the merchant, not the skin. The starter's hero slides have a **Layout** field: *Full width* (text over the slide's image, video or gradient), *Side by side* (text left, the slide's own image or video in a panel right, or the featured product when it has none) and *Auto* (full width with media, side by side without). The template marks each slide `hero-layout-full` or `hero-layout-split`, and a skin styles both; it must not force one layout on every slide.
+- The starter's hero also has per-slide **text panel** fields. Defaults keep the previous look (`card`, `auto`, `left`). The template puts the resolved values on both `.hero-slide` and the copy box (`.hero-copy.hero-panel`) as data attributes; skins style every combination and must not remove the hooks or force one combination on every slide.
+
+  | Attribute | Values | Default | Meaning |
+  |---|---|---|---|
+  | `data-hero-panel` | `card` \| `none` | `card` | `card`: background behind eyebrow, headline, body and buttons. `none`: no fill; a text shadow keeps copy readable over a photo |
+  | `data-hero-width` | `auto` \| `narrow` \| `wide` \| `full` | `auto` | `auto`: `width: fit-content` up to a max, then the headline wraps. `narrow` / `wide` / `full` set the max |
+  | `data-hero-align` | `left` \| `center` \| `right` | `left` | Where the panel sits in the slide |
+
+  Stable selectors (use these, not generated class hashes): `.hero-copy`, `.hero-panel`, `.hero-headline`, `.hero-eyebrow`, `.hero-sub`, `.hero-cta-row`. Example: `html[data-skin="<id>"] .hero-copy[data-hero-panel="card"]` and `html[data-skin="<id>"] .hero-copy[data-hero-panel="none"]`.
 - Rules that exist only for the template's default look, and that a skin may need to undo, are scoped `html:not([data-skin])`, so they switch off when any skin is active. Prefer a merchant-facing choice (like the Layout field) over default-only rules where the difference is really content.
 - Avoid inline `style` attributes for colours and backgrounds; use tokens, so skins can change them without `!important`.
 - Decorative placeholder markup (such as drawn product art for products without photos) belongs to the template, hidden by default; skins only style it.

@@ -9,6 +9,14 @@ import Shop from "../layouts/Shop.astro";
 import { getSiteMeta } from "../lib/site-meta";
 import { formatPrice, type PriceMap } from "../lib/price";
 import { shopperCurrency } from "@dashcommerce/core/astro";
+import {
+  parseHeroPanelAlign,
+  parseHeroPanelStyle,
+  parseHeroPanelWidth,
+  type HeroPanelAlign,
+  type HeroPanelStyle,
+  type HeroPanelWidth,
+} from "../lib/hero-panel";
 
 const meta = await getSiteMeta();
 const { entries: products } = await getEmDashCollection("products");
@@ -128,6 +136,9 @@ type HeroSlide = {
   sub: string;
   cta: { label: string; href: string };
   layout: HeroLayout;
+  panelStyle: HeroPanelStyle;
+  panelWidth: HeroPanelWidth;
+  panelAlign: HeroPanelAlign;
   bgType: BgType;
   bgCss: string;
   bgImage: string | MediaValue | null;
@@ -197,6 +208,9 @@ const DEFAULT_HERO_SLIDES: HeroSlide[] = [
     sub: "Curated physical goods, digital downloads and monthly boxes — all in one place.",
     cta: { label: "Shop now", href: "/shop" },
     layout: "split",
+    panelStyle: "card",
+    panelWidth: "auto",
+    panelAlign: "left",
     bgType: "gradient",
     bgCss: "radial-gradient(ellipse at 70% 50%, #1a1000 0%, #0b0b0b 70%)",
     bgImage: null,
@@ -249,6 +263,11 @@ try {
       const rawLayout = String(e.data.layout ?? "auto");
       const layout: HeroLayout =
         rawLayout === "full" || rawLayout === "split" ? rawLayout : bgType === "gradient" ? "split" : "full";
+      // Panel fields shipped after the Layout field. Missing values (stores
+      // seeded before these existed) keep the previous look: card, auto, left.
+      const panelStyle = parseHeroPanelStyle(e.data.panel_style);
+      const panelWidth = parseHeroPanelWidth(e.data.panel_width);
+      const panelAlign = parseHeroPanelAlign(e.data.panel_align);
 
       return {
         eyebrow: String(e.data.eyebrow ?? ""),
@@ -259,6 +278,9 @@ try {
           href: String(e.data.cta_href ?? "/shop"),
         },
         layout,
+        panelStyle,
+        panelWidth,
+        panelAlign,
         bgType,
         bgCss: String(
           e.data.bg_css ?? "radial-gradient(ellipse at 70% 50%, #1a1000 0%, #0b0b0b 70%)",
@@ -383,6 +405,9 @@ const marqueeLoop = marqueeItems.length
     {heroSlides.map((slide, i) => (
       <div
         class={`hero-slide hero-bg-${slide.bgType} hero-layout-${slide.layout}${i === 0 ? " active" : ""}`}
+        data-hero-panel={slide.panelStyle}
+        data-hero-width={slide.panelWidth}
+        data-hero-align={slide.panelAlign}
         aria-hidden={i !== 0}
         style={slide.bgType === "gradient" ? `background: ${slide.bgCss};` : undefined}
       >
@@ -441,7 +466,12 @@ const marqueeLoop = marqueeItems.length
         <div class="hero-accent-bar" style={`background: ${slide.accent};`}></div>
 
         <div class="container hero-slide-inner">
-          <div class="hero-copy">
+          <div
+            class="hero-copy hero-panel"
+            data-hero-panel={slide.panelStyle}
+            data-hero-width={slide.panelWidth}
+            data-hero-align={slide.panelAlign}
+          >
             <p class="hero-eyebrow">{slide.eyebrow}</p>
             <h1 class="hero-headline">{slide.headline}</h1>
             <p class="hero-sub">{slide.sub}</p>
@@ -673,9 +703,9 @@ const marqueeLoop = marqueeItems.length
   /* ── Hero Slider ── */
   .hero-slider {
     position: relative;
-    height: 92vh;
-    min-height: 600px;
-    max-height: 900px;
+    height: auto;
+    min-height: min(92vh, 900px);
+    max-height: none;
     overflow: hidden;
   }
 
@@ -689,6 +719,9 @@ const marqueeLoop = marqueeItems.length
     background-color: #0b0b0b;
   }
   .hero-slide.active {
+    position: relative;
+    inset: auto;
+    min-height: min(92vh, 900px);
     opacity: 1;
     pointer-events: auto;
   }
@@ -758,7 +791,94 @@ const marqueeLoop = marqueeItems.length
     padding-top: 2rem;
   }
 
-  .hero-copy { max-width: 520px; }
+  /* Text panel. Skins restyle both panel states via data-hero-panel /
+     data-hero-width / data-hero-align on .hero-slide and .hero-copy
+     (docs/specs/templates-and-skins.md §5.1.1). Auto width is fit-content
+     up to a max so a short headline stays compact and a long one grows,
+     then wraps instead of painting outside the card. */
+  .hero-copy {
+    box-sizing: border-box;
+    min-width: 0;
+    width: fit-content;
+    max-width: min(100%, 32.5rem);
+  }
+  .hero-copy[data-hero-width="narrow"] { max-width: min(100%, 22rem); }
+  .hero-copy[data-hero-width="wide"] { max-width: min(100%, 48rem); }
+  .hero-copy[data-hero-width="full"] {
+    width: 100%;
+    max-width: 100%;
+  }
+  .hero-copy[data-hero-align="left"] { justify-self: start; }
+  .hero-copy[data-hero-align="center"] {
+    justify-self: center;
+    text-align: center;
+  }
+  .hero-copy[data-hero-align="center"] .hero-cta-row { justify-content: center; }
+  .hero-copy[data-hero-align="center"] .hero-sub { margin-inline: auto; }
+  .hero-copy[data-hero-align="right"] {
+    justify-self: end;
+    text-align: right;
+  }
+  .hero-copy[data-hero-align="right"] .hero-cta-row { justify-content: flex-end; }
+  .hero-copy[data-hero-align="right"] .hero-sub { margin-inline-start: auto; }
+
+  /* Default-theme card fill only over a photo/video, matching the split
+     slides' unboxed look. Skins own the card chrome once data-skin is set. */
+  :global(html:not([data-skin])) .hero-layout-full:has(.hero-bg-media) .hero-copy[data-hero-panel="card"] {
+    background: var(--bg-2);
+    color: var(--text);
+    border: 1px solid var(--border-mid);
+    border-radius: var(--radius-lg);
+    padding: clamp(1.25rem, 2.5vw, 2rem);
+  }
+
+  .hero-copy[data-hero-panel="none"] {
+    position: relative;
+    background: none;
+    border: none;
+    box-shadow: none;
+    padding: 0;
+  }
+  .hero-layout-full:has(.hero-bg-media) .hero-copy[data-hero-panel="none"] {
+    color: #fff;
+    text-shadow: 0 1px 2px rgb(0 0 0 / 0.72), 0 8px 28px rgb(0 0 0 / 0.45);
+  }
+  .hero-layout-full:has(.hero-bg-media) .hero-copy[data-hero-panel="none"]::before {
+    content: "";
+    position: absolute;
+    inset: -1.25rem -1.5rem;
+    background: radial-gradient(ellipse at 20% 40%, rgb(0 0 0 / 0.5), rgb(0 0 0 / 0.08) 72%);
+    z-index: -1;
+    pointer-events: none;
+  }
+  /* Merchant "none" beats skins that still paint a card on .hero-copy. */
+  :global(html[data-skin]) .hero-layout-full:has(.hero-bg-media) .hero-copy[data-hero-panel="none"] {
+    background: none;
+    border: none;
+    box-shadow: none;
+    padding: 0;
+    color: #fff;
+    text-shadow: 0 1px 2px rgb(0 0 0 / 0.72), 0 8px 28px rgb(0 0 0 / 0.45);
+  }
+  :global(html[data-skin]) .hero-layout-full:has(.hero-bg-media) .hero-copy[data-hero-panel="none"] :is(.hero-headline, .hero-sub, .hero-eyebrow) {
+    color: #fff;
+  }
+  /* Overflow-proof sizing still applies when a skin sets max-width on .hero-copy. */
+  :global(html[data-skin]) .hero-layout-full:has(.hero-bg-media) .hero-copy {
+    width: fit-content;
+    min-width: 0;
+  }
+  :global(html[data-skin]) .hero-layout-full:has(.hero-bg-media) .hero-copy[data-hero-width="narrow"] {
+    max-width: min(100%, 22rem);
+  }
+  :global(html[data-skin]) .hero-layout-full:has(.hero-bg-media) .hero-copy[data-hero-width="wide"] {
+    max-width: min(100%, 48rem);
+  }
+  :global(html[data-skin]) .hero-layout-full:has(.hero-bg-media) .hero-copy[data-hero-width="full"] {
+    width: 100%;
+    max-width: 100%;
+  }
+
   .hero-eyebrow {
     font-size: .78rem;
     text-transform: uppercase;
@@ -769,12 +889,15 @@ const marqueeLoop = marqueeItems.length
   }
   .hero-headline {
     font-family: var(--font-display);
-    font-size: clamp(2.8rem, 6vw, 5.5rem);
+    font-size: clamp(1.75rem, 1.1rem + 4.2vw, 5.5rem);
     font-weight: 700;
-    line-height: 1;
+    line-height: 1.05;
     letter-spacing: -.035em;
     color: var(--text);
     white-space: pre-line;
+    overflow-wrap: break-word;
+    max-width: 100%;
+    min-width: 0;
     margin: 0 0 1.5rem;
   }
   .hero-sub {
@@ -1383,7 +1506,7 @@ const marqueeLoop = marqueeItems.length
     .hero-visual { display: none; }
     /* Side by side with the slide's own media: stack it under the text. */
     .hero-layout-split .hero-visual:has(.hero-visual-photo) { display: flex; }
-    .hero-headline { font-size: clamp(2.5rem, 8vw, 4rem); }
+    .hero-headline { font-size: clamp(1.75rem, 1rem + 6vw, 4rem); }
     .mid-banner-inner { grid-template-columns: 1fr; }
     .mid-banner-art { display: none; }
   }

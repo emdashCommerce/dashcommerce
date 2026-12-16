@@ -99,6 +99,45 @@ const heroSlidesCollection = {
 			],
 			help: "Side by side moves the slide's image or video into a panel next to the text. With no image or video, the panel shows the featured product. Every skin supports both layouts.",
 		},
+		{
+			slug: "panel_style",
+			label: "Text panel",
+			type: "select",
+			required: false,
+			defaultValue: "card",
+			options: [
+				{ value: "card", label: "Card (background behind the copy)" },
+				{ value: "none", label: "None (no background; shadow over photos)" },
+			],
+			help: "Card is the default. None removes the panel fill; a text shadow keeps the copy readable over an image or video.",
+		},
+		{
+			slug: "panel_width",
+			label: "Panel width",
+			type: "select",
+			required: false,
+			defaultValue: "auto",
+			options: [
+				{ value: "auto", label: "Auto (grows with the copy, up to a max)" },
+				{ value: "narrow", label: "Narrow" },
+				{ value: "wide", label: "Wide" },
+				{ value: "full", label: "Full width of the slide" },
+			],
+			help: "Auto sizes the panel to the headline and body, then wraps. Narrow, wide and full set a fixed max.",
+		},
+		{
+			slug: "panel_align",
+			label: "Panel align",
+			type: "select",
+			required: false,
+			defaultValue: "left",
+			options: [
+				{ value: "left", label: "Left" },
+				{ value: "center", label: "Center" },
+				{ value: "right", label: "Right" },
+			],
+			help: "Where the text panel sits in the slide.",
+		},
 		// How the background is resolved at render time:
 		//   1. If a Video URL is set → video wins.
 		//   2. Else if a Background image is uploaded → image wins.
