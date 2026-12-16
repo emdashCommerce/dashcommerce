@@ -34,11 +34,11 @@
 		"@dashcommerce/core": "workspace:*",
 		"@dashcommerce/mailer": "workspace:*",
 		"@dashcommerce/newsletter": "workspace:*",
-		"@emdash-cms/cloudflare": "^1.7.1",
+		"@emdash-cms/cloudflare": "^1.8.0",
 		"@stripe/react-stripe-js": "^6.0.0",
 		"@stripe/stripe-js": "^9.0.0",
 		"astro": "^6.0.0",
-		"emdash": "^1.7.1",
+		"emdash": "^1.8.0",
 		"react": "^19.0.0",
 		"react-dom": "^19.0.0"
 	},
