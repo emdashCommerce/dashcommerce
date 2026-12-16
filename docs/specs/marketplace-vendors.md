@@ -39,7 +39,7 @@ interface PaymentProvider {
 
 The countries a vendor may choose are the active provider's `payoutCountries`, narrowed by an optional operator setting `vendorPayoutCountries`. A provider that declares none offers none, so its vendors cannot be onboarded until it does. Core never shows a country the active provider did not declare.
 
-For Stripe the list is the countries where the platform can create connected accounts. Whether core reads that from Stripe or ships a list is open (§11).
+The list always comes from the provider, never from a list kept in core. A provider with an API for it reads the countries at runtime for the store's own account; Stripe does this for the platform account. A provider without one declares its countries in its package. Core caches the answer briefly and shows nothing when the provider cannot be reached.
 
 ### 3.2 On the vendor
 
@@ -66,7 +66,7 @@ A vendor is **ready to sell** when all of these hold:
 
 Core enforces this on the server at add-to-cart and again at checkout: a line whose vendor is not ready is refused with a reason the storefront can show. Storefront components hide the buy button for such products. The product editor warns, but the server check is the gate.
 
-If the operator changes the active provider, vendors without an active account at the new one stop being ready until they onboard with it.
+If the operator changes the active provider, vendors without an active account at the new one stop being ready until they onboard with it. Before that change is saved, Settings tells the operator how many vendors would stop being ready and names them, and asks for confirmation.
 
 **Existing stores.** On upgrade, `payoutCountry` is filled from the Stripe account's country, or from the stored payout account, where one exists. A vendor already selling keeps selling; nothing is switched off by the upgrade itself.
 
@@ -89,7 +89,7 @@ interface Vendor {
 
 - A vendor ships to a country only if one of their rules lists it. No rule, no shipping. There is no "everywhere" default.
 - The fee is one amount per order for that vendor, whatever the quantity. Rates by quantity, weight or class, several methods per vendor and live carrier rates are left to extensions.
-- A rule with no fee in the cart's currency does not apply in that currency, the same way a flat-rate method in another currency is skipped today.
+- The vendor adds a fee for each currency they want to ship in, from the store's enabled currencies. A rule with no fee in the cart's currency does not apply in that currency, the same way a flat-rate method in another currency is skipped today. Core does not convert between currencies.
 - A country may appear in only one rule.
 
 ### 4.2 At checkout
@@ -140,7 +140,10 @@ A refund comes out of the seller whose items are refunded. On a destination char
 
 ### 5.4 Tax
 
-The split needs tax that core calculated (flat or table), because it needs tax per seller. Stripe Tax stays available for a single-vendor destination charge, where the vendor receives the whole tax amount. See §11.
+The split needs tax per seller.
+
+- **Flat and table tax** are calculated by core per line, so they work for any number of sellers.
+- **Stripe Tax** returns one total after payment. It is Stripe-only, and Stripe takes one seller per cart until step 6 of §10, so today the single vendor receives the whole tax amount and there is nothing to divide. How Stripe Tax is divided between sellers is decided as part of step 6.
 
 ## 6. Coupons
 
@@ -154,6 +157,7 @@ interface Coupon {
 - A **vendor coupon** discounts only that vendor's lines, and free shipping on it covers only that vendor's shipping. The vendor bears it; the platform fee falls with it, by rule 2.
 - A **platform coupon** (no owner) discounts only the platform's own lines once a store has vendors.
 - A coupon never moves money between sellers. Promotions the platform funds across vendors are left to an extension.
+- The operator sets no limits on a vendor coupon. It can only reduce that vendor's own payout, so the amount and the rules are the vendor's choice.
 
 **Behaviour change.** On a store with vendors, today's store-wide coupons stop discounting vendor products. Operators who want a vendor's products discounted create a coupon owned by that vendor.
 
@@ -171,7 +175,7 @@ A full vendor portal (orders, products, statements) is separate work.
 ## 8. Admin
 
 - **Vendors page**: payout country, ready-to-sell state with the reason when not ready, shipping rules, suspend and unsuspend, "send settings link".
-- **Settings**: `vendorPayoutCountries`.
+- **Settings**: `vendorPayoutCountries`, and the confirmation in §3.3 when a provider change would stop vendors being ready.
 - **Coupons**: an owner field, Admin-only.
 - **Order detail**: the per-seller table from §5.2 for every provider.
 
@@ -194,8 +198,9 @@ Each step ships on its own.
 
 ## 11. Open questions
 
-1. **Stripe's country list.** Read it from Stripe for the platform account, or ship a list in core? And which countries can a platform actually pay: connected accounts outside the platform's region are restricted, so the operator setting in §3.1 may be required, not optional, for Stripe.
-2. **Stripe Tax with several sellers.** Stripe returns one tax total after payment. Either marketplace carts require flat or table tax, or core asks Stripe for tax per line.
-3. **Shipping fee currencies.** A fee per currency matches how prices work, but asks a vendor to price shipping in every currency they sell in. The alternative is one fee in the store's default currency and no shipping in the others.
-4. **Changing the active provider.** Should the store warn the operator how many vendors would stop being ready before the change is saved?
-5. **Vendor coupons limits.** Should the operator be able to cap what a vendor coupon can do (maximum percent, no stacking with others)?
+Settled on review and written into the sections above: the country list comes from the provider (§3.1); shipping has one fee per currency the vendor adds (§4.1); Settings warns before a provider change that would stop vendors selling (§3.3); vendor coupons have no operator limits (§6).
+
+Still open:
+
+1. **Stripe and vendors outside the platform's region.** Stripe restricts paying connected accounts in a different region from the platform. The list Stripe returns may include countries a given platform cannot pay with a destination charge. Step 1 has to establish what Stripe reports for the platform account and whether the operator setting in §3.1 is needed to correct it.
+2. **Stripe Tax with several sellers.** Not needed until step 6 (§5.4).
