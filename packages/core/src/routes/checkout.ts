@@ -211,6 +211,10 @@ async function repriceAndCheckStock(ctx: PluginContext, cart: CartState): Promis
 			title: fields.title,
 			isDigital: !requiresShipping(fields),
 		};
+		// Pay whoever owns the product now, which is the vendor checked above,
+		// not whoever owned it when the line went into the cart.
+		if (fields.vendorId) repriced.vendorId = fields.vendorId;
+		else delete repriced.vendorId;
 		out.push(repriced);
 
 		if (tracked) {

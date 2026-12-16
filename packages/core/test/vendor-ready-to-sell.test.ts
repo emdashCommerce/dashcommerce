@@ -149,6 +149,44 @@ describe("checking out", () => {
 	});
 });
 
+describe("a product that changed vendor while it sat in a cart", () => {
+	const account = (reference: string) => ({
+		paymentAccounts: {
+			mock: { accountReference: reference, status: "active" as const, updatedAt: "2026-01-01T00:00:00Z" },
+		},
+	});
+	const MOCK = {
+		"settings:paymentProvider": "mock",
+		"settings:checkoutMode": "hosted",
+		"settings:mockSecretKey": "mock-secret-key",
+	};
+	/** Check out a cart whose line still names `v_old`; the product now belongs to `v1`. */
+	async function checkout(current: Vendor) {
+		registerPaymentProvider({ ...createMockPaymentProvider(), capabilities: { splits: true } });
+		const { ctx, request, getCol } = store(MOCK, current);
+		getCol("vendors").set("v_old", vendor({ id: "v_old", ...account("RS_OLD") }));
+		const cart = ticketCart("s7") as CartState;
+		cart.items[0]!.vendorId = "v_old";
+		await ctx.kv.set(`cart:${cart.sessionId}`, cart);
+		const res = (await checkoutRoutes["checkout/create-session"].handler(
+			request("checkout/create-session", "s7"),
+			ctx,
+		)) as Response;
+		const saved = await ctx.kv.get<CartState>(`cart:${cart.sessionId}`);
+		return { status: res.status, paidVendor: saved?.items[0]?.vendorId };
+	}
+
+	it("is refused when its current vendor is suspended, though the old one is fine", async () => {
+		expect((await checkout(vendor({ suspended: true, ...account("RS_V1") }))).status).toBe(409);
+	});
+
+	it("pays its current vendor, not the one named in the cart", async () => {
+		const result = await checkout(vendor(account("RS_V1")));
+		expect(result.status).toBe(200);
+		expect(result.paidVendor).toBe("v1");
+	});
+});
+
 describe("the operator", () => {
 	async function admin(
 		ctx: Parameters<(typeof adminApiRoutes)[string]["handler"]>[1],
