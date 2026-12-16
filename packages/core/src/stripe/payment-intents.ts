@@ -34,6 +34,9 @@ export interface StripePaymentIntent {
 	metadata?: Record<string, string>;
 	receipt_email?: string;
 	payment_method_types?: string[];
+	/** Set on a Connect destination charge: the vendor account the funds went to. */
+	transfer_data?: { destination?: string } | null;
+	application_fee_amount?: number | null;
 }
 
 export async function createPaymentIntent(
