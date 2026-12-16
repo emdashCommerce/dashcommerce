@@ -64,6 +64,7 @@ const ADMIN_ONLY_ROUTES = [
 	"admin/skins/upload-zip",
 	"admin/skins/delete",
 	"admin/skins/activate",
+	"admin/skins/colors",
 ];
 
 const native = toNativeRoutes(ROUTES);

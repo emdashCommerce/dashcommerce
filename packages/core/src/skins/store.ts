@@ -9,9 +9,11 @@
  */
 
 import type { PluginContext, StorageCollection } from "emdash";
+import { colorFieldsFrom } from "../astro/skin-colors";
 import {
-	type SkinLinkInfo,
+	STOREFRONT_SKIN_COLORS_SETTING,
 	STOREFRONT_SKIN_SETTING,
+	type SkinLinkInfo,
 	UPLOADED_SKINS_INDEX_SETTING,
 } from "../astro/skin-contract";
 import { BUILTIN_SKINS } from "../astro/skins-builtin.generated";
@@ -110,14 +112,27 @@ export async function skinExists(ctx: PluginContext, id: string): Promise<boolea
 	return (await skinsCollection(ctx).get(id)) !== null;
 }
 
+/** Colour tokens and schemes a skin exposes, or null when it has none. */
+export async function getSkinColorFields(
+	ctx: PluginContext,
+	id: string,
+): Promise<NonNullable<ReturnType<typeof colorFieldsFrom>> | null> {
+	const builtin = BUILTIN_SKINS.find((s) => s.manifest.id === id);
+	if (builtin) return colorFieldsFrom(builtin.manifest);
+	const row = await skinsCollection(ctx).get(id);
+	return row ? colorFieldsFrom(row.manifest) : null;
+}
+
 /** Rebuild the storefront's index of uploaded skins from storage. */
 export async function syncUploadedSkinsIndex(ctx: PluginContext): Promise<void> {
 	const index: Record<string, SkinLinkInfo> = {};
 	for (const s of await listUploadedSkins(ctx)) {
+		const palette = colorFieldsFrom(s.manifest);
 		index[s.id] = {
 			colorScheme: s.manifest.colorScheme,
 			hash: s.hash,
 			...(s.manifest.fonts ? { fonts: s.manifest.fonts } : {}),
+			...(palette ? { colors: palette.colors, schemes: palette.schemes } : {}),
 		};
 	}
 	await ctx.kv.set(`settings:${UPLOADED_SKINS_INDEX_SETTING}`, index);
@@ -142,6 +157,12 @@ export async function deleteUploadedSkin(
 	const active = await ctx.kv.get<string>(`settings:${STOREFRONT_SKIN_SETTING}`);
 	const wasActive = active === id;
 	if (wasActive) await ctx.kv.set(`settings:${STOREFRONT_SKIN_SETTING}`, "");
+	const colors = await ctx.kv.get<{ skinId?: unknown }>(
+		`settings:${STOREFRONT_SKIN_COLORS_SETTING}`,
+	);
+	if (colors && colors.skinId === id) {
+		await ctx.kv.set(`settings:${STOREFRONT_SKIN_COLORS_SETTING}`, null);
+	}
 	await syncUploadedSkinsIndex(ctx);
 	return { deleted: true, wasActive };
 }

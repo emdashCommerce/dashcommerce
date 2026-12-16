@@ -10,6 +10,8 @@
 //
 // The skin's CSS is always a separate stylesheet served by the plugin as
 // text/css with nosniff; it is never inlined into a <style> element.
+// Merchant colour overrides (a scheme or brand colours) are a tiny scoped
+// block after that link so they win; values are hex/rgb/hsl only.
 // Renders nothing when no skin is active.
 
 import type { ActiveSkin } from "../skins";
@@ -31,5 +33,8 @@ const { skin } = Astro.props;
       </>
     )}
     <link rel="stylesheet" href={skin.cssHref} data-dc-skin={skin.id} />
+    {skin.colorCss && (
+      <style data-dc-skin-colors={skin.id} data-dc-skin-colors-v={skin.colorCssHash}>{skin.colorCss}</style>
+    )}
   </>
 )}

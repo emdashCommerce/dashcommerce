@@ -8,6 +8,8 @@ import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+// The draft checker the port must agree with.
+import * as draft from "../../../docs/specs/tools/check-skin.mjs";
 import {
 	FONTS_PATTERN,
 	FONTS_PATTERN_SOURCE,
@@ -21,8 +23,6 @@ import {
 	validateSkin,
 	walk,
 } from "../src/skins/validate";
-// The draft checker the port must agree with.
-import * as draft from "../../../docs/specs/tools/check-skin.mjs";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const repo = resolve(here, "../../..");
@@ -307,6 +307,18 @@ describe("manifest", () => {
 
 	it("accepts a valid fonts query", () => {
 		expect(check(tokenBlock("fixture"), { fonts: "family=Inter:wght@400;700" }).errors).toEqual([]);
+	});
+
+	it("accepts a v2 colours sidecar pasted onto the manifest", () => {
+		expect(
+			check(tokenBlock("fixture"), {
+				colors: [{ token: "--bg", label: "Background", default: "#ffffff" }],
+				schemes: [
+					{ id: "default", name: "Original", values: { "--bg": "#ffffff" } },
+					{ id: "ink", name: "Ink", values: { "--bg": "#111111" } },
+				],
+			}).errors,
+		).toEqual([]);
 	});
 
 	it("rejects a manifest that is not an object", () => {

@@ -318,6 +318,19 @@ describe("manifest path and schema", () => {
 		expect(checkSkin(dir, core).errors.some((e) => /unknown field/i.test(e))).toBe(true);
 	});
 
+	it("accepts a v2 colours sidecar pasted onto the manifest", () => {
+		const dir = writeSkin({
+			manifest: {
+				colors: [{ token: "--bg", label: "Background", default: "#ffffff" }],
+				schemes: [
+					{ id: "default", name: "Original", values: { "--bg": "#ffffff" } },
+					{ id: "ink", name: "Ink", values: { "--bg": "#111111" } },
+				],
+			},
+		});
+		expect(checkSkin(dir, core).errors).toEqual([]);
+	});
+
 	it("rejects a bad tokenContract", () => {
 		const dir = writeSkin({
 			manifest: { tokenContract: 2 },

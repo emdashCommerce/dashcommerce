@@ -7,9 +7,185 @@
 	"tokenContract": 1,
 	"colorScheme": "dark",
 	"fonts": "family=Inter:wght@400;500;600&family=Inter+Tight:wght@500;600;700&family=JetBrains+Mono:wght@400;500",
-	"swatch": ["#0a0a0b", "#ededf0", "#c6f36d"],
+	"swatch": [
+		"#0a0a0b",
+		"#ededf0",
+		"#c6f36d"
+	],
 	"css": "skin.css",
 	"description": "Hairlines, spot-lit products, mono prices.",
 	"author": "DashCommerce",
-	"license": "MIT"
+	"license": "MIT",
+	"colors": [
+		{
+			"token": "--accent",
+			"label": "Accent",
+			"default": "#c6f36d"
+		},
+		{
+			"token": "--accent-on",
+			"label": "On accent",
+			"default": "#0a0a0b"
+		},
+		{
+			"token": "--gold-light",
+			"label": "Accent hover",
+			"default": "#d7ff8f"
+		},
+		{
+			"token": "--bg",
+			"label": "Background",
+			"default": "#0a0a0b"
+		},
+		{
+			"token": "--bg-2",
+			"label": "Background alt",
+			"default": "#0e0e10"
+		},
+		{
+			"token": "--surface",
+			"label": "Surface",
+			"default": "#111113"
+		},
+		{
+			"token": "--surface-2",
+			"label": "Surface alt",
+			"default": "#19191c"
+		},
+		{
+			"token": "--text",
+			"label": "Text",
+			"default": "#ededf0"
+		},
+		{
+			"token": "--text-muted",
+			"label": "Muted text",
+			"default": "#a1a1aa"
+		},
+		{
+			"token": "--border",
+			"label": "Border",
+			"default": "#232327"
+		},
+		{
+			"token": "--border-mid",
+			"label": "Border mid",
+			"default": "#2e2e33"
+		},
+		{
+			"token": "--button-bg",
+			"label": "Button background",
+			"default": "#c6f36d"
+		},
+		{
+			"token": "--button-text",
+			"label": "Button text",
+			"default": "#0a0a0b"
+		},
+		{
+			"token": "--focus",
+			"label": "Focus ring",
+			"default": "#c6f36d"
+		},
+		{
+			"token": "--ember",
+			"label": "Danger",
+			"default": "#ff6b5e"
+		},
+		{
+			"token": "--success",
+			"label": "Success",
+			"default": "#6be39b"
+		}
+	],
+	"schemes": [
+		{
+			"id": "default",
+			"name": "Dark precision",
+			"values": {
+				"--accent": "#c6f36d",
+				"--accent-on": "#0a0a0b",
+				"--gold-light": "#d7ff8f",
+				"--bg": "#0a0a0b",
+				"--bg-2": "#0e0e10",
+				"--surface": "#111113",
+				"--surface-2": "#19191c",
+				"--text": "#ededf0",
+				"--text-muted": "#a1a1aa",
+				"--border": "#232327",
+				"--border-mid": "#2e2e33",
+				"--button-bg": "#c6f36d",
+				"--button-text": "#0a0a0b",
+				"--focus": "#c6f36d",
+				"--ember": "#ff6b5e",
+				"--success": "#6be39b"
+			}
+		},
+		{
+			"id": "midnight-cyan",
+			"name": "Midnight cyan",
+			"values": {
+				"--accent": "#5eead4",
+				"--accent-on": "#061016",
+				"--gold-light": "#99f6e4",
+				"--bg": "#061016",
+				"--bg-2": "#0a1820",
+				"--surface": "#0e1c24",
+				"--surface-2": "#15252e",
+				"--text": "#e6f4f1",
+				"--text-muted": "#8aabb0",
+				"--border": "#1c333c",
+				"--border-mid": "#27444e",
+				"--button-bg": "#5eead4",
+				"--button-text": "#061016",
+				"--focus": "#5eead4",
+				"--ember": "#ff6b5e",
+				"--success": "#6be39b"
+			}
+		},
+		{
+			"id": "charcoal-gold",
+			"name": "Charcoal gold",
+			"values": {
+				"--accent": "#e8c547",
+				"--accent-on": "#12110c",
+				"--gold-light": "#f3d76a",
+				"--bg": "#12110c",
+				"--bg-2": "#18170f",
+				"--surface": "#1c1b14",
+				"--surface-2": "#252318",
+				"--text": "#f3edd8",
+				"--text-muted": "#b0a888",
+				"--border": "#2e2c22",
+				"--border-mid": "#3d3a2c",
+				"--button-bg": "#e8c547",
+				"--button-text": "#12110c",
+				"--focus": "#e8c547",
+				"--ember": "#ff6b5e",
+				"--success": "#6be39b"
+			}
+		},
+		{
+			"id": "ink-orchid",
+			"name": "Ink orchid",
+			"values": {
+				"--accent": "#d8b4fe",
+				"--accent-on": "#120816",
+				"--gold-light": "#e9d5ff",
+				"--bg": "#120816",
+				"--bg-2": "#180c1e",
+				"--surface": "#1c1024",
+				"--surface-2": "#26162f",
+				"--text": "#f3e8ff",
+				"--text-muted": "#b39bc4",
+				"--border": "#33203c",
+				"--border-mid": "#432a4e",
+				"--button-bg": "#d8b4fe",
+				"--button-text": "#120816",
+				"--focus": "#d8b4fe",
+				"--ember": "#ff6b5e",
+				"--success": "#6be39b"
+			}
+		}
+	]
 }

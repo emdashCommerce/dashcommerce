@@ -109,6 +109,30 @@ Published as an npm package named `@<scope>/dashcommerce-skin-<id>` or `dashcomm
 - **Preview:** `?skin=<id>` applies a skin for the current visitor when the visitor is a logged-in admin, or when the store setting `storefront.allowSkinPreview` is on (demo stores). The choice may be kept in a `dc_skin` cookie. Pages rendered with a preview skin keep the canonical URL without the parameter and add `noindex` when the parameter is present.
 - The store loads the active skin's CSS and fonts only; inactive skins cost nothing.
 
+### 4.5 Colour schemes and brand colours
+
+Optional, backwards compatible. A skin may declare `colors` and `schemes` so the store admin can restyle it from **Appearance** without editing CSS. Skins that omit both fields keep validating and keep working.
+
+The JSON shape is the v2 sidecar (`skins-v2/{id}/schemes.json` in the marketplace repo). Those files can be pasted onto `dashcommerce-skin.json` as two extra fields:
+
+```json
+{
+  "colors": [{ "token": "--accent", "label": "Accent", "default": "#c6f36d" }],
+  "schemes": [{ "id": "default", "name": "Dark precision", "values": { "--accent": "#c6f36d" } }]
+}
+```
+
+- **`colors`**: `{ token, label, default }`. `token` is a CSS custom property the skin already sets (`^--[a-z][a-z0-9-]{0,39}$`, so short names such as `--y` and `--k` are allowed). Optional `role` (`brand`, `accent`, `background`, `surface`, `text`, `muted`, `border`, `button-text`) is only for contrast warnings; v2 sidecars omit it and core infers roles from well-known token names (`--bg`, `--text`, `--button-text`, …).
+- **`schemes`**: `{ id, name, values }`. Requires `colors`. The scheme whose id is **`default`** (or the first scheme, if none is named `default`) is the skin's current look and the store default. `values` maps tokens to hex, `rgb()`/`rgba()`, or `hsl()`/`hsla()` only. No `url()`, `var()`, `calc()`, comments or quotes.
+
+At least cover brand/primary, accent, background, surface, text, muted text, border, and button text (`--button-text` / `--accent-on`). v2 also lists button background, focus, danger and success.
+
+**Storage.** `{ skinId, schemeId, overrides }` in the plugin setting `storefrontSkinColors`. Colours are checked again on write (hex/rgb/hsl only). Applied only while that `skinId` is the active or previewed skin.
+
+**Rendering.** After the skin stylesheet, `SkinHead` emits a small scoped block `html[data-skin="<id>"]{--token:value}` when the selection differs from scheme `default`. The same text is served from `GET skins/colors?id=<id>&v=<hash>` as `text/css` with `nosniff` and a year's cache when `v` matches. Generating the block is a map merge (no CSS parse). Default scheme and no overrides: nothing is emitted, so existing stores do not change.
+
+v2 marketplace skins (`calm-v2`, `bold-v2`, `precision-v2`) should copy `schemes.json` onto the manifest. Built-in v1 skins ship the same shape: four schemes, id `default` first.
+
 ### 4.4 Distribution
 
 Decided: **uploads first** (Q5), then npm.
@@ -207,6 +231,8 @@ The schemas live in `docs/specs/schemas/` and are the source of truth; this tabl
 | `swatch` | `[bg, text, accent]` | Hex colours for pickers |
 | `css` | file name | Default `skin.css`; must stay in the skin directory |
 | `preview` | path | 1440×900 image |
+| `colors` | array | Optional. `{ token, label, default }` (v2 sidecar shape). Optional `role` for contrast warnings; omitted on v2 sidecars. |
+| `schemes` | array | Optional. Requires `colors`. `{ id, name, values }`. Scheme id **`default`** is the skin's current look. Hex / rgb() / hsl() only. |
 | `description`, `author`, `license`, `homepage` | | |
 
 ### Template: `dashcommerce-template.json`
@@ -231,7 +257,7 @@ One record per marketplace item: `type` (`skin`, `template`, `payment`, `extensi
 
 Status as of the skin loader v1 (`@dashcommerce/core` 0.8): done items are ticked.
 
-- [x] **1a. Skin settings.** `settings/schema.ts` validates `storefrontSkin` (the spec's `storefront.skin`; `""` is the template default, and the id must be a built-in or uploaded skin) and `allowSkinPreview` (`storefront.allowSkinPreview`, default off). Both are admin-only.
+- [x] **1a. Skin settings.** `settings/schema.ts` validates `storefrontSkin` (the spec's `storefront.skin`; `""` is the template default, and the id must be a built-in or uploaded skin) and `allowSkinPreview` (`storefront.allowSkinPreview`, default off). Both are admin-only. Colour selection is `storefrontSkinColors` (`{ skinId, schemeId, overrides }`), written through `POST admin/skins/colors` (admin-only) and applied by `getActiveSkin` / `SkinHead`.
 - [ ] **1b. Template settings.** `template.<id>.*`, validated against the active template's manifest.
 - [x] **2a. Skin store.** Built-in skins (calm, bold, precision, generated from `docs/specs/skins`) plus skins uploaded in the admin (**Appearance**, as JSON or a `.zip`), kept in the `skins` storage collection. Uploads are checked with core's port of `check-skin.mjs` (`packages/core/src/skins/validate.ts`), parsed and re-serialised with postcss, and served from the public `skins/css` route as `text/css` with `nosniff`. Core exposes `getActiveSkin(Astro)` for layouts and reads skins at request time.
 - [ ] **2b. npm skin registry.** `dashcommerce({ skins: [...] })` accepting skin modules (`{ manifest, css }`), stored and served like uploads.

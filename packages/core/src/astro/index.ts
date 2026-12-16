@@ -27,6 +27,22 @@ export {
 	hasSkinPreviewParam,
 	withoutSkinParam,
 } from "./skins";
+export {
+	type ContrastWarning,
+	type SkinColorRole,
+	type SkinColorSchemeDef,
+	type SkinColorSelection,
+	type SkinColorToken,
+	buildSkinColorCss,
+	contrastRatio,
+	contrastWarnings,
+	defaultScheme,
+	parseColorSelection,
+	resolveColorValues,
+	sanitizeCssColor,
+	toColorInputValue,
+	tokenRole,
+} from "./skin-colors";
 export { BUILTIN_SKINS, type BuiltinSkin } from "./skins-builtin.generated";
 export { default as SkinHead } from "./components/SkinHead.astro";
 import ProductEmbedBlock from "./components/ProductEmbedBlock.astro";
