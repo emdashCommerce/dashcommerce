@@ -87,6 +87,9 @@ const hcText = {
   paymentNotCompleted: t("checkout.paymentNotCompleted", text),
   redirecting: t("checkout.redirecting", text, { provider: providerLabel }),
   openingPayment: t("checkout.openingPayment", text),
+  getFree: t("checkout.getFree", text),
+  freeHint: t("checkout.freeHint", text),
+  placingFreeOrder: t("checkout.placingFreeOrder", text),
   openingProvider: t("checkout.openingProvider", text, { provider: providerLabel }),
   noCheckoutUrl: t("checkout.noCheckoutUrl", text, { provider: providerLabel }),
   onPageMissing: t("checkout.onPageMissing", text, { provider: providerLabel }),
@@ -160,8 +163,8 @@ const hcText = {
       <h2 class="hc-step-title">{t("checkout.paySecurely", text)}</h2>
     </div>
     <p class="hc-step-hint">{payHint}</p>
-    {!collectsDetails && (
-      <form id="hc-details-form" class="hc-form" novalidate>
+    {/* Hidden when the provider's page collects these; a free cart never reaches that page. */}
+    <form id="hc-details-form" class="hc-form" novalidate hidden={collectsDetails}>
         <fieldset class="hc-fieldset">
           <legend class="hc-legend">{t("checkout.yourDetails", text)}</legend>
           <label class="hc-label">
@@ -204,7 +207,6 @@ const hcText = {
           </div>
         </fieldset>
       </form>
-    )}
     {hasProviderChoice && (
       <fieldset class="hc-fieldset hc-provider-choices">
         <legend class="hc-legend">{t("checkout.paymentProvider", text)}</legend>
@@ -263,6 +265,7 @@ const hcText = {
   }
 
   .hc-form { display: grid; gap: 1rem; max-width: 30rem; }
+  .hc-form[hidden] { display: none; }
   .hc-row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: .875rem; }
   .hc-fieldset {
     border: 0;
@@ -433,7 +436,7 @@ const hcText = {
    * form's own messages shown) when something required is missing.
    */
   async function saveCustomerDetails(): Promise<boolean> {
-    if (collectsDetails || !detailsForm) return true;
+    if ((collectsDetails && !freeOrder) || !detailsForm) return true;
     if (!detailsForm.reportValidity()) return false;
     const country = (digitalOnly ? fieldValue("hc-details-country") : fieldValue("hc-country")).toUpperCase();
     const address = {
@@ -497,6 +500,18 @@ const hcText = {
    * hint to drop the shipping-address mention, and enable the Pay
    * button immediately.
    */
+  /** A cart that costs nothing skips the payment provider: the server places the order. */
+  let freeOrder = false;
+  function applyFreeLayout() {
+    freeOrder = true;
+    if (detailsForm) detailsForm.hidden = false;
+    if (providerChoices) providerChoices.hidden = true;
+    if (payStepHint) payStepHint.textContent = TXT.freeHint ?? "Nothing to pay.";
+    const waiting = payBtn?.disabled ?? false;
+    resetPayButton();
+    if (payBtn) payBtn.disabled = waiting;
+  }
+
   function applyDigitalOnlyLayout() {
     digitalOnly = true;
     hcRoot?.setAttribute("data-digital-only", "1");
@@ -522,17 +537,17 @@ const hcText = {
   // outstanding `digitalOnly` hint to skip the roundtrip when the
   // Astro prop already set things up correctly.
   (async () => {
-    if (digitalOnly) return;
     try {
       const res = await fetch(`${API}/cart`, { credentials: "include" });
       if (!res.ok) return;
       const body = (await res.json()) as {
-        cart?: { items?: Array<{ isDigital?: boolean }> };
+        cart?: { items?: Array<{ isDigital?: boolean }>; total?: Money };
       };
       const items = body.cart?.items ?? [];
-      if (items.length > 0 && items.every((l) => l.isDigital === true)) {
+      if (!digitalOnly && items.length > 0 && items.every((l) => l.isDigital === true)) {
         applyDigitalOnlyLayout();
       }
+      if (items.length > 0 && body.cart?.total?.amount === 0) applyFreeLayout();
     } catch {
       /* network error → leave default layout; nothing is broken */
     }
@@ -711,7 +726,7 @@ const hcText = {
     lock.className = "hc-lock";
     lock.setAttribute("aria-hidden", "true");
     lock.textContent = "🔒";
-    payBtn.replaceChildren(lock, document.createTextNode(payAction));
+    payBtn.replaceChildren(lock, document.createTextNode(freeOrder ? (TXT.getFree ?? "Get it free →") : payAction));
   }
   payBtn?.addEventListener("click", async () => {
     setError(payErr, null);
@@ -724,12 +739,12 @@ const hcText = {
         if (providerChoices) providerChoices.disabled = false;
         return;
       }
-      payBtn.textContent = selectedProvider ? (TXT.openingPayment ?? "Opening payment page…") : (TXT.redirecting ?? `Redirecting to ${providerLabel}…`);
+      payBtn.textContent = freeOrder ? (TXT.placingFreeOrder ?? "Placing your order…") : selectedProvider ? (TXT.openingPayment ?? "Opening payment page…") : (TXT.redirecting ?? `Redirecting to ${providerLabel}…`);
       const res = await fetch(`${API}/checkout/create-session`, {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(selectedProvider ? { providerId: selectedProvider.value } : {}),
+        body: JSON.stringify(selectedProvider && !freeOrder ? { providerId: selectedProvider.value } : {}),
       });
       if (!res.ok) {
         throw new Error(await errorMessage(res, TXT.startFailed ?? "Payment couldn't start. Please try again in a moment."));
