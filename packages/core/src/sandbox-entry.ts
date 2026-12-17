@@ -53,6 +53,7 @@ import { reviewsPublicRoutes } from "./routes/reviews-public";
 import { skinsRoutes } from "./routes/skins";
 import { subscriptionsPublicRoutes } from "./routes/subscriptions-public";
 import { stockRoutes } from "./routes/stock";
+import { vendorApplyRoutes } from "./routes/vendor-apply";
 import { vendorSettingsRoutes } from "./routes/vendor-settings";
 import { webhookRoutes } from "./routes/webhook";
 import { DASHCOMMERCE_STORAGE } from "./storage-collections";
@@ -115,6 +116,7 @@ export const ROUTES = {
 	...subscriptionsPublicRoutes,
 	...stockRoutes,
 	...vendorSettingsRoutes,
+	...vendorApplyRoutes,
 	...webhookRoutes,
 	...skinsRoutes,
 	...adminApiRoutes,

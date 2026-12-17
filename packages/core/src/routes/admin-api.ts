@@ -44,7 +44,7 @@ import {
 } from "../inventory/stock";
 import { issueGrantsForOrder } from "../downloads/grant";
 import { refundOrder } from "../orders/refund";
-import { sendReviewRequest, sendVendorSettingsLink } from "../emails";
+import { sendReviewRequest } from "../emails";
 import { normalizeProductFields } from "../products/normalize";
 import { recomputeSummary } from "../reviews/moderate";
 import { moderateReview } from "../reviews/moderate";
@@ -52,10 +52,21 @@ import { cancel, pause, resume } from "../subscriptions/lifecycle";
 import { listSubscriptionInvoiceRefunds } from "../subscriptions/invoice-refunds";
 import type { StripeClientOptions } from "../stripe/client";
 import { call as stripeCall } from "../stripe/client";
-import { findVendorByEmail, getVendor, startOnboarding, updateVendor } from "../vendors/onboarding";
+import {
+	createVendorRecord,
+	findVendorByEmail,
+	getVendor,
+	startOnboarding,
+} from "../vendors/onboarding";
 import { checkPayoutCountry } from "../vendors/payout-country";
 import { vendorSellBlock } from "../vendors/readiness";
-import { issueVendorSettingsToken } from "../vendors/settings-token";
+import {
+	applicationsStore,
+	approveApplication,
+	declineApplication,
+	getApplication,
+} from "../vendors/applications";
+import { sendSettingsLink } from "../vendors/settings-token";
 import { parseShippingRules, storeCurrencies } from "../vendors/shipping";
 import { syncPayoutsFromStripe } from "../vendors/payouts";
 import { assertTransition } from "../orders/status";
@@ -77,7 +88,6 @@ import {
 } from "../payment-provider";
 import { EDITOR_ROUTE_PERMISSION } from "./route-permissions";
 import { BUILTIN_SKIN_IDS, listUploadedSkins } from "../skins/store";
-import { getPublicSiteUrl } from "../util/site-url";
 
 // ────────────────────────────────────────────────────────────────────────────
 // Helpers
@@ -219,6 +229,7 @@ const VENDOR_PAYOUT_SETTINGS_KEYS: ReadonlySet<string> = new Set<string>([
 	"connectEnabled",
 	"connectPlatformFeePercent",
 	"stripeConnectWebhookSecret",
+	"vendorApplications",
 ]);
 
 /** Which skin the storefront wears, and who may preview others: admin-only. */
@@ -1519,6 +1530,26 @@ async function postReviewModerate(
 	}
 }
 
+function applicationIdOf(routeCtx: RouteContext): string {
+	const { id } = (routeCtx.input ?? {}) as { id?: unknown };
+	return typeof id === "string" ? id : "";
+}
+
+/** One status at a time, newest first, with how many are waiting. */
+async function listVendorApplications(ctx: PluginContext, req: Request): Promise<Response> {
+	const asked = new URL(req.url).searchParams.get("status");
+	const status = asked === "approved" || asked === "declined" ? asked : "pending";
+	const store = applicationsStore(ctx);
+	const page = await store.query({
+		where: { status },
+		orderBy: { createdAt: "desc" },
+		limit: 100,
+	});
+	const items = page.items.map((r) => ({ ...r.data, id: r.id }));
+	// shortcut: lists the newest 100 of a status; page it when stores get more.
+	return json({ items, pending: await store.count({ status: "pending" }) });
+}
+
 async function listVendors(ctx: PluginContext, req: Request): Promise<Response> {
 	const url = new URL(req.url);
 	const q = (url.searchParams.get("q") ?? "").trim().toLowerCase();
@@ -1767,25 +1798,13 @@ async function createVendor(ctx: PluginContext, routeCtx: RouteContext): Promise
 		}
 	}
 
-	const id = randomId();
-	const now = new Date().toISOString();
-	const vendor: Vendor = {
-		id,
+	const vendor = await createVendorRecord(ctx, {
 		name,
 		email,
-		onboardingStatus: Object.values(accounts).some((a) => a.status === "active")
-			? "active"
-			: "pending",
-		...(payoutCountry ? { payoutCountry } : {}),
+		payoutCountry,
 		platformFeePercent: fee,
-		detailsSubmitted: false,
-		chargesEnabled: false,
-		payoutsEnabled: false,
-		...(Object.keys(accounts).length > 0 ? { paymentAccounts: accounts } : {}),
-		createdAt: now,
-		updatedAt: now,
-	};
-	await storeOf<Vendor>(ctx, "vendors").put(id, vendor);
+		paymentAccounts: accounts,
+	});
 	return json({ vendor }, 201);
 }
 
@@ -2136,17 +2155,9 @@ async function postVendorSettingsLink(
 	if (typeof vendorId !== "string" || !vendorId) {
 		return json({ error: "vendorId is required" }, 400);
 	}
-	const siteUrl = getPublicSiteUrl(ctx);
-	const nonce = randomId();
-	const vendor = await updateVendor(ctx, vendorId, (current) => ({
-		...current,
-		settingsLinkNonce: nonce,
-	}));
-	if (!vendor) return json({ error: "Vendor not found" }, 404);
-	const { token, expiresAt } = await issueVendorSettingsToken(ctx, vendor.id, nonce);
-	// In the fragment, which browsers keep out of requests, logs and referrers.
-	const url = `${siteUrl}/vendor/settings#token=${encodeURIComponent(token)}`;
-	const emailed = await sendVendorSettingsLink(ctx, vendor, url, expiresAt);
+	const sent = await sendSettingsLink(ctx, vendorId);
+	if (!sent) return json({ error: "Vendor not found" }, 404);
+	const { url, expiresAt, emailed } = sent;
 	return json({ url, expiresAt: new Date(expiresAt).toISOString(), emailed });
 }
 
@@ -2814,6 +2825,50 @@ export const adminApiRoutes = {
 			const id = queryOrPath(routeCtx.request, "id", "vendors");
 			if (!id) return json({ error: "Missing vendor id" }, 400);
 			return getVendorPayouts(ctx, id, routeCtx.request);
+		},
+	},
+	"admin/vendor-applications": {
+		permission: EDITOR_ROUTE_PERMISSION,
+		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
+			const ctx = getCtx(routeCtx, _c);
+			if (!(await requireVendorRoutesEnabled(ctx))) return vendorRoutesOffResponse();
+			return listVendorApplications(ctx, routeCtx.request);
+		},
+	},
+	"admin/vendor-applications/approve": {
+		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
+			const ctx = getCtx(routeCtx, _c);
+			if (!isAdmin(routeCtx)) return adminOnly("Only an admin can approve a vendor.");
+			if (!(await requireVendorRoutesEnabled(ctx))) return vendorRoutesOffResponse();
+			if (routeCtx.request.method !== "POST") return json({ error: "Method not allowed" }, 405);
+			const result = await approveApplication(ctx, applicationIdOf(routeCtx));
+			if (!result.ok) return json({ error: result.error }, result.status);
+			const { vendor, url, expiresAt, emailed } = result;
+			return json({ vendor, url, expiresAt: new Date(expiresAt).toISOString(), emailed });
+		},
+	},
+	"admin/vendor-applications/decline": {
+		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
+			const ctx = getCtx(routeCtx, _c);
+			if (!isAdmin(routeCtx)) return adminOnly("Only an admin can decline a vendor.");
+			if (!(await requireVendorRoutesEnabled(ctx))) return vendorRoutesOffResponse();
+			if (routeCtx.request.method !== "POST") return json({ error: "Method not allowed" }, 405);
+			const result = await declineApplication(ctx, applicationIdOf(routeCtx));
+			return result.ok ? json({ ok: true }) : json({ error: result.error }, result.status);
+		},
+	},
+	"admin/vendor-applications/item": {
+		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
+			const ctx = getCtx(routeCtx, _c);
+			if (!isAdmin(routeCtx)) return adminOnly("Only an admin can delete an application.");
+			if (!(await requireVendorRoutesEnabled(ctx))) return vendorRoutesOffResponse();
+			if (routeCtx.request.method !== "DELETE") return json({ error: "Method not allowed" }, 405);
+			const id = queryOrPath(routeCtx.request, "id", "vendor-applications");
+			if (!id || !(await getApplication(ctx, id))) {
+				return json({ error: "Application not found" }, 404);
+			}
+			await applicationsStore(ctx).delete(id);
+			return json({ ok: true });
 		},
 	},
 

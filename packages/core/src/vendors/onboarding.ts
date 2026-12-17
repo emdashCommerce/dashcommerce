@@ -14,16 +14,16 @@
  */
 
 import type { PluginContext, StorageCollection } from "emdash";
-import { randomId } from "../util/ids";
-import type { Vendor } from "../types";
 import { sendVendorInvite } from "../emails";
 import type { StripeClientOptions } from "../stripe/client";
 import {
+	type StripeAccount,
 	createAccount,
 	createAccountLink,
 	retrieveAccount,
-	type StripeAccount,
 } from "../stripe/connect";
+import type { Vendor, VendorPaymentAccount } from "../types";
+import { randomId } from "../util/ids";
 
 type VendorStore = StorageCollection<Vendor>;
 function vendorsStore(ctx: PluginContext): VendorStore {
@@ -47,10 +47,7 @@ export interface StartOnboardingResult {
 	expiresAt: string;
 }
 
-export async function findVendorByEmail(
-	ctx: PluginContext,
-	email: string,
-): Promise<Vendor | null> {
+export async function findVendorByEmail(ctx: PluginContext, email: string): Promise<Vendor | null> {
 	const res = await vendorsStore(ctx).query({ where: { email }, limit: 1 });
 	const row = res.items[0];
 	if (!row) return null;
@@ -70,10 +67,7 @@ export async function findVendorByStripeAccountId(
 	return { ...(row.data as Vendor), id: row.id };
 }
 
-export async function getVendor(
-	ctx: PluginContext,
-	vendorId: string,
-): Promise<Vendor | null> {
+export async function getVendor(ctx: PluginContext, vendorId: string): Promise<Vendor | null> {
 	const raw = await vendorsStore(ctx).get(vendorId);
 	if (!raw) return null;
 	return { ...(raw as Vendor), id: vendorId };
@@ -107,6 +101,39 @@ export async function updateVendor(
 		if ((await store.compareAndSet(vendorId, snapshot.revision, next)).applied) return next;
 	}
 	throw new Error(`Vendor ${vendorId} changed during update`);
+}
+
+/** Save a new vendor with no Stripe account, as the Vendors page's "Add vendor" does. */
+export async function createVendorRecord(
+	ctx: PluginContext,
+	input: {
+		name: string;
+		email: string;
+		payoutCountry?: string;
+		platformFeePercent?: number;
+		paymentAccounts?: Record<string, VendorPaymentAccount>;
+	},
+): Promise<Vendor> {
+	const accounts = input.paymentAccounts ?? {};
+	const now = new Date().toISOString();
+	const vendor: Vendor = {
+		id: randomId(),
+		name: input.name,
+		email: input.email,
+		onboardingStatus: Object.values(accounts).some((a) => a.status === "active")
+			? "active"
+			: "pending",
+		...(input.payoutCountry ? { payoutCountry: input.payoutCountry } : {}),
+		platformFeePercent: input.platformFeePercent ?? 0,
+		detailsSubmitted: false,
+		chargesEnabled: false,
+		payoutsEnabled: false,
+		...(Object.keys(accounts).length > 0 ? { paymentAccounts: accounts } : {}),
+		createdAt: now,
+		updatedAt: now,
+	};
+	await vendorsStore(ctx).put(vendor.id, vendor);
+	return vendor;
 }
 
 export async function startOnboarding(

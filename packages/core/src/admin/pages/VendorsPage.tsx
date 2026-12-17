@@ -38,6 +38,7 @@ import {
 } from "../../astro/vendor-settings";
 import type { Vendor, VendorPaymentAccount, VendorPayout, VendorShippingRule } from "../../types";
 import { T } from "../theme";
+import { VendorApplicationsCard } from "./VendorApplicationsCard";
 
 /** A vendor as `GET admin/vendors` lists them. */
 type VendorRow = Vendor & { sellBlock?: string | null; shipsPhysical?: boolean };
@@ -247,6 +248,12 @@ export function VendorsPage() {
 						: "After a vendor finishes Stripe onboarding, press Refresh on their row to update their status. Add a Connected accounts webhook secret under Settings → Multi-vendor to make this automatic."}
 				</p>
 			)}
+			<VendorApplicationsCard
+				onApproved={async (link) => {
+					setSettingsLink(link);
+					await loadVendors();
+				}}
+			/>
 			{gate?.connectEnabled ? (
 				<VendorOnboardingCard
 					gate={gate}

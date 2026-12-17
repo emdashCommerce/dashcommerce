@@ -15,8 +15,11 @@ import {
 	hexToBytes,
 	hmacHex,
 } from "../downloads/tokens";
+import { sendVendorSettingsLink } from "../emails";
 import type { Vendor } from "../types";
-import { getVendor } from "./onboarding";
+import { randomId } from "../util/ids";
+import { getPublicSiteUrl } from "../util/site-url";
+import { getVendor, updateVendor } from "./onboarding";
 
 const SECRET_KEY = "state:vendorSettingsSigningSecret";
 const TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -63,4 +66,27 @@ export async function verifyVendorSettingsToken(
 	const vendor = await getVendor(ctx, vendorId);
 	if (!vendor || vendor.suspended || vendor.settingsLinkNonce !== nonce) return null;
 	return vendor;
+}
+
+/**
+ * Send `vendorId` a new settings link, which ends every link sent before.
+ * Null when the vendor is gone. `emailed` says whether the mail transport
+ * took it; the link is returned either way for the operator to pass on.
+ */
+export async function sendSettingsLink(
+	ctx: PluginContext,
+	vendorId: string,
+	variant: "settings" | "approved" = "settings",
+): Promise<{ vendor: Vendor; url: string; expiresAt: number; emailed: boolean } | null> {
+	const nonce = randomId();
+	const vendor = await updateVendor(ctx, vendorId, (current) => ({
+		...current,
+		settingsLinkNonce: nonce,
+	}));
+	if (!vendor) return null;
+	const { token, expiresAt } = await issueVendorSettingsToken(ctx, vendor.id, nonce);
+	// In the fragment, which browsers keep out of requests, logs and referrers.
+	const url = `${getPublicSiteUrl(ctx)}/vendor/settings#token=${encodeURIComponent(token)}`;
+	const emailed = await sendVendorSettingsLink(ctx, vendor, url, expiresAt, variant);
+	return { vendor, url, expiresAt, emailed };
 }

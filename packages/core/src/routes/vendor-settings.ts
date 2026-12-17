@@ -18,16 +18,16 @@
  */
 
 import type { PluginContext, RouteContext, StorageCollection } from "emdash";
-import {
-	DEFAULT_PAYMENT_PROVIDER_ID,
-	getPaymentProvider,
-	loadPaymentProviderCredentials,
-} from "../payment-provider";
 import type { Coupon, Vendor } from "../types";
 import { getPublicSiteUrl } from "../util/site-url";
 import { isUniqueViolation } from "../util/storage";
 import { startOnboarding, updateVendor } from "../vendors/onboarding";
-import { checkPayoutCountry, hasPayoutAccount } from "../vendors/payout-country";
+import {
+	activeProvider,
+	checkPayoutCountry,
+	hasPayoutAccount,
+	listActivePayoutCountries,
+} from "../vendors/payout-country";
 import { isMarketplace, vendorSellBlock } from "../vendors/readiness";
 import { sameSettingsLink, verifyVendorSettingsToken } from "../vendors/settings-token";
 import { parseShippingRules, storeCurrencies } from "../vendors/shipping";
@@ -100,15 +100,6 @@ function save(
 	);
 }
 
-async function activeProvider(ctx: PluginContext) {
-	const id = (await ctx.kv.get<string>("settings:paymentProvider")) ?? DEFAULT_PAYMENT_PROVIDER_ID;
-	return {
-		id,
-		provider: getPaymentProvider(id) ?? null,
-		credentials: await loadPaymentProviderCredentials(ctx.kv, id),
-	};
-}
-
 // shortcut: reads every coupon to find one vendor's, because `coupons` has no
 // vendorId index. Add the index when stores hold thousands of coupons.
 async function couponsOf(ctx: PluginContext, vendorId: string): Promise<Coupon[]> {
@@ -129,16 +120,7 @@ async function couponsOf(ctx: PluginContext, vendorId: string): Promise<Coupon[]
 }
 
 const getSettings: Handler = async (ctx, vendor) => {
-	const { id, provider, credentials } = await activeProvider(ctx);
-	// Null: the provider cannot say where it pays. Empty: it could not be asked.
-	let payoutCountries: readonly string[] | null = null;
-	if (provider?.listPayoutCountries && credentials) {
-		try {
-			payoutCountries = await provider.listPayoutCountries(ctx, credentials);
-		} catch {
-			payoutCountries = [];
-		}
-	}
+	const { id } = await activeProvider(ctx);
 	// Named field by field: the vendor record also holds account references.
 	return json({
 		name: vendor.name,
@@ -149,7 +131,7 @@ const getSettings: Handler = async (ctx, vendor) => {
 		shippingRules: vendor.shippingRules ?? [],
 		coupons: await couponsOf(ctx, vendor.id),
 		currencies: await storeCurrencies(ctx),
-		payoutCountries,
+		payoutCountries: await listActivePayoutCountries(ctx),
 	});
 };
 

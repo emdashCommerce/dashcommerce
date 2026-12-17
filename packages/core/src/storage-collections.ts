@@ -99,6 +99,9 @@ export const DASHCOMMERCE_STORAGE: StorageConfig = {
 		indexes: ["email", "onboardingStatus", "createdAt"],
 		uniqueIndexes: ["stripeAccountId"],
 	},
+	vendor_applications: {
+		indexes: ["email", "status", "createdAt"],
+	},
 	vendor_payouts: {
 		indexes: ["vendorId", "createdAt"],
 		uniqueIndexes: ["stripePayoutId"],
