@@ -224,7 +224,9 @@ it("brandFontsDecls quotes the name and picks the fallback by category", () => {
 **Files:**
 - Modify: `CONTRIBUTING.md`, release section: add "Run `bun packages/core/scripts/update-google-fonts.ts` and commit any change."
 
-- [ ] **Step 1: Publish to staging.** Commit the checklist line. Open the PR against `feat/appearance-tabs`. Then follow the staging flow:
+- Create: a changeset (`bun run changeset`): `@dashcommerce/core`, minor, "Brand fonts: pick heading and body Google Fonts per skin, with a preview".
+
+- [ ] **Step 1: Publish to staging.** Commit the checklist line and the changeset. Open the PR against `feat/appearance-tabs`. Then follow the staging flow:
   - merge into `preview/staging` and bump to `0.10.0-preview.8`;
   - build, test and pack;
   - vendor the package into the marketplace `staging` branch, update `vendor/README.md`, install, build, push;
