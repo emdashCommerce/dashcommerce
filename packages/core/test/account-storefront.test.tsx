@@ -102,3 +102,16 @@ describe("storefront sign-in", () => {
 		}
 	});
 });
+
+describe("pages a packed core can resolve", () => {
+	it("account pages import the AccountPanel component, not the island path", () => {
+		for (const file of ["index.astro", "verify.astro"]) {
+			const src = readFileSync(
+				fileURLToPath(new URL(`../../starter/src/pages/account/${file}`, import.meta.url)),
+				"utf8",
+			);
+			expect(src).toContain('from "@dashcommerce/core/astro/components/AccountPanel.astro"');
+			expect(src).not.toContain("astro/islands/");
+		}
+	});
+});

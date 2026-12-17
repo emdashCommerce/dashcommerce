@@ -9,7 +9,7 @@ import {
 	storeOrigin,
 	verifySignIn,
 } from "@dashcommerce/core/astro";
-import AccountIsland from "@dashcommerce/core/astro/islands/AccountIsland";
+import AccountPanel from "@dashcommerce/core/astro/components/AccountPanel.astro";
 
 // Core-only feature: not available in the sandboxed edition.
 if (SANDBOXED || !(await accountsEnabledForPage())) return new Response("Not found", { status: 404 });
@@ -36,7 +36,7 @@ if (Astro.request.method === "POST") {
 	<div class="container-narrow acc-wrap">
 		<h1>Sign in</h1>
 		{failure ? (
-			<AccountIsland client:load me={null} notice={failure} />
+			<AccountPanel me={null} notice={failure} />
 		) : token ? (
 			<section class="lookup">
 				<p>Continue to your account.</p>
@@ -46,7 +46,7 @@ if (Astro.request.method === "POST") {
 				</form>
 			</section>
 		) : (
-			<AccountIsland client:load me={null} notice="This sign-in link is incomplete. Ask for a new one." />
+			<AccountPanel me={null} notice="This sign-in link is incomplete. Ask for a new one." />
 		)}
 	</div>
 </Shop>

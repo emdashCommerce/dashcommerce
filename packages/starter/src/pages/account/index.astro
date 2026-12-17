@@ -2,7 +2,7 @@
 import Shop from "../../layouts/Shop.astro";
 import { SANDBOXED } from "../../lib/edition";
 import { ACCOUNT_COOKIE, accountsEnabledForPage, fetchAccountMe, storeOrigin } from "@dashcommerce/core/astro";
-import AccountIsland from "@dashcommerce/core/astro/islands/AccountIsland";
+import AccountPanel from "@dashcommerce/core/astro/components/AccountPanel.astro";
 
 // Core-only feature: not available in the sandboxed edition.
 if (SANDBOXED) return new Response("Not found", { status: 404 });
@@ -21,7 +21,7 @@ const me = accounts
 	<div class="container-narrow acc-wrap">
 		<h1>Your account</h1>
 		{accounts ? (
-			<AccountIsland client:load me={me} />
+			<AccountPanel me={me} />
 		) : (
 		<>
 		<p class="lead">
