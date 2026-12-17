@@ -17,6 +17,7 @@ import {
 	Input,
 	Loading,
 	Money,
+	MultiSelect,
 	NumberInput,
 	Select,
 	Table,
@@ -27,8 +28,27 @@ import {
 } from "../kit";
 import { EmptyState } from "../ui/EmptyState";
 import { StatusBadge } from "../ui/StatusBadge";
-import type { Vendor, VendorPaymentAccount, VendorPayout } from "../../types";
+import {
+	type RuleDraft,
+	adminSellStatus,
+	countriesInOtherRules,
+	draftsToRules,
+	emptyRuleDraft,
+	rulesToDrafts,
+} from "../../astro/vendor-settings";
+import type { Vendor, VendorPaymentAccount, VendorPayout, VendorShippingRule } from "../../types";
 import { T } from "../theme";
+
+/** A vendor as `GET admin/vendors` lists them. */
+type VendorRow = Vendor & { sellBlock?: string | null; shipsPhysical?: boolean };
+
+/** What `POST admin/vendors/settings-link` answers, with the vendor it is for. */
+interface SettingsLink {
+	vendorName: string;
+	url: string;
+	expiresAt: string;
+	emailed: boolean;
+}
 
 const STATUS_OPTIONS = [
 	{ value: "", label: "All statuses" },
@@ -60,6 +80,10 @@ interface SettingsGateState {
 	connectEnabled: boolean;
 	defaultFeePercent: number;
 	defaultCurrency: string | null;
+	/** The currencies a shipping rule may carry a fee in: the store's enabled ones. */
+	currencies: string[];
+	/** Only an Admin may send a settings link; the server refuses anyone else. */
+	canManagePayments: boolean;
 	/** Registered providers that can split a payment across vendor accounts. */
 	splitsProviders: Array<{
 		id: string;
@@ -78,7 +102,7 @@ export function VendorsPage() {
 	const [pageState, setPageState] = useState<PageState>("loading");
 	const [loadError, setLoadError] = useState<string | null>(null);
 	const [gate, setGate] = useState<SettingsGateState | null>(null);
-	const [vendors, setVendors] = useState<Vendor[]>([]);
+	const [vendors, setVendors] = useState<VendorRow[]>([]);
 	const [q, setQ] = useState("");
 	const [statusFilter, setStatusFilter] = useState<string>("");
 	const [onboarding, setOnboarding] = useState<{
@@ -88,6 +112,7 @@ export function VendorsPage() {
 		feePercent: number | null;
 	} | null>(null);
 	const [linkUrl, setLinkUrl] = useState<string | null>(null);
+	const [settingsLink, setSettingsLink] = useState<SettingsLink | null>(null);
 	const [payouts, setPayouts] = useState<Record<string, VendorPayout[]>>({});
 	const [pending, setPending] = useState<Record<string, boolean>>({});
 	const [editing, setEditing] = useState<{
@@ -98,7 +123,7 @@ export function VendorsPage() {
 		const params: Record<string, string> = {};
 		if (statusFilter) params.status = statusFilter;
 		if (q.trim()) params.q = q.trim();
-		const res = await api.get<{ items: Vendor[] }>("admin/vendors", params);
+		const res = await api.get<{ items: VendorRow[] }>("admin/vendors", params);
 		setVendors(res.items ?? []);
 	}, [api, statusFilter, q]);
 
@@ -130,16 +155,21 @@ export function VendorsPage() {
 							? provider.payoutVerificationCountries
 							: null,
 					}));
+				const defaultCurrency =
+					typeof settings.defaultCurrency === "string" ? settings.defaultCurrency : null;
+				const enabledCurrencies = Array.isArray(settings.enabledCurrencies)
+					? settings.enabledCurrencies.filter((c): c is string => typeof c === "string")
+					: [];
 				setGate({
 					connectEnabled: enabled,
 					defaultFeePercent:
 						typeof settings.connectPlatformFeePercent === "number"
 							? (settings.connectPlatformFeePercent as number)
 							: 0,
-					defaultCurrency:
-						typeof settings.defaultCurrency === "string"
-							? (settings.defaultCurrency as string)
-							: null,
+					defaultCurrency,
+					// The same choice as the server's `storeCurrencies`.
+					currencies: enabledCurrencies.length > 0 ? enabledCurrencies : [defaultCurrency ?? "USD"],
+					canManagePayments: settings._canManagePayments === true,
 					splitsProviders,
 				});
 				if (!enabled && splitsProviders.length === 0) {
@@ -243,6 +273,41 @@ export function VendorsPage() {
 					</Alert>
 				</Card>
 			)}
+			{settingsLink && (
+				<Card title={`Settings link for ${settingsLink.vendorName}`}>
+					<Alert type="warning" title="Whoever holds this link can change this vendor's settings">
+						The link lets whoever holds it manage this vendor's shipping, coupons and payout setup,
+						without signing in. Sending a new link ends the old one.
+					</Alert>
+					<FormField label="Settings link">
+						<Input readOnly value={settingsLink.url} onFocus={(e) => e.currentTarget.select()} />
+					</FormField>
+					<p style={{ margin: "4px 0", fontSize: "0.9em" }}>
+						Expires {new Date(settingsLink.expiresAt).toLocaleString()}.{" "}
+						{settingsLink.emailed
+							? "It was emailed to the vendor."
+							: "It was not emailed: copy it and send it to the vendor yourself."}
+					</p>
+					<div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+						<Button
+							size="sm"
+							onClick={async () => {
+								try {
+									await navigator.clipboard.writeText(settingsLink.url);
+									toast.success("Copied to clipboard");
+								} catch {
+									toast.warning("Copy failed", "Select and copy manually.");
+								}
+							}}
+						>
+							Copy
+						</Button>
+						<Button size="sm" onClick={() => setSettingsLink(null)}>
+							Hide link
+						</Button>
+					</div>
+				</Card>
+			)}
 			<Card title="Vendors">
 				<div
 					style={{
@@ -275,7 +340,7 @@ export function VendorsPage() {
 						description="Try clearing filters or onboarding a new vendor above."
 					/>
 				) : (
-					<Table<Vendor>
+					<Table<VendorRow>
 						data={vendors}
 						getRowKey={(v) => v.id}
 						columns={[
@@ -295,6 +360,11 @@ export function VendorsPage() {
 								key: "status",
 								header: "Status",
 								render: (v) => <StatusBadge status={v.onboardingStatus} />,
+							},
+							{
+								key: "selling",
+								header: "Selling",
+								render: (v) => adminSellStatus(v.sellBlock, v.shipsPhysical),
 							},
 							{
 								key: "charges",
@@ -418,6 +488,44 @@ export function VendorsPage() {
 										>
 											Relink
 										</Button>
+										{gate?.canManagePayments && (
+											<Button
+												size="sm"
+												disabled={!!pending[`settings-link:${v.id}`]}
+												onClick={async () => {
+													const ok = await confirm({
+														title: `Send ${v.name} a new settings link?`,
+														description: `The link lets whoever holds it manage this vendor's shipping, coupons and payout setup for 7 days, without signing in. It is emailed to ${v.email} when the store can send mail. Sending a new link ends any link sent before.`,
+														confirmLabel: "Send link",
+													});
+													if (!ok) return;
+													setPending((p) => ({ ...p, [`settings-link:${v.id}`]: true }));
+													try {
+														const res = await api.post<Omit<SettingsLink, "vendorName">>(
+															"admin/vendors/settings-link",
+															{ vendorId: v.id },
+														);
+														setSettingsLink({ ...res, vendorName: v.name });
+														toast.success(
+															res.emailed ? "Settings link emailed" : "Settings link ready",
+														);
+													} catch (err) {
+														toast.error(
+															"Could not send settings link",
+															err instanceof Error ? err.message : undefined,
+														);
+													} finally {
+														setPending((p) => {
+															const n = { ...p };
+															delete n[`settings-link:${v.id}`];
+															return n;
+														});
+													}
+												}}
+											>
+												{pending[`settings-link:${v.id}`] ? "Sending…" : "Settings link"}
+											</Button>
+										)}
 									</div>
 								),
 							},
@@ -440,6 +548,7 @@ export function VendorsPage() {
 					api={api}
 					defaultFeePercent={gate?.defaultFeePercent ?? 0}
 					defaultCurrency={gate?.defaultCurrency ?? null}
+					currencies={gate?.currencies ?? []}
 					onClose={() => setEditing(null)}
 					onChanged={async () => {
 						setEditing(null);
@@ -1059,6 +1168,7 @@ function EditVendorModal({
 	api,
 	defaultFeePercent,
 	defaultCurrency,
+	currencies,
 	onClose,
 	onSave,
 	onChanged,
@@ -1075,12 +1185,14 @@ function EditVendorModal({
 	api: ReturnType<typeof usePluginAPI>;
 	defaultFeePercent: number;
 	defaultCurrency: string | null;
+	currencies: string[];
 	onClose: () => void;
 	onSave: (patch: {
 		name?: string;
 		platformFeePercent?: number;
 		payoutCountry?: string;
 		suspended?: boolean;
+		shippingRules?: VendorShippingRule[];
 		paymentAccounts?: Array<{
 			providerId: string;
 			accountReference: string | null;
@@ -1105,6 +1217,20 @@ function EditVendorModal({
 	const [saving, setSaving] = useState(false);
 	const [payoutCountry, setPayoutCountry] = useState("");
 	const [suspended, setSuspended] = useState(initial.suspended === true);
+	const [rules, setRules] = useState<RuleDraft[]>(() =>
+		rulesToDrafts(initial.shippingRules ?? [], currencies),
+	);
+	// Rules are checked and sent only once edited, so a rule this form cannot
+	// show in full (a fee in a currency the store dropped) never blocks
+	// suspending or renaming the vendor.
+	const [rulesEdited, setRulesEdited] = useState(false);
+	const [rulesError, setRulesError] = useState<string | null>(null);
+	const changeRules = (next: (current: RuleDraft[]) => RuleDraft[]) => {
+		setRulesEdited(true);
+		setRulesError(null);
+		setRules(next);
+	};
+	const countries = useMemo(() => countryOptions(), []);
 	const asksPayoutCountry =
 		!initial.payoutCountry && providers.some((provider) => !provider.payoutOnboarding);
 	const isValid =
@@ -1192,6 +1318,83 @@ function EditVendorModal({
 				{asksPayoutCountry && (
 					<PayoutCountryField value={payoutCountry} onChange={setPayoutCountry} disabled={saving} />
 				)}
+				<div style={{ marginTop: 12, paddingTop: 12, borderTop: `1px solid ${T.border}` }}>
+					<h3 style={{ margin: "0 0 4px", fontSize: "1em" }}>Shipping rules</h3>
+					<p style={{ fontSize: "0.78em", color: T.textSubtle, margin: "0 0 8px" }}>
+						Where this vendor ships and one fee per order. A country in no rule is not shipped to,
+						and with no rules their physical products cannot be bought. Leave a currency's fee empty
+						where they do not ship in it; enter 0 for free shipping.
+					</p>
+					{rules.length === 0 && (
+						<p style={{ fontSize: "0.9em", color: T.textMuted }}>No shipping rules.</p>
+					)}
+					{rules.map((rule, index) => {
+						const taken = countriesInOtherRules(rules, index);
+						const edit = (patch: Partial<RuleDraft>) =>
+							changeRules((current) =>
+								current.map((r, i) => (i === index ? { ...r, ...patch } : r)),
+							);
+						return (
+							<div
+								// biome-ignore lint/suspicious/noArrayIndexKey: rules have no id of their own
+								key={index}
+								style={{
+									border: `1px solid ${T.border}`,
+									borderRadius: 6,
+									padding: "4px 12px 12px",
+									marginBottom: 8,
+								}}
+							>
+								<FormField label={`Rule ${index + 1}: countries`}>
+									<MultiSelect
+										value={rule.countries}
+										onChange={(next) => edit({ countries: next })}
+										// A country may be in one rule only.
+										options={countries.filter((c) => !taken.has(c.value))}
+										disabled={saving}
+										placeholder="Add country…"
+									/>
+								</FormField>
+								{currencies.map((currency) => (
+									<FormField
+										key={currency}
+										label={`Rule ${index + 1}: fee per order in ${currency}`}
+									>
+										<Input
+											inputMode="decimal"
+											aria-label={`Rule ${index + 1}: fee per order in ${currency}`}
+											value={rule.fees[currency] ?? ""}
+											onChange={(e) =>
+												edit({ fees: { ...rule.fees, [currency]: e.currentTarget.value } })
+											}
+											placeholder="Does not ship in this currency"
+											disabled={saving}
+										/>
+									</FormField>
+								))}
+								<Button
+									size="sm"
+									disabled={saving}
+									onClick={() => changeRules((current) => current.filter((_, i) => i !== index))}
+								>
+									Remove rule {index + 1}
+								</Button>
+							</div>
+						);
+					})}
+					<Button
+						size="sm"
+						disabled={saving}
+						onClick={() => changeRules((current) => [...current, emptyRuleDraft(currencies)])}
+					>
+						Add a rule
+					</Button>
+					{rulesError && (
+						<Alert type="error" title="Shipping rules">
+							{rulesError}
+						</Alert>
+					)}
+				</div>
 				{providers.map((provider) =>
 					provider.payoutOnboarding ? (
 						<PayoutAccountForm
@@ -1259,18 +1462,27 @@ function EditVendorModal({
 						variant="primary"
 						disabled={!isValid || saving}
 						onClick={async () => {
+							const parsedRules = rulesEdited ? draftsToRules(rules, currencies) : null;
+							if (parsedRules && "error" in parsedRules) {
+								setRulesError(parsedRules.error);
+								toast.error("Shipping rules not saved", parsedRules.error);
+								return;
+							}
 							setSaving(true);
 							const patch: {
 								name?: string;
 								platformFeePercent?: number;
 								payoutCountry?: string;
 								suspended?: boolean;
+								shippingRules?: VendorShippingRule[];
 								paymentAccounts?: Array<{
 									providerId: string;
 									accountReference: string | null;
 									status: VendorPaymentAccount["status"];
 								}>;
 							} = {};
+							// The list replaces the vendor's rules.
+							if (parsedRules) patch.shippingRules = parsedRules.rules;
 							if (payoutCountry) patch.payoutCountry = payoutCountry;
 							if (suspended !== (initial.suspended === true)) patch.suspended = suspended;
 							if (name.trim() !== initial.name) patch.name = name.trim();

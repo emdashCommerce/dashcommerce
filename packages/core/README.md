@@ -12,7 +12,7 @@ The e-commerce plugin for [EmDash CMS](https://github.com/emdash-cms/emdash).
 | `./sandbox` | Runtime server | `definePlugin({ hooks, routes })` loaded by the emdash runtime. Sandbox-safe. |
 | `./admin` | Browser | React admin pages + dashboard widgets + field widgets. |
 | `./astro` | Host SSR | `blockComponents` registry for Portable Text block renderers, and `storefrontCurrency(Astro.cookies)`: the cart's currency (from the `dashcommerce_currency` cookie that cart responses set), to pass as `currency` to `<ProductDetails>`, `<ProductCard>` and `<ProductGrid>`; and `await shopperCurrency(Astro.cookies)`, the same but falling back to the shop's default currency before the shopper has a cart, which is what listings should use so a first visit matches the currency picker. Without a `currency` prop, the components and the product blocks use `shopperCurrency` themselves. Pages that use either vary by that cookie, so a page cache must too. |
-| `./astro/components/*` | Host SSR | Storefront Astro components (`<ProductCard>`, `<CartSummary>`, etc.). |
+| `./astro/components/*` | Host SSR | Storefront Astro components (`<ProductCard>`, `<CartSummary>`, `<SubscriptionPortal>`, `<VendorSettings>`, etc.). |
 | `./astro/islands/*` | Host SSR + client | React islands (`CartDrawerIsland`, `CheckoutIsland`, etc.). |
 
 ## Install
@@ -163,6 +163,20 @@ The token names one vendor, is signed like the download and cart-restore tokens,
 
 Each route acts on the vendor in the token and no other: a vendor id in the request is ignored, another seller's coupon answers 404 like one that does not exist, and `GET /vendor/settings` returns the vendor's name, payout country, whether they have a payout account, why they cannot sell (`sellBlock`), their shipping rules and coupons, the store's currencies and the countries the provider pays in. It never returns account references, other vendors or settings. `onboarding-link` works on Stripe Connect only; with another provider the store adds the vendor's payout account on the Vendors page.
 
+**The page.** The link opens `/vendor/settings` on your site, so a marketplace store needs that page. Mount the `<VendorSettings>` component on it; it takes no props:
+
+```astro
+---
+// src/pages/vendor/settings.astro
+import VendorSettings from "@dashcommerce/core/astro/components/VendorSettings.astro";
+---
+<VendorSettings />
+```
+
+Put it inside your own layout, and keep the path: the link and the way back from Stripe's payout onboarding both point at `/vendor/settings`. The page shows the vendor whether they can sell, their payout country and payout setup, their shipping rules and their coupons. It reads the token from the URL fragment in the browser, keeps it in `sessionStorage` for that tab (the way back from Stripe carries no token), takes it out of the address bar at once, and sends it only in the `X-Vendor-Token` header to the routes above, without cookies. Without a valid token it shows one message asking the vendor to get a new link from the store. Nothing about the vendor is rendered on the server, so the page can be static; keep it out of search engines (`<meta name="robots" content="noindex">`) and do not load third-party scripts on it, because a script on the page can read the token.
+
+An Admin sends the link from the Vendors page (**Settings link** on the vendor's row), which shows the link to copy, when it expires and whether it was emailed.
+
 ### Native checkout with precalculated tax
 
 A trusted integration that has already calculated tax can import
@@ -310,7 +324,7 @@ React pages served at `/_emdash/admin/plugins/dashcommerce/*`:
 - Tax (mode + flat rate + rate table + Stripe Tax status)
 - Subscriptions (list, detail, pause/resume, invoice history)
 - Reviews (moderation queue, bulk approve/reject)
-- Vendors (invite, onboarding status, payout history)
+- Vendors (invite, onboarding status, whether each vendor is selling and why not, shipping rules, settings link, payout history)
 - Menus (storefront nav editor, nested up to 4 levels)
 - Reports (revenue + top products + top customers + MRR)
 - Appearance (storefront skins: activate, preview, upload, delete)
