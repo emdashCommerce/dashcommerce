@@ -57,6 +57,7 @@ describe("getActiveSkin", () => {
 			colorScheme: "dark",
 			cssHref: `/_emdash/api/plugins/dashcommerce/skins/css?id=precision&v=${precision?.hash}`,
 			fontsHref: `https://fonts.googleapis.com/css2?${precision?.manifest.fonts}&display=swap`,
+			brandFontsHref: null,
 			colorCss: "",
 			colorCssHash: "0",
 			colorsHref: null,
@@ -173,6 +174,24 @@ describe("getActiveSkin", () => {
 	});
 });
 
+describe("brand fonts on the storefront", () => {
+	it("links the brand fonts for the active skin only", async () => {
+		const stored = {
+			storefrontSkin: "calm",
+			storefrontSkinColors: { skinId: "calm", schemeId: "", overrides: {}, fonts: { heading: "Lato" } },
+		};
+		const calm = await getActiveSkin({ url: new URL("https://s.example/"), cookies: jar() }, settings(stored));
+		expect(calm?.brandFontsHref).toContain("family=Lato:wght@400;500;600;700;800;900");
+		expect(calm?.colorsHref).not.toBeNull();
+		const bold = await getActiveSkin(
+			{ url: new URL("https://s.example/?skin=bold"), cookies: jar(), locals: ADMIN_LOCALS },
+			settings(stored),
+		);
+		expect(bold?.id).toBe("bold");
+		expect(bold?.brandFontsHref).toBeNull();
+	});
+});
+
 describe("canonical helpers", () => {
 	it("drops only the skin parameter", () => {
 		expect(withoutSkinParam("https://s.example/shop?skin=bold&page=2")).toBe(
@@ -194,5 +213,8 @@ describe("SkinHead colours", () => {
 		);
 		expect(src).toContain('<link rel="stylesheet" href={skin.colorsHref}');
 		expect(src).not.toMatch(/<style[^>]*>\{skin\.colorCss\}/);
+		const brand = src.indexOf('<link rel="stylesheet" href={skin.brandFontsHref}');
+		expect(brand).toBeGreaterThan(src.indexOf("href={skin.fontsHref}"));
+		expect(src).toContain("(skin.fontsHref || skin.brandFontsHref)");
 	});
 });

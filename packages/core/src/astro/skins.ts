@@ -14,6 +14,7 @@
  * clears it.
  */
 
+import { brandFontsHref } from "./brand-fonts";
 import type { ShopSettingReader } from "./currency";
 import {
 	type SkinColorSchemeDef,
@@ -53,6 +54,8 @@ export interface ActiveSkin {
 	cssHref: string;
 	/** Google Fonts stylesheet for the skin's fonts, or null. */
 	fontsHref: string | null;
+	/** Google Fonts stylesheet for the merchant's brand fonts on this skin, or null. */
+	brandFontsHref: string | null;
 	/**
 	 * Scoped colour overrides (`html[data-skin="id"]{--token:…}`), or "" when
 	 * the store uses the skin's default scheme with no overrides.
@@ -214,6 +217,7 @@ export async function getActiveSkin(
 			colorScheme: link.colorScheme,
 			cssHref: skinCssHref(id, link.hash),
 			fontsHref: skinFontsHref(link.fonts),
+			brandFontsHref: selection?.skinId === id ? brandFontsHref(selection.fonts) : null,
 			colorCss,
 			colorCssHash,
 			colorsHref: colorCss ? skinColorsHref(id, colorCssHash) : null,
