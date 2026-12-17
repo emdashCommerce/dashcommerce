@@ -41,6 +41,12 @@ bun run changeset
 
 Choose the affected package and a bump type. Docs, templates and repository configuration do not need one. A provider package's first release is a minor bump.
 
+Before a core release, refresh the Google Fonts list that brand fonts pick from, and commit any change:
+
+```sh
+bun packages/core/scripts/update-google-fonts.ts
+```
+
 ## Tests and CI
 
 Run the same checks locally before opening a PR:
