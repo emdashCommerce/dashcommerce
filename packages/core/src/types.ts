@@ -119,6 +119,8 @@ export interface ProductVariant {
 	/** e.g. `{ size: "M", color: "red" }` */
 	attributes: Record<string, string>;
 	imageMediaId?: string;
+	/** Remote image URL (CDN, Printify, etc). Used when there is no emdash media id. */
+	imageUrl?: string;
 	isActive: boolean;
 	createdAt: IsoDateTime;
 	updatedAt: IsoDateTime;

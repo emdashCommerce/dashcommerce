@@ -219,12 +219,15 @@ async function repriceAndCheckStock(ctx: PluginContext, cart: CartState): Promis
 			}
 		}
 
+		const weightGrams = variant?.weightGrams ?? fields.weightGrams ?? line.weightGrams;
 		const repriced: CartLineItem = {
 			...line,
 			unitPrice: priced.unit,
 			lineSubtotal: money(priced.unit.currency, priced.unit.amount * line.quantity),
 			title: fields.title,
 			isDigital: !requiresShipping(fields),
+			...(weightGrams !== null && weightGrams !== undefined ? { weightGrams } : {}),
+			...(variant?.imageMediaId ? { imageMediaId: variant.imageMediaId } : {}),
 		};
 		// Pay whoever owns the product now, which is the vendor checked above,
 		// not whoever owned it when the line went into the cart.

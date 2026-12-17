@@ -112,6 +112,7 @@ export function dashcommerce(options: DashCommerceOptions = {}): PluginDescripto
 			{ path: "/orders", label: "Orders", icon: "shopping-bag" },
 			{ path: "/customers", label: "Customers", icon: "users" },
 			{ path: "/coupons", label: "Coupons", icon: "tag" },
+			{ path: "/variants", label: "Variants", icon: "layers" },
 			{ path: "/shipping", label: "Shipping", icon: "truck" },
 			{ path: "/tax", label: "Tax", icon: "percent" },
 			{ path: "/subscriptions", label: "Subscriptions", icon: "repeat" },

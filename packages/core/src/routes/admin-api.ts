@@ -88,6 +88,7 @@ import {
 } from "../payment-provider";
 import { EDITOR_ROUTE_PERMISSION } from "./route-permissions";
 import { BUILTIN_SKIN_IDS, listUploadedSkins } from "../skins/store";
+import { adminVariantRoutes } from "./admin-variants";
 
 // ────────────────────────────────────────────────────────────────────────────
 // Helpers
@@ -2495,6 +2496,8 @@ async function postSetStock(ctx: PluginContext, routeCtx: RouteContext): Promise
 // ────────────────────────────────────────────────────────────────────────────
 
 export const adminApiRoutes = {
+	...adminVariantRoutes,
+
 	"admin/subscription-invoice/refunds": {
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const invoiceId = new URL(routeCtx.request.url).searchParams.get("invoiceId");

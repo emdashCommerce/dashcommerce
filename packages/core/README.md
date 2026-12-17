@@ -140,6 +140,8 @@ GET    /orders/by-draft?id={draftId}      Poll order status after checkout
 
 GET    /downloads/serve?token={t}         Signed-URL download delivery
 
+GET    /products/variants?productId={id}  Active variants for the product-page picker
+
 GET    /reviews/list?productId={id}       Paginated reviews
 POST   /reviews/item                      Submit a review (moderation queue)
 
@@ -324,6 +326,7 @@ React pages served at `/_emdash/admin/plugins/dashcommerce/*`:
 - Orders (list, detail, refund, status transitions)
 - Customers (list, detail, order history)
 - Coupons (CRUD + usage reports)
+- Variants (sizes, colours and other option combinations on a product)
 - Shipping (zones + methods + classes)
 - Tax (mode + flat rate + rate table + Stripe Tax status)
 - Subscriptions (list, detail, pause/resume, invoice history)
@@ -337,7 +340,7 @@ React pages served at `/_emdash/admin/plugins/dashcommerce/*`:
 
 Editors run the shop day to day; refunds and payment settings are for EmDash Admins only.
 
-EmDash refuses a private plugin route to anyone without the route's `permission`, and a route that declares none needs `plugins:manage`, which only Admins hold. The admin routes behind the Orders, Customers, Coupons, Shipping, Tax, Subscriptions, Reviews, Vendors, Reports and Settings pages, and the dashboard widgets, declare `plugins:read` (Editors and up), the permission EmDash's admin uses to show plugins and their pages. EmDash checks one permission per route, not per method, so DashCommerce checks the caller's role (`ctx.user.role`) itself on the money actions:
+EmDash refuses a private plugin route to anyone without the route's `permission`, and a route that declares none needs `plugins:manage`, which only Admins hold. The admin routes behind the Orders, Customers, Coupons, Variants, Shipping, Tax, Subscriptions, Reviews, Vendors, Reports and Settings pages, and the dashboard widgets, declare `plugins:read` (Editors and up), the permission EmDash's admin uses to show plugins and their pages. EmDash checks one permission per route, not per method, so DashCommerce checks the caller's role (`ctx.user.role`) itself on the money actions:
 
 - `POST /admin/orders/refund` — 403 "Only an admin can issue refunds."
 - `POST /admin/settings` with the payment provider, checkout mode, Stripe keys or a provider's keys — 403 "Only an admin can change payment settings." Other settings save as before.
