@@ -112,6 +112,40 @@ describe("the Connect webhook secret", () => {
 		expect(res.status).toBe(400);
 	});
 
+	it("ignores anything but a connected account's own account.updated or payout.* on the Connect secret", async () => {
+		const { ctx, getCol } = marketplace();
+		const otherTypes = [
+			// A vendor can cause events on their own account; none may act on the store.
+			JSON.stringify({
+				id: "evt_pi_from_vendor",
+				type: "payment_intent.succeeded",
+				account: "acct_vendor1",
+				data: { object: { id: "pi_x", object: "payment_intent", status: "succeeded" } },
+			}),
+			// account.updated about an account other than the one it came from.
+			JSON.stringify({
+				id: "evt_other_account",
+				type: "account.updated",
+				account: "acct_attacker",
+				data: { object: { id: "acct_vendor1", object: "account", charges_enabled: true } },
+			}),
+			// payout.* with no connected account.
+			JSON.stringify({
+				id: "evt_platform_payout",
+				type: "payout.paid",
+				data: { object: { id: "po_1", object: "payout" } },
+			}),
+		];
+		for (const payload of otherTypes) {
+			const res = await send(ctx, payload, CONNECT);
+			expect(res.status).toBe(200);
+			expect(await res.json()).toMatchObject({ received: true, ignored: true });
+		}
+		expect((getCol("vendors").get("v1") as unknown as Vendor).chargesEnabled).toBe(false);
+		expect(getCol("stripe_events").size).toBe(0);
+		expect(getCol("orders").size).toBe(0);
+	});
+
 	it("records a redelivered event once, whichever secret signed it", async () => {
 		const { ctx, getCol } = marketplace();
 		const payload = accountUpdated("evt_twice");
