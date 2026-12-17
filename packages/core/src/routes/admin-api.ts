@@ -120,6 +120,8 @@ function queryOrPath(
 	return lastAfter(pathParts(req), pathToken, offset);
 }
 
+const STRIPE_SECRET_KEY = /^(sk|rk)_(test|live)_[A-Za-z0-9]+$/;
+
 async function loadStripeClient(ctx: PluginContext): Promise<StripeClientOptions | null> {
 	const secret = await ctx.kv.get<string>("settings:stripeSecretKey");
 	if (!secret) return null;
@@ -2099,7 +2101,7 @@ async function widgetRevenue(ctx: PluginContext): Promise<Response> {
 					seven[order.currency] = (seven[order.currency] ?? 0) + net;
 				}
 			}
-			cursor = page.hasMore ? page.cursor ?? undefined : undefined;
+			cursor = page.hasMore ? (page.cursor ?? undefined) : undefined;
 		} while (cursor);
 	}
 
@@ -2130,8 +2132,7 @@ async function widgetLowStock(ctx: PluginContext): Promise<Response> {
 			const belowThresholdAt = row?.belowThresholdAt ?? data.belowThresholdAt ?? null;
 			const threshold = data.lowStockThreshold;
 			const low =
-				(threshold != null && live != null && live < threshold) ||
-				belowThresholdAt != null;
+				(threshold != null && live != null && live < threshold) || belowThresholdAt != null;
 			if (!low) return null;
 			return {
 				productId: it.id,
@@ -2189,21 +2190,14 @@ async function widgetFailedSubscriptions(ctx: PluginContext): Promise<Response> 
  * this is how a merchant restocks back to the published baseline
  * (sold 3 of 10, restock to 10).
  */
-async function postSetStock(
-	ctx: PluginContext,
-	routeCtx: RouteContext,
-): Promise<Response> {
+async function postSetStock(ctx: PluginContext, routeCtx: RouteContext): Promise<Response> {
 	const body = (routeCtx.input ?? {}) as {
 		productId?: string;
 		variantId?: string;
 		quantity?: number;
 	};
 	if (!body.productId) return json({ error: "productId required" }, 400);
-	if (
-		typeof body.quantity !== "number" ||
-		!Number.isInteger(body.quantity) ||
-		body.quantity < 0
-	) {
+	if (typeof body.quantity !== "number" || !Number.isInteger(body.quantity) || body.quantity < 0) {
 		return json({ error: "quantity must be a non-negative integer" }, 400);
 	}
 
@@ -2244,10 +2238,7 @@ async function postSetStock(
 			delta: result.delta,
 		});
 	} catch (err) {
-		return json(
-			{ error: err instanceof Error ? err.message : "Could not set stock" },
-			400,
-		);
+		return json({ error: err instanceof Error ? err.message : "Could not set stock" }, 400);
 	}
 }
 
@@ -2697,7 +2688,12 @@ export const adminApiRoutes = {
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			if (!isAdmin(routeCtx)) return adminOnly("Only an admin can check payment settings.");
 			const ctx = getCtx(routeCtx, _c);
-			const client = await loadStripeClient(ctx);
+			// A key typed on the Settings page is checked before it is saved; it is never stored.
+			const { secretKey: typed } = (routeCtx.input ?? {}) as { secretKey?: unknown };
+			if (typed !== undefined && (typeof typed !== "string" || !STRIPE_SECRET_KEY.test(typed))) {
+				return json({ ok: false, error: "That is not a Stripe secret key (sk_… or rk_…)." }, 400);
+			}
+			const client = typed ? { secretKey: typed } : await loadStripeClient(ctx);
 			if (!client) {
 				return json({ ok: false, error: "Stripe secret key not set" }, 400);
 			}
@@ -2714,7 +2710,8 @@ export const adminApiRoutes = {
 					payoutsEnabled: !!account.payouts_enabled,
 				});
 			} catch (err) {
-				return json({ ok: false, error: err instanceof Error ? err.message : "Ping failed" }, 502);
+				const error = err instanceof Error ? err.message : "Ping failed";
+				return json({ ok: false, error: error.split(client.secretKey).join("[redacted]") }, 502);
 			}
 		},
 	},
