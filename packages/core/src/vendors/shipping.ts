@@ -8,10 +8,9 @@
 
 import type { PluginContext } from "emdash";
 import { money } from "../money";
-import { DEFAULT_PAYMENT_PROVIDER_ID } from "../payment-provider/registry";
 import type { CartLineItem, CartState, VendorShippingFee, VendorShippingRule } from "../types";
 import { getVendor } from "./onboarding";
-import { connectEnabled } from "./split";
+import { isMarketplace } from "./readiness";
 
 /**
  * Check rules before they are stored on a vendor. Returns the rules to
@@ -62,21 +61,14 @@ export function parseShippingRules(
 }
 
 /**
- * On Stripe with Connect off there is no marketplace: the platform sells and
- * ships vendor products itself, so its own zones and methods cover them.
+ * The lines the store's own zones and methods ship: its own, and where there
+ * is no marketplace the vendors' too.
  */
-async function vendorsShip(ctx: PluginContext): Promise<boolean> {
-	const providerId =
-		(await ctx.kv.get<string>("settings:paymentProvider")) ?? DEFAULT_PAYMENT_PROVIDER_ID;
-	return providerId !== "stripe" || (await connectEnabled(ctx));
-}
-
-/** The lines the store's own zones and methods ship. */
 export async function platformShippedItems(
 	ctx: PluginContext,
 	items: CartLineItem[],
 ): Promise<CartLineItem[]> {
-	return (await vendorsShip(ctx)) ? items.filter((item) => !item.vendorId) : items;
+	return (await isMarketplace(ctx)) ? items.filter((item) => !item.vendorId) : items;
 }
 
 /** Each vendor's physical lines, when vendors ship their own. */
@@ -85,7 +77,7 @@ async function vendorPhysicalLines(
 	items: CartLineItem[],
 ): Promise<Map<string, CartLineItem[]>> {
 	const groups = new Map<string, CartLineItem[]>();
-	if (!(await vendorsShip(ctx))) return groups;
+	if (!(await isMarketplace(ctx))) return groups;
 	for (const item of items) {
 		if (!item.vendorId || item.isDigital) continue;
 		groups.set(item.vendorId, [...(groups.get(item.vendorId) ?? []), item]);

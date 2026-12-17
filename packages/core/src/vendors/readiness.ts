@@ -30,15 +30,26 @@ export const ONE_SELLER_PER_CART = {
 } as const;
 
 /**
+ * Whether vendors sell for themselves on this store right now. On Stripe
+ * with Connect off there is no marketplace: the platform sells, ships and
+ * discounts vendor products itself, as it always has.
+ */
+export async function isMarketplace(ctx: PluginContext): Promise<boolean> {
+	const providerId =
+		(await ctx.kv.get<string>("settings:paymentProvider")) ?? DEFAULT_PAYMENT_PROVIDER_ID;
+	return providerId !== "stripe" || (await connectEnabled(ctx));
+}
+
+/**
  * Whether a cart may hold one seller's lines only: one vendor's, or the
  * platform's own. True on a marketplace whose active provider cannot pay
  * several sellers from one checkout. A provider that splits one payment can,
  * unless it says otherwise.
  */
 export async function oneSellerPerCart(ctx: PluginContext): Promise<boolean> {
+	if (!(await isMarketplace(ctx))) return false;
 	const providerId =
 		(await ctx.kv.get<string>("settings:paymentProvider")) ?? DEFAULT_PAYMENT_PROVIDER_ID;
-	if (providerId === "stripe" && !(await connectEnabled(ctx))) return false;
 	const capabilities = getPaymentProvider(providerId)?.capabilities;
 	return !(capabilities?.multiSellerCheckout ?? capabilities?.splits);
 }
@@ -48,8 +59,8 @@ export async function oneSellerPerCart(ctx: PluginContext): Promise<boolean> {
  * is null when a product names a vendor that no longer exists.
  *
  * The payout account has to be with the store's active provider, because one
- * payment goes through one provider. On Stripe with Connect off there is no
- * marketplace: the platform sells vendor products itself, as it always has.
+ * payment goes through one provider. Where there is no marketplace the
+ * platform sells vendor products itself, so only a suspension blocks them.
  *
  * Pass `physical` when asking about a product that ships: its vendor also
  * needs at least one shipping rule.
@@ -60,14 +71,13 @@ export async function vendorSellBlock(
 	physical = false,
 ): Promise<SellBlock | null> {
 	if (vendor?.suspended) return "suspended";
+	if (!(await isMarketplace(ctx))) return null;
+	if (!vendor) return "missing";
 	const providerId =
 		(await ctx.kv.get<string>("settings:paymentProvider")) ?? DEFAULT_PAYMENT_PROVIDER_ID;
 	if (providerId === "stripe") {
-		if (!(await connectEnabled(ctx))) return null;
-		if (!vendor) return "missing";
 		if (!vendor.stripeAccountId || !vendor.chargesEnabled) return "no_payout_account";
 	} else {
-		if (!vendor) return "missing";
 		const account = vendor.paymentAccounts?.[providerId];
 		if (account?.status !== "active" || !account.accountReference.trim()) {
 			return "no_payout_account";
