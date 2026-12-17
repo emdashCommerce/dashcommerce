@@ -524,6 +524,22 @@ describe("limits on applying", () => {
 		expect(applicationsOf(s)).toHaveLength(5);
 	});
 
+	it("never takes a day place for a request over its address limit", async () => {
+		const s = store(MOCK, PAYS_KE_NG);
+		setSystemTime(new Date("2026-12-17T10:00:00Z"));
+		const day = "state:vendorApply:day:2026-12-17";
+		// Contention: every attempt to lower the day count loses.
+		const cas = s.ctx.kv.compareAndSet.bind(s.ctx.kv);
+		s.ctx.kv.compareAndSet = async (key: string, expected: string | null, value: unknown) => {
+			const current = (await s.ctx.kv.get<number>(key)) ?? 0;
+			if (key === day && typeof value === "number" && value < current) return { applied: false };
+			return cas(key, expected, value);
+		};
+		for (let n = 0; n < 5; n++) expect((await apply(s, as(n), from(n))).status).toBe(202);
+		for (let n = 5; n < 10; n++) expect((await apply(s, as(n), from(n))).status).toBe(429);
+		expect(await s.ctx.kv.get<number>(day)).toBe(5);
+	});
+
 	it("asks the provider where it pays at most once an hour", async () => {
 		let asked = 0;
 		const s = store(MOCK, {
@@ -533,7 +549,8 @@ describe("limits on applying", () => {
 			},
 		});
 		setSystemTime(new Date("2026-12-17T10:00:00Z"));
-		for (let n = 0; n < 3; n++) await s.call(vendorApplyRoutes as never, "vendor/apply", { method: "GET" });
+		for (let n = 0; n < 3; n++)
+			await s.call(vendorApplyRoutes as never, "vendor/apply", { method: "GET" });
 		await apply(s, as(1), from(1));
 		expect(asked).toBe(1);
 		setSystemTime(new Date("2026-12-17T11:00:01Z"));
