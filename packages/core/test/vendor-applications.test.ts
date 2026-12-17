@@ -115,9 +115,9 @@ describe("vendor application emails", () => {
 	const expiresAt = Date.UTC(2026, 11, 24);
 
 	it("tells an applicant their application arrived", () => {
-		const mail = composeApplicationReceived({ shopName: "Ada Crafts", siteName: "Shop" });
+		const mail = composeApplicationReceived({ siteName: "Shop" });
 		expect(mail.subject).toBe("We got your application to sell on Shop");
-		expect(mail.text).toContain("Ada Crafts");
+		expect(mail.text).toContain("Thanks for applying to sell on Shop");
 	});
 
 	it("welcomes an approved vendor with their settings link", () => {
@@ -130,7 +130,9 @@ describe("vendor application emails", () => {
 		});
 		expect(mail.subject).toBe("You can start selling on Shop");
 		expect(mail.html.split(url).length - 1).toBe(1);
-		expect(mail.html).toContain("Ada &lt;b&gt;Crafts&lt;/b&gt;");
+		// The address is not yet verified: none of the applicant's own words go in it.
+		expect(mail.html).not.toContain("Crafts");
+		expect(mail.text).not.toContain("Crafts");
 		expect(mail.text).toContain("do not forward it");
 	});
 

@@ -22,6 +22,8 @@ export interface ComposeVendorSettingsLinkInput {
 export function composeVendorSettingsLink(input: ComposeVendorSettingsLinkInput): ComposedEmail {
 	const { vendor, url, siteName } = input;
 	const approved = input.variant === "approved";
+	// An approved applicant's address is unverified (open signup approves at once): no applicant text.
+	const greeting = approved ? "there" : vendor.name || "there";
 	const subject = approved
 		? `You can start selling on ${siteName}`
 		: `Your seller settings on ${siteName}`;
@@ -32,7 +34,7 @@ export function composeVendorSettingsLink(input: ComposeVendorSettingsLinkInput)
 	});
 
 	const text = [
-		`Hi ${vendor.name || "there"},`,
+		`Hi ${greeting},`,
 		"",
 		...(approved
 			? [
@@ -56,7 +58,7 @@ export function composeVendorSettingsLink(input: ComposeVendorSettingsLinkInput)
 
 	const body = `
 	<h1>${approved ? "You can start selling" : "Your seller settings"}</h1>
-	<p>Hi ${escapeHtml(vendor.name || "there")},</p>
+	<p>Hi ${escapeHtml(greeting)},</p>
 	${
 		approved
 			? `<p>Welcome to <strong>${escapeHtml(siteName)}</strong>. To open your shop, use this link to:</p>
