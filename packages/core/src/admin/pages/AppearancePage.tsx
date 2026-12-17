@@ -138,6 +138,8 @@ function Badge({ children, tone }: { children: string; tone?: "success" }) {
 	);
 }
 
+type AppearanceTab = "skins" | "customize" | "settings";
+
 export function AppearancePage() {
 	const api = usePluginAPI();
 	const [data, setData] = useState<SkinsResponse | null>(null);
@@ -145,6 +147,8 @@ export function AppearancePage() {
 	const [busy, setBusy] = useState<string | null>(null);
 	const [report, setReport] = useState<UploadReport | null>(null);
 	const fileInput = useRef<HTMLInputElement>(null);
+	const [tab, setTab] = useState<AppearanceTab>("skins");
+	const [customizing, setCustomizing] = useState("");
 
 	const reload = useCallback(async () => {
 		setLoadError(null);
@@ -273,40 +277,230 @@ export function AppearancePage() {
 
 	const canManage = data.canManage;
 	const active = data.skins.find((s) => s.active);
+	// Customize opens on the skin picked from Skins, else the active one.
+	const customized = data.skins.find((s) => s.id === customizing) ?? active ?? data.skins[0];
+	const skinsActiveFirst = [...data.skins].sort((a, b) => Number(b.active) - Number(a.active));
+
+	function customize(id: string) {
+		setCustomizing(id);
+		setTab("customize");
+	}
+
+	const tabs: { id: AppearanceTab; label: string }[] = [
+		{ id: "skins", label: "Skins" },
+		...(customized
+			? [{ id: "customize" as const, label: `Customize: ${customized.manifest.name}` }]
+			: []),
+		{ id: "settings", label: "Settings" },
+	];
 
 	return (
 		<div style={{ display: "grid", gap: 16, color: T.text }}>
-			<Card title="Storefront skin">
-				<p style={{ margin: "0 0 12px", color: T.textMuted }}>
-					A skin changes the store's colours, type and small styling details. It never changes your
-					content, prices or checkout.{" "}
-					{active ? (
-						<>
-							The store is using <strong>{active.manifest.name}</strong>.
-						</>
-					) : (
-						"The store is using the template's default look."
-					)}
-				</p>
-				<div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-					<Button
-						disabled={!canManage || !active || busy !== null}
-						onClick={() => activate("", "Default")}
+			<div
+				role="tablist"
+				aria-label="Appearance"
+				style={{
+					display: "flex",
+					gap: 4,
+					flexWrap: "wrap",
+					borderBottom: `1px solid ${T.border}`,
+				}}
+			>
+				{tabs.map((t) => (
+					<button
+						key={t.id}
+						type="button"
+						role="tab"
+						aria-selected={tab === t.id}
+						onClick={() => setTab(t.id)}
+						style={{
+							background: "none",
+							border: 0,
+							borderBottom: `2px solid ${tab === t.id ? T.accent : "transparent"}`,
+							marginBottom: -1,
+							padding: "8px 14px",
+							color: tab === t.id ? T.textStrong : T.textMuted,
+							fontWeight: tab === t.id ? 600 : 500,
+							fontSize: "0.95em",
+							cursor: "pointer",
+						}}
 					>
-						Use default look
-					</Button>
-					<a href="/" target="_blank" rel="noopener noreferrer" style={{ color: T.accent }}>
-						Open the store
-					</a>
-				</div>
-				{!canManage && <Alert type="info">Only an admin can change the store's skin.</Alert>}
-			</Card>
+						{t.label}
+					</button>
+				))}
+			</div>
 
-			{active && (
-				<Card title="Colours">
+			{!canManage && <Alert type="info">Only an admin can change the store's skin.</Alert>}
+
+			{tab === "skins" && (
+				<>
+					<div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
+						<p style={{ margin: 0, color: T.textMuted, flex: "1 1 320px" }}>
+							A skin changes the store's colours, type and small styling details. It never changes
+							your content, prices or checkout.{" "}
+							{active ? (
+								<>
+									The store is using <strong>{active.manifest.name}</strong>.
+								</>
+							) : (
+								"The store is using the template's default look."
+							)}
+						</p>
+						<input
+							ref={fileInput}
+							type="file"
+							accept=".zip,.json,.css,application/zip,application/json,text/css"
+							multiple
+							onChange={upload}
+							disabled={!canManage || busy !== null}
+							style={{ display: "none" }}
+						/>
+						<Button
+							variant="primary"
+							disabled={!canManage || busy !== null}
+							onClick={() => fileInput.current?.click()}
+						>
+							{busy === "upload" ? "Checking…" : "Upload skin…"}
+						</Button>
+						<a href="/" target="_blank" rel="noopener noreferrer" style={{ color: T.accent }}>
+							Open the store
+						</a>
+					</div>
+					{report && (
+						<Alert type={report.ok ? "success" : "error"} title={report.title}>
+							{report.errors.length > 0 && (
+								<ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
+									{report.errors.map((e) => (
+										<li key={e}>{e}</li>
+									))}
+								</ul>
+							)}
+						</Alert>
+					)}
+					{report && report.warnings.length > 0 && (
+						<Alert type="warning" title="Warnings">
+							<ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
+								{report.warnings.map((w) => (
+									<li key={w}>{w}</li>
+								))}
+							</ul>
+						</Alert>
+					)}
+					<details style={{ color: T.textSubtle, fontSize: "0.9em" }}>
+						<summary style={{ cursor: "pointer" }}>What can I upload?</summary>
+						<p style={{ margin: "6px 0 0" }}>
+							A skin .zip (its <code>dashcommerce-skin.json</code> and CSS file), or the two files
+							chosen together. Skins are checked before they are saved: every rule must be scoped to
+							the skin, set the required design tokens, stay under 40 KB, and leave core components
+							and your hero media visible. Uploading a skin with an existing id replaces it.
+						</p>
+					</details>
+
+					<div
+						style={{
+							display: "grid",
+							gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))",
+							gap: 16,
+						}}
+					>
+						{skinsActiveFirst.map((skin) => (
+							<Card key={skin.id} style={{ display: "grid", gap: 10, alignContent: "start" }}>
+								<Swatch colours={skin.manifest.swatch} />
+								<div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+									<strong style={{ color: T.textStrong, marginRight: 4 }}>
+										{skin.manifest.name}
+									</strong>
+									{skin.active && <Badge tone="success">Active</Badge>}
+									<Badge>{skin.manifest.colorScheme === "dark" ? "Dark" : "Light"}</Badge>
+									<Badge>{skin.source === "builtin" ? "Built-in" : "Uploaded"}</Badge>
+								</div>
+								{skin.manifest.description && (
+									<p style={{ margin: 0, color: T.textMuted, fontSize: "0.9em" }}>
+										{skin.manifest.description}
+									</p>
+								)}
+								<p style={{ margin: 0, color: T.textSubtle, fontSize: "0.8em" }}>
+									{skin.id} · v{skin.manifest.version} · {(skin.size / 1024).toFixed(1)} KB
+									{skin.uploadedAt
+										? ` · uploaded ${new Date(skin.uploadedAt).toLocaleDateString()}`
+										: ""}
+								</p>
+								<div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+									<Button
+										variant="primary"
+										size="sm"
+										disabled={busy !== null}
+										onClick={() => customize(skin.id)}
+									>
+										Customize
+									</Button>
+									{!skin.active && (
+										<Button
+											size="sm"
+											disabled={!canManage || busy !== null}
+											onClick={() => activate(skin.id, skin.manifest.name)}
+										>
+											Activate
+										</Button>
+									)}
+									<a
+										href={`/?skin=${encodeURIComponent(skin.id)}`}
+										target="_blank"
+										rel="noopener noreferrer"
+										style={{ color: T.accent, fontSize: "0.9em" }}
+									>
+										Preview
+									</a>
+									{skin.source === "uploaded" && (
+										<Button
+											variant="danger"
+											size="sm"
+											disabled={!canManage || busy !== null}
+											onClick={() => remove(skin)}
+											style={{ marginLeft: "auto" }}
+										>
+											Delete
+										</Button>
+									)}
+								</div>
+							</Card>
+						))}
+					</div>
+				</>
+			)}
+
+			{tab === "customize" && customized && (
+				<Card
+					title={
+						customized.active
+							? `${customized.manifest.name} (active)`
+							: `${customized.manifest.name} (not active)`
+					}
+				>
+					<p style={{ margin: "0 0 16px", color: T.textMuted }}>
+						{customized.active
+							? "Changes here apply to the store when you save."
+							: "Try colours for this skin. The store keeps its current look until you activate it."}{" "}
+						<button
+							type="button"
+							onClick={() => setTab("skins")}
+							style={{
+								background: "none",
+								border: 0,
+								padding: 0,
+								color: T.accent,
+								cursor: "pointer",
+								textDecoration: "underline",
+								font: "inherit",
+							}}
+						>
+							Change skin
+						</button>
+					</p>
 					<SkinColorsEditor
-						skin={active}
+						skin={customized}
 						saved={data.colors ?? null}
+						isActive={customized.active}
 						canManage={canManage}
 						disabled={busy !== null}
 						onSaved={reload}
@@ -314,123 +508,33 @@ export function AppearancePage() {
 				</Card>
 			)}
 
-			<div
-				style={{
-					display: "grid",
-					gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))",
-					gap: 16,
-				}}
-			>
-				{data.skins.map((skin) => (
-					<Card key={skin.id} style={{ display: "grid", gap: 10, alignContent: "start" }}>
-						<Swatch colours={skin.manifest.swatch} />
-						<div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-							<strong style={{ color: T.textStrong, marginRight: 4 }}>{skin.manifest.name}</strong>
-							{skin.active && <Badge tone="success">Active</Badge>}
-							<Badge>{skin.manifest.colorScheme === "dark" ? "Dark" : "Light"}</Badge>
-							<Badge>{skin.source === "builtin" ? "Built-in" : "Uploaded"}</Badge>
-						</div>
-						{skin.manifest.description && (
-							<p style={{ margin: 0, color: T.textMuted, fontSize: "0.9em" }}>
-								{skin.manifest.description}
-							</p>
-						)}
-						<p style={{ margin: 0, color: T.textSubtle, fontSize: "0.8em" }}>
-							{skin.id} · v{skin.manifest.version} · {(skin.size / 1024).toFixed(1)} KB
-							{skin.uploadedAt
-								? ` · uploaded ${new Date(skin.uploadedAt).toLocaleDateString()}`
-								: ""}
+			{tab === "settings" && (
+				<>
+					<Card title="Default look">
+						<p style={{ margin: "0 0 12px", color: T.textMuted }}>
+							Turn skins off and show the template's own look.
 						</p>
-						<div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-							<Button
-								variant="primary"
-								size="sm"
-								disabled={!canManage || skin.active || busy !== null}
-								onClick={() => activate(skin.id, skin.manifest.name)}
-							>
-								{skin.active ? "Active" : "Activate"}
-							</Button>
-							<a
-								href={`/?skin=${encodeURIComponent(skin.id)}`}
-								target="_blank"
-								rel="noopener noreferrer"
-								style={{ color: T.accent, fontSize: "0.9em" }}
-							>
-								Preview
-							</a>
-							{skin.source === "uploaded" && (
-								<Button
-									variant="danger"
-									size="sm"
-									disabled={!canManage || busy !== null}
-									onClick={() => remove(skin)}
-									style={{ marginLeft: "auto" }}
-								>
-									Delete
-								</Button>
-							)}
-						</div>
+						<Button
+							disabled={!canManage || !active || busy !== null}
+							onClick={() => activate("", "Default")}
+						>
+							{active ? "Use default look" : "Using the default look"}
+						</Button>
 					</Card>
-				))}
-			</div>
-
-			<Card title="Upload a skin">
-				<p style={{ margin: "0 0 12px", color: T.textMuted }}>
-					Upload a skin .zip (its <code>dashcommerce-skin.json</code> and CSS file), or choose the
-					two files together. Skins are checked before they are saved: every rule must be scoped to
-					the skin, set the required design tokens, stay under 40 KB, and leave core components and
-					your hero media visible. Uploading a skin with an existing id replaces it.
-				</p>
-				<input
-					ref={fileInput}
-					type="file"
-					accept=".zip,.json,.css,application/zip,application/json,text/css"
-					multiple
-					onChange={upload}
-					disabled={!canManage || busy !== null}
-					style={{ display: "none" }}
-				/>
-				<Button
-					variant="primary"
-					disabled={!canManage || busy !== null}
-					onClick={() => fileInput.current?.click()}
-				>
-					{busy === "upload" ? "Checking…" : "Choose files…"}
-				</Button>
-				{report && (
-					<Alert type={report.ok ? "success" : "error"} title={report.title}>
-						{report.errors.length > 0 && (
-							<ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
-								{report.errors.map((e) => (
-									<li key={e}>{e}</li>
-								))}
-							</ul>
-						)}
-					</Alert>
-				)}
-				{report && report.warnings.length > 0 && (
-					<Alert type="warning" title="Warnings">
-						<ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
-							{report.warnings.map((w) => (
-								<li key={w}>{w}</li>
-							))}
-						</ul>
-					</Alert>
-				)}
-			</Card>
-
-			<Card title="Skin previews">
-				<Toggle
-					checked={data.allowSkinPreview}
-					disabled={!canManage || busy !== null}
-					onChange={setPreview}
-					label="Let any visitor preview skins with ?skin=<id> (for demo stores)"
-				/>
-				<p style={{ margin: "8px 0 0", color: T.textSubtle, fontSize: "0.9em" }}>
-					Signed-in admins can always preview a skin with its Preview link. Preview pages are not
-					indexed by search engines.
-				</p>
-			</Card>
+					<Card title="Skin previews">
+						<Toggle
+							checked={data.allowSkinPreview}
+							disabled={!canManage || busy !== null}
+							onChange={setPreview}
+							label="Let any visitor preview skins with ?skin=<id> (for demo stores)"
+						/>
+						<p style={{ margin: "8px 0 0", color: T.textSubtle, fontSize: "0.9em" }}>
+							Signed-in admins can always preview a skin with its Preview link. Preview pages are
+							not indexed by search engines.
+						</p>
+					</Card>
+				</>
+			)}
 		</div>
 	);
 }
