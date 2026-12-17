@@ -221,6 +221,18 @@ describe("approving an application", () => {
 		expect(appOf(s, "a1")?.status).toBe("pending");
 	});
 
+	it("finds a vendor added by hand whatever the case of their email", async () => {
+		const s = withApplications([application("a1")]);
+		s.getCol("vendors").set("v9", {
+			id: "v9",
+			name: "Hand-made",
+			email: " A1@Example.com",
+		} as Vendor);
+		const res = await s.admin("admin/vendor-applications/approve", { id: "a1" });
+		expect(res.status).toBe(409);
+		expect(vendorsOf(s)).toHaveLength(1);
+	});
+
 	it("drops a country the provider no longer pays in", async () => {
 		const s = withApplications([application("a1", { payoutCountry: "ZZ" })], MOCK, {
 			payoutCountries: async () => ["KE"],
@@ -500,6 +512,33 @@ describe("limits on applying", () => {
 		);
 		setSystemTime(new Date("2026-12-18T00:00:01Z"));
 		expect((await apply(s, as(101), from(101, "10.1.0.1"))).status).toBe(202);
+	});
+
+	it("holds to five from one address when the requests arrive together", async () => {
+		const s = store(MOCK, PAYS_KE_NG);
+		const answers = await Promise.all(
+			Array.from({ length: 20 }, (_, n) => apply(s, as(n), from(n))),
+		);
+		expect(answers.filter((a) => a.status === 202)).toHaveLength(5);
+		expect(answers.filter((a) => a.status === 429)).toHaveLength(15);
+		expect(applicationsOf(s)).toHaveLength(5);
+	});
+
+	it("asks the provider where it pays at most once an hour", async () => {
+		let asked = 0;
+		const s = store(MOCK, {
+			payoutCountries: async () => {
+				asked++;
+				return ["KE", "NG"];
+			},
+		});
+		setSystemTime(new Date("2026-12-17T10:00:00Z"));
+		for (let n = 0; n < 3; n++) await s.call(vendorApplyRoutes as never, "vendor/apply", { method: "GET" });
+		await apply(s, as(1), from(1));
+		expect(asked).toBe(1);
+		setSystemTime(new Date("2026-12-17T11:00:01Z"));
+		await s.call(vendorApplyRoutes as never, "vendor/apply", { method: "GET" });
+		expect(asked).toBe(2);
 	});
 
 	it("counts only applications it saved", async () => {

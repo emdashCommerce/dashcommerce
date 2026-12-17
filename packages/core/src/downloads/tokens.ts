@@ -60,8 +60,11 @@ export async function getOrCreateSigningSecret(
 	crypto.getRandomValues(bytes);
 	let hex = "";
 	for (const b of bytes) hex += b.toString(16).padStart(2, "0");
-	await ctx.kv.set(key, hex);
-	return hex;
+	// Create only if absent: requests arriving together all keep the one that won.
+	if ((await ctx.kv.compareAndSet(key, null, hex)).applied) return hex;
+	const winner = await ctx.kv.get<string>(key);
+	if (!winner) throw new Error(`Could not create the signing secret ${key}`);
+	return winner;
 }
 
 async function readTtlHours(ctx: PluginContext): Promise<number> {
