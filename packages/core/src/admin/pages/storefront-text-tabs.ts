@@ -404,3 +404,20 @@ export function layOutStorefrontText(
 	for (const tab of out) tab.sections = tab.sections.filter((s) => s.entries.length > 0);
 	return out;
 }
+
+type TextMap = Record<string, string>;
+
+/** `base` with `keys` taken from `from`; a key `from` lacks is removed. Save is takeKeys(saved, draft), discard takeKeys(draft, saved). */
+export function takeKeys(base: TextMap, from: TextMap, keys: readonly string[]): TextMap {
+	const out = { ...base };
+	for (const key of keys) {
+		if (Object.hasOwn(from, key)) out[key] = from[key] as string;
+		else delete out[key];
+	}
+	return out;
+}
+
+/** The keys among `keys` whose draft differs from what is saved. */
+export function unsavedKeys(saved: TextMap, draft: TextMap, keys: readonly string[]): string[] {
+	return keys.filter((key) => (draft[key] ?? "") !== (saved[key] ?? ""));
+}

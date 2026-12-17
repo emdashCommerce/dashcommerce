@@ -11,7 +11,8 @@
  * sends a new value when the operator actually types one.
  */
 
-import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { CheckoutMode, TaxMode, VendorApplicationMode } from "../../settings/schema";
 import {
 	Alert,
 	Button,
@@ -29,9 +30,9 @@ import {
 	toast,
 	usePluginAPI,
 } from "../kit";
-import type { CheckoutMode, TaxMode, VendorApplicationMode } from "../../settings/schema";
-import { APPLICATION_MODE_LABELS } from "../vendor-applications";
 import { T } from "../theme";
+import { TabBar } from "../ui/Tabs";
+import { APPLICATION_MODE_LABELS } from "../vendor-applications";
 import { ProviderCards } from "./ProviderCards";
 
 type Group =
@@ -1266,7 +1267,7 @@ const srOnly: React.CSSProperties = {
 	whiteSpace: "nowrap",
 };
 
-/** The Appearance page's tab look, with a count on tabs holding errors or unsaved changes. */
+/** The admin tab bar, with a count on tabs holding errors or unsaved changes. */
 export function SettingsTabBar({
 	tabs,
 	active,
@@ -1278,94 +1279,52 @@ export function SettingsTabBar({
 	marks: Record<SettingsTab, TabMark>;
 	onSelect: (tab: SettingsTab) => void;
 }) {
-	function onKeyDown(e: KeyboardEvent<HTMLDivElement>): void {
-		const i = tabs.findIndex((t) => t.id === active);
-		const next =
-			e.key === "ArrowRight"
-				? (i + 1) % tabs.length
-				: e.key === "ArrowLeft"
-					? (i - 1 + tabs.length) % tabs.length
-					: e.key === "Home"
-						? 0
-						: e.key === "End"
-							? tabs.length - 1
-							: -1;
-		const target = tabs[next];
-		if (!target) return;
-		e.preventDefault();
-		onSelect(target.id);
-		e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
-	}
 	return (
-		<div
-			role="tablist"
-			aria-label="Settings"
-			onKeyDown={onKeyDown}
-			style={{
-				display: "flex",
-				gap: 4,
-				flexWrap: "wrap",
-				borderBottom: `1px solid ${T.border}`,
-			}}
-		>
-			{tabs.map((t) => {
+		<TabBar
+			idPrefix="dc-settings"
+			label="Settings"
+			active={active}
+			onSelect={onSelect}
+			tabs={tabs.map((t) => {
 				const { errors, unsaved } = marks[t.id];
-				const selected = active === t.id;
-				return (
-					<button
-						key={t.id}
-						id={`dc-settings-tab-${t.id}`}
-						type="button"
-						role="tab"
-						aria-selected={selected}
-						aria-controls={`dc-settings-panel-${t.id}`}
-						tabIndex={selected ? 0 : -1}
-						onClick={() => onSelect(t.id)}
-						style={{
-							background: "none",
-							border: 0,
-							borderBottom: `2px solid ${selected ? T.accent : "transparent"}`,
-							marginBottom: -1,
-							padding: "8px 14px",
-							color: selected ? T.textStrong : T.textMuted,
-							fontWeight: selected ? 600 : 500,
-							fontSize: "0.95em",
-							cursor: "pointer",
-						}}
-					>
-						{t.label}
-						{(errors > 0 || unsaved > 0) && (
-							<span
-								data-mark={errors > 0 ? "error" : "unsaved"}
-								aria-hidden="true"
-								style={{
-									marginLeft: 6,
-									display: "inline-block",
-									minWidth: 18,
-									padding: "0 5px",
-									borderRadius: 9,
-									fontSize: "0.75em",
-									lineHeight: "18px",
-									fontWeight: 600,
-									color: T.onFill,
-									background: errors > 0 ? T.dangerBg : T.warning,
-								}}
-							>
-								{errors > 0 ? errors : unsaved}
-							</span>
-						)}
-						{errors > 0 && (
-							<span style={srOnly}>{` (${errors} error${errors === 1 ? "" : "s"})`}</span>
-						)}
-						{errors === 0 && unsaved > 0 && (
-							<span style={srOnly}>
-								{` (${unsaved} unsaved change${unsaved === 1 ? "" : "s"})`}
-							</span>
-						)}
-					</button>
-				);
+				return {
+					id: t.id,
+					label: (
+						<>
+							{t.label}
+							{(errors > 0 || unsaved > 0) && (
+								<span
+									data-mark={errors > 0 ? "error" : "unsaved"}
+									aria-hidden="true"
+									style={{
+										marginLeft: 6,
+										display: "inline-block",
+										minWidth: 18,
+										padding: "0 5px",
+										borderRadius: 9,
+										fontSize: "0.75em",
+										lineHeight: "18px",
+										fontWeight: 600,
+										color: T.onFill,
+										background: errors > 0 ? T.dangerBg : T.warning,
+									}}
+								>
+									{errors > 0 ? errors : unsaved}
+								</span>
+							)}
+							{errors > 0 && (
+								<span style={srOnly}>{` (${errors} error${errors === 1 ? "" : "s"})`}</span>
+							)}
+							{errors === 0 && unsaved > 0 && (
+								<span style={srOnly}>
+									{` (${unsaved} unsaved change${unsaved === 1 ? "" : "s"})`}
+								</span>
+							)}
+						</>
+					),
+				};
 			})}
-		</div>
+		/>
 	);
 }
 

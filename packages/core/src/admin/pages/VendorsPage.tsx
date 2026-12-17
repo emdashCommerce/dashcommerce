@@ -9,6 +9,15 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+	type RuleDraft,
+	adminSellStatus,
+	countriesInOtherRules,
+	draftsToRules,
+	emptyRuleDraft,
+	rulesToDrafts,
+} from "../../astro/vendor-settings";
+import type { Vendor, VendorPaymentAccount, VendorPayout, VendorShippingRule } from "../../types";
+import {
 	Alert,
 	Button,
 	Card,
@@ -26,18 +35,10 @@ import {
 	toast,
 	usePluginAPI,
 } from "../kit";
+import { T } from "../theme";
 import { EmptyState } from "../ui/EmptyState";
 import { StatusBadge } from "../ui/StatusBadge";
-import {
-	type RuleDraft,
-	adminSellStatus,
-	countriesInOtherRules,
-	draftsToRules,
-	emptyRuleDraft,
-	rulesToDrafts,
-} from "../../astro/vendor-settings";
-import type { Vendor, VendorPaymentAccount, VendorPayout, VendorShippingRule } from "../../types";
-import { T } from "../theme";
+import { TabBar, TabPanel } from "../ui/Tabs";
 import { VendorApplicationsCard } from "./VendorApplicationsCard";
 
 /** A vendor as `GET admin/vendors` lists them. */
@@ -100,6 +101,8 @@ interface SettingsGateState {
 
 type PageState = "loading" | "disabled" | "ready" | "error";
 
+type VendorsTab = "vendors" | "applications" | "add";
+
 export function VendorsPage() {
 	const api = usePluginAPI();
 	const [pageState, setPageState] = useState<PageState>("loading");
@@ -116,6 +119,8 @@ export function VendorsPage() {
 	} | null>(null);
 	const [linkUrl, setLinkUrl] = useState<string | null>(null);
 	const [settingsLink, setSettingsLink] = useState<SettingsLink | null>(null);
+	const [tab, setTab] = useState<VendorsTab>("vendors");
+	const [applicationsPending, setApplicationsPending] = useState(0);
 	const [payouts, setPayouts] = useState<Record<string, VendorPayout[]>>({});
 	const [pending, setPending] = useState<Record<string, boolean>>({});
 	const [editing, setEditing] = useState<{
@@ -239,6 +244,8 @@ export function VendorsPage() {
 		);
 	}
 
+	const canAdd = Boolean(gate?.connectEnabled || (gate && gate.splitsProviders.length > 0));
+
 	return (
 		<div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
 			{gate?.connectEnabled && (
@@ -248,26 +255,6 @@ export function VendorsPage() {
 						: "After a vendor finishes Stripe onboarding, press Refresh on their row to update their status. Add a Connected accounts webhook secret under Settings → Multi-vendor to make this automatic."}
 				</p>
 			)}
-			<VendorApplicationsCard
-				onApproved={async (link) => {
-					setSettingsLink(link);
-					await loadVendors();
-				}}
-			/>
-			{gate?.connectEnabled ? (
-				<VendorOnboardingCard
-					gate={gate}
-					api={api}
-					state={onboarding}
-					setState={setOnboarding}
-					onSuccess={async (url) => {
-						setLinkUrl(url);
-						await loadVendors();
-					}}
-				/>
-			) : gate && gate.splitsProviders.length > 0 ? (
-				<ProviderVendorCard gate={gate} api={api} onSuccess={loadVendors} />
-			) : null}
 			{linkUrl && (
 				<Card title="Onboarding link">
 					<Alert type="success" title="Send this link to the vendor">
@@ -328,236 +315,280 @@ export function VendorsPage() {
 					</div>
 				</Card>
 			)}
-			<Card title="Vendors">
-				<div
-					style={{
-						display: "flex",
-						gap: 8,
-						marginBottom: 12,
-						flexWrap: "wrap",
-					}}
-				>
-					<Input
-						value={q}
-						onChange={(e) => setQ(e.currentTarget.value)}
-						placeholder="Search name, email, or Stripe account…"
-						style={{ flex: "1 1 280px" }}
-					/>
-					<Combobox
-						value={statusFilter || null}
-						onChange={(next) => setStatusFilter(next ?? "")}
-						options={STATUS_OPTIONS.map((o) => ({
-							value: o.value,
-							label: o.label,
-						}))}
-						placeholder="All statuses"
-						allowClear
-					/>
-				</div>
-				{vendors.length === 0 ? (
-					<EmptyState
-						title="No vendors match your filters"
-						description="Try clearing filters or onboarding a new vendor above."
-					/>
-				) : (
-					<Table<VendorRow>
-						data={vendors}
-						getRowKey={(v) => v.id}
-						columns={[
-							{
-								key: "name",
-								header: "Vendor",
-								render: (v) => (
-									<div>
-										<div style={{ fontWeight: 500 }}>{v.name}</div>
-										<div style={{ color: T.textMuted, fontSize: "0.85em" }}>{v.email}</div>
-									</div>
-								),
-							},
-							{
-								key: "status",
-								header: "Status",
-								render: (v) => <StatusBadge status={v.onboardingStatus} />,
-							},
-							{
-								key: "selling",
-								header: "Selling",
-								render: (v) => adminSellStatus(v.sellBlock, v.shipsPhysical),
-							},
-							{
-								key: "charges",
-								header: "Charges",
-								render: (v) => (v.chargesEnabled ? "✓" : "—"),
-							},
-							{
-								key: "payouts",
-								header: "Payouts",
-								render: (v) => (v.payoutsEnabled ? "✓" : "—"),
-							},
-							{
-								key: "fee",
-								header: "Fee %",
-								render: (v) => `${v.platformFeePercent}%`,
-							},
-							{
-								key: "actions",
-								header: "",
-								render: (v) => (
-									<div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-										<Button
-											size="sm"
-											onClick={() =>
-												setEditing({
-													vendor: v,
-												})
-											}
-										>
-											Edit
-										</Button>
-										{v.stripeAccountId && (
+			<TabBar
+				idPrefix="dc-vendors"
+				label="Vendors"
+				active={tab}
+				onSelect={setTab}
+				tabs={[
+					{ id: "vendors", label: "Vendors" },
+					{
+						id: "applications",
+						label:
+							applicationsPending > 0 ? `Applications (${applicationsPending})` : "Applications",
+					},
+					...(canAdd ? [{ id: "add" as const, label: "Add a vendor" }] : []),
+				]}
+			/>
+			<TabPanel idPrefix="dc-vendors" id="vendors" active={tab}>
+				<Card title="Vendors">
+					<div
+						style={{
+							display: "flex",
+							gap: 8,
+							marginBottom: 12,
+							flexWrap: "wrap",
+						}}
+					>
+						<Input
+							value={q}
+							onChange={(e) => setQ(e.currentTarget.value)}
+							placeholder="Search name, email, or Stripe account…"
+							style={{ flex: "1 1 280px" }}
+						/>
+						<Combobox
+							value={statusFilter || null}
+							onChange={(next) => setStatusFilter(next ?? "")}
+							options={STATUS_OPTIONS.map((o) => ({
+								value: o.value,
+								label: o.label,
+							}))}
+							placeholder="All statuses"
+							allowClear
+						/>
+					</div>
+					{vendors.length === 0 ? (
+						<EmptyState
+							title="No vendors match your filters"
+							description="Try clearing filters, or add a vendor under Add a vendor."
+						/>
+					) : (
+						<Table<VendorRow>
+							data={vendors}
+							getRowKey={(v) => v.id}
+							columns={[
+								{
+									key: "name",
+									header: "Vendor",
+									render: (v) => (
+										<div>
+											<div style={{ fontWeight: 500 }}>{v.name}</div>
+											<div style={{ color: T.textMuted, fontSize: "0.85em" }}>{v.email}</div>
+										</div>
+									),
+								},
+								{
+									key: "status",
+									header: "Status",
+									render: (v) => <StatusBadge status={v.onboardingStatus} />,
+								},
+								{
+									key: "selling",
+									header: "Selling",
+									render: (v) => adminSellStatus(v.sellBlock, v.shipsPhysical),
+								},
+								{
+									key: "charges",
+									header: "Charges",
+									render: (v) => (v.chargesEnabled ? "✓" : "—"),
+								},
+								{
+									key: "payouts",
+									header: "Payouts",
+									render: (v) => (v.payoutsEnabled ? "✓" : "—"),
+								},
+								{
+									key: "fee",
+									header: "Fee %",
+									render: (v) => `${v.platformFeePercent}%`,
+								},
+								{
+									key: "actions",
+									header: "",
+									render: (v) => (
+										<div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
 											<Button
 												size="sm"
-												disabled={!!pending[`refresh:${v.id}`]}
+												onClick={() =>
+													setEditing({
+														vendor: v,
+													})
+												}
+											>
+												Edit
+											</Button>
+											{v.stripeAccountId && (
+												<Button
+													size="sm"
+													disabled={!!pending[`refresh:${v.id}`]}
+													onClick={async () => {
+														setPending((p) => ({ ...p, [`refresh:${v.id}`]: true }));
+														try {
+															await api.post<{ vendor: Vendor }>(
+																`admin/vendors/refresh?id=${encodeURIComponent(v.id)}`,
+															);
+															toast.success("Refreshed from Stripe");
+															await loadVendors();
+														} catch (err) {
+															toast.error(
+																"Refresh failed",
+																err instanceof Error ? err.message : undefined,
+															);
+														} finally {
+															setPending((p) => {
+																const n = { ...p };
+																delete n[`refresh:${v.id}`];
+																return n;
+															});
+														}
+													}}
+												>
+													{pending[`refresh:${v.id}`] ? "Refreshing…" : "Refresh"}
+												</Button>
+											)}
+											<Button
+												size="sm"
+												disabled={!v.payoutsEnabled || !!pending[`payouts:${v.id}`]}
 												onClick={async () => {
-													setPending((p) => ({ ...p, [`refresh:${v.id}`]: true }));
+													setPending((p) => ({ ...p, [`payouts:${v.id}`]: true }));
 													try {
-														await api.post<{ vendor: Vendor }>(
-															`admin/vendors/refresh?id=${encodeURIComponent(v.id)}`,
+														const res = await api.get<{ items: VendorPayout[] }>(
+															`admin/vendors/payouts?id=${encodeURIComponent(v.id)}&sync=1`,
 														);
-														toast.success("Refreshed from Stripe");
-														await loadVendors();
+														setPayouts((p) => ({ ...p, [v.id]: res.items }));
+														toast.success(
+															"Payouts synced",
+															`${res.items.length} payout${res.items.length === 1 ? "" : "s"}`,
+														);
 													} catch (err) {
 														toast.error(
-															"Refresh failed",
+															"Payout sync failed",
 															err instanceof Error ? err.message : undefined,
 														);
 													} finally {
 														setPending((p) => {
 															const n = { ...p };
-															delete n[`refresh:${v.id}`];
+															delete n[`payouts:${v.id}`];
 															return n;
 														});
 													}
 												}}
 											>
-												{pending[`refresh:${v.id}`] ? "Refreshing…" : "Refresh"}
+												Sync payouts
 											</Button>
-										)}
-										<Button
-											size="sm"
-											disabled={!v.payoutsEnabled || !!pending[`payouts:${v.id}`]}
-											onClick={async () => {
-												setPending((p) => ({ ...p, [`payouts:${v.id}`]: true }));
-												try {
-													const res = await api.get<{ items: VendorPayout[] }>(
-														`admin/vendors/payouts?id=${encodeURIComponent(v.id)}&sync=1`,
-													);
-													setPayouts((p) => ({ ...p, [v.id]: res.items }));
-													toast.success(
-														"Payouts synced",
-														`${res.items.length} payout${res.items.length === 1 ? "" : "s"}`,
-													);
-												} catch (err) {
-													toast.error(
-														"Payout sync failed",
-														err instanceof Error ? err.message : undefined,
-													);
-												} finally {
-													setPending((p) => {
-														const n = { ...p };
-														delete n[`payouts:${v.id}`];
-														return n;
-													});
-												}
-											}}
-										>
-											Sync payouts
-										</Button>
-										<Button
-											size="sm"
-											onClick={async () => {
-												const ok = await confirm({
-													title: "Generate a new onboarding link?",
-													description:
-														"Use this to re-invite the vendor after a rejected or stalled Stripe Connect application.",
-													confirmLabel: "Generate link",
-												});
-												if (!ok) return;
-												try {
-													const res = await api.post<{ url: string }>(
-														"admin/vendors/onboard-link",
-														{
-															vendorId: v.id,
-															email: v.email,
-															name: v.name,
-															refreshUrl: `${window.location.origin}/vendor/refresh`,
-															returnUrl: `${window.location.origin}/vendor/done`,
-														},
-													);
-													setLinkUrl(res.url);
-													toast.success("Onboarding link ready");
-												} catch (err) {
-													toast.error(
-														"Could not generate link",
-														err instanceof Error ? err.message : undefined,
-													);
-												}
-											}}
-										>
-											Relink
-										</Button>
-										{gate?.canManagePayments && (
 											<Button
 												size="sm"
-												disabled={!!pending[`settings-link:${v.id}`]}
 												onClick={async () => {
 													const ok = await confirm({
-														title: `Send ${v.name} a new settings link?`,
-														description: `The link lets whoever holds it manage this vendor's shipping, coupons and payout setup for 7 days, without signing in. It is emailed to ${v.email} when the store can send mail. Sending a new link ends any link sent before.`,
-														confirmLabel: "Send link",
+														title: "Generate a new onboarding link?",
+														description:
+															"Use this to re-invite the vendor after a rejected or stalled Stripe Connect application.",
+														confirmLabel: "Generate link",
 													});
 													if (!ok) return;
-													setPending((p) => ({ ...p, [`settings-link:${v.id}`]: true }));
 													try {
-														const res = await api.post<Omit<SettingsLink, "vendorName">>(
-															"admin/vendors/settings-link",
-															{ vendorId: v.id },
+														const res = await api.post<{ url: string }>(
+															"admin/vendors/onboard-link",
+															{
+																vendorId: v.id,
+																email: v.email,
+																name: v.name,
+																refreshUrl: `${window.location.origin}/vendor/refresh`,
+																returnUrl: `${window.location.origin}/vendor/done`,
+															},
 														);
-														setSettingsLink({ ...res, vendorName: v.name });
-														toast.success(
-															res.emailed ? "Settings link emailed" : "Settings link ready",
-														);
+														setLinkUrl(res.url);
+														toast.success("Onboarding link ready");
 													} catch (err) {
 														toast.error(
-															"Could not send settings link",
+															"Could not generate link",
 															err instanceof Error ? err.message : undefined,
 														);
-													} finally {
-														setPending((p) => {
-															const n = { ...p };
-															delete n[`settings-link:${v.id}`];
-															return n;
-														});
 													}
 												}}
 											>
-												{pending[`settings-link:${v.id}`] ? "Sending…" : "Settings link"}
+												Relink
 											</Button>
-										)}
-									</div>
-								),
-							},
-						]}
-					/>
-				)}
-				{Object.entries(payouts).length > 0 && (
-					<div style={{ marginTop: 16 }}>
-						{Object.entries(payouts).map(([vendorId, list]) => (
-							<PayoutList key={vendorId} vendorId={vendorId} payouts={list} />
-						))}
-					</div>
-				)}
-			</Card>
+											{gate?.canManagePayments && (
+												<Button
+													size="sm"
+													disabled={!!pending[`settings-link:${v.id}`]}
+													onClick={async () => {
+														const ok = await confirm({
+															title: `Send ${v.name} a new settings link?`,
+															description: `The link lets whoever holds it manage this vendor's shipping, coupons and payout setup for 7 days, without signing in. It is emailed to ${v.email} when the store can send mail. Sending a new link ends any link sent before.`,
+															confirmLabel: "Send link",
+														});
+														if (!ok) return;
+														setPending((p) => ({ ...p, [`settings-link:${v.id}`]: true }));
+														try {
+															const res = await api.post<Omit<SettingsLink, "vendorName">>(
+																"admin/vendors/settings-link",
+																{ vendorId: v.id },
+															);
+															setSettingsLink({ ...res, vendorName: v.name });
+															toast.success(
+																res.emailed ? "Settings link emailed" : "Settings link ready",
+															);
+														} catch (err) {
+															toast.error(
+																"Could not send settings link",
+																err instanceof Error ? err.message : undefined,
+															);
+														} finally {
+															setPending((p) => {
+																const n = { ...p };
+																delete n[`settings-link:${v.id}`];
+																return n;
+															});
+														}
+													}}
+												>
+													{pending[`settings-link:${v.id}`] ? "Sending…" : "Settings link"}
+												</Button>
+											)}
+										</div>
+									),
+								},
+							]}
+						/>
+					)}
+					{Object.entries(payouts).length > 0 && (
+						<div style={{ marginTop: 16 }}>
+							{Object.entries(payouts).map(([vendorId, list]) => (
+								<PayoutList key={vendorId} vendorId={vendorId} payouts={list} />
+							))}
+						</div>
+					)}
+				</Card>
+			</TabPanel>
+			<TabPanel idPrefix="dc-vendors" id="applications" active={tab}>
+				<VendorApplicationsCard
+					onPendingCount={setApplicationsPending}
+					onApproved={async (link) => {
+						setSettingsLink(link);
+						await loadVendors();
+					}}
+				/>
+			</TabPanel>
+			{canAdd && (
+				<TabPanel idPrefix="dc-vendors" id="add" active={tab}>
+					{gate?.connectEnabled ? (
+						<VendorOnboardingCard
+							gate={gate}
+							api={api}
+							state={onboarding}
+							setState={setOnboarding}
+							onSuccess={async (url) => {
+								setLinkUrl(url);
+								await loadVendors();
+							}}
+						/>
+					) : gate && gate.splitsProviders.length > 0 ? (
+						<ProviderVendorCard gate={gate} api={api} onSuccess={loadVendors} />
+					) : null}
+				</TabPanel>
+			)}
 
 			{editing && (
 				<EditVendorModal

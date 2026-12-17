@@ -29,7 +29,10 @@ const STATUS_OPTIONS: Array<{ value: Status; label: string }> = [
 
 export function VendorApplicationsCard({
 	onApproved,
+	onPendingCount,
 }: {
+	/** Told the number of pending applications after each load. */
+	onPendingCount?: (pending: number) => void;
 	/** After approval: the new vendor is listed, and its link is shown. */
 	onApproved: (link: ApprovedLink) => Promise<void> | void;
 }) {
@@ -49,11 +52,12 @@ export function VendorApplicationsCard({
 			);
 			setItems(res.items);
 			setPendingCount(res.pending);
+			onPendingCount?.(res.pending);
 			setError(null);
 		} catch (err) {
 			setError(err instanceof Error ? err.message : "Could not load applications");
 		}
-	}, [api, status]);
+	}, [api, status, onPendingCount]);
 
 	useEffect(() => {
 		load();
