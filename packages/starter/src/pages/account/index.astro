@@ -9,7 +9,7 @@ import {
 	storeOrigin,
 	t,
 } from "@dashcommerce/core/astro";
-import AccountIsland from "@dashcommerce/core/astro/islands/AccountIsland";
+import AccountPanel from "@dashcommerce/core/astro/components/AccountPanel.astro";
 
 const text = await loadStorefrontTextOverrides();
 
@@ -30,7 +30,7 @@ const me = accounts
 	<div class="container-narrow acc-wrap">
 		<h1>{t("account.title", text)}</h1>
 		{accounts ? (
-			<AccountIsland client:load me={me} />
+			<AccountPanel me={me} />
 		) : (
 		<>
 		<p class="lead">{t("account.lead", text)}</p>
