@@ -128,7 +128,7 @@ export function StorefrontTextPage() {
 	const tabUnsaved = tab ? unsavedIn(tab.sections.flatMap((s) => s.entries)) : 0;
 
 	return (
-		<div style={{ display: "flex", flexDirection: "column", gap: 16, maxWidth: 820 }}>
+		<div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
 			<Card title="Storefront text">
 				<p style={{ margin: "0 0 12px", color: T.textMuted, fontSize: "0.92em", lineHeight: 1.5 }}>
 					Change customer-facing chrome without editing templates. Leave a field on its default to
