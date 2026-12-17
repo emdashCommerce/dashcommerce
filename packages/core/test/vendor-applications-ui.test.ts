@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { tabForKey } from "../src/admin/pages/SettingsPage";
+import { tabForKey, vendorSignupShown } from "../src/admin/pages/SettingsPage";
 import { APPLICATION_MODE_LABELS, applicationAge } from "../src/admin/vendor-applications";
 import { VENDOR_APPLICATION_MODES } from "../src/settings/schema";
 import * as form from "../src/astro/vendor-apply";
@@ -13,6 +13,14 @@ import { APPLICATION_LIMITS, parseApplication } from "../src/vendors/application
 describe("the signup setting in admin", () => {
 	it("sits on the Multi-vendor tab", () => {
 		expect(tabForKey("vendorApplications")).toBe("connect");
+	});
+
+	it("shows wherever the store takes applications, as the server decides", () => {
+		expect(vendorSignupShown("stripe", false)).toBe(false);
+		expect(vendorSignupShown("stripe", true)).toBe(true);
+		// A provider that is not Stripe makes the store a marketplace, Connect or not.
+		expect(vendorSignupShown("paystack", false)).toBe(true);
+		expect(vendorSignupShown("flutterwave", false)).toBe(true);
 	});
 
 	it("names every mode", () => {
