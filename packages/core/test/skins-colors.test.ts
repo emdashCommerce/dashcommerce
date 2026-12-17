@@ -183,6 +183,51 @@ describe("resolve and emit", () => {
 		).toBe("");
 	});
 
+	it("a fonts-only selection on a skin without colour tokens emits the font block", () => {
+		expect(
+			buildSkinColorCss("noco", [], [], {
+				skinId: "noco",
+				schemeId: "",
+				overrides: {},
+				fonts: { heading: "Lato" },
+			}),
+		).toBe('html[data-skin="noco"]{--font-display:"Lato",ui-sans-serif, system-ui, sans-serif}');
+	});
+
+	it("fonts on the default scheme still emit, without colour tokens", () => {
+		const css = buildSkinColorCss(calm.id, calm.colors, calm.schemes, {
+			skinId: "calm",
+			schemeId: "default",
+			overrides: {},
+			fonts: { body: "Lato" },
+		});
+		expect(css).toBe('html[data-skin="calm"]{--font-sans:"Lato",ui-sans-serif, system-ui, sans-serif}');
+	});
+
+	it("parseColorSelection keeps listed fonts and drops the rest", () => {
+		expect(
+			parseColorSelection({
+				skinId: "calm",
+				schemeId: "",
+				overrides: {},
+				fonts: { heading: "Gone Font", body: "Lato" },
+			})?.fonts,
+		).toEqual({ body: "Lato" });
+		const plain = parseColorSelection({ skinId: "calm", schemeId: "", overrides: {} });
+		expect(plain && "fonts" in plain).toBe(false);
+	});
+
+	it("fonts for another skin are ignored", () => {
+		expect(
+			buildSkinColorCss(calm.id, calm.colors, calm.schemes, {
+				skinId: "bold",
+				schemeId: "",
+				overrides: {},
+				fonts: { heading: "Lato" },
+			}),
+		).toBe("");
+	});
+
 	it("drops unsafe overrides", () => {
 		const values = resolveColorValues(calm.colors, calm.schemes, {
 			skinId: "calm",

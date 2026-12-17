@@ -9,6 +9,7 @@
  * cannot break out of a `<style>` element.
  */
 
+import { type BrandFonts, brandFontsDecls, parseBrandFonts } from "./brand-fonts";
 import { SKIN_ID_PATTERN } from "./skin-contract";
 
 export const CSS_TOKEN_PATTERN = /^--[a-z][a-z0-9-]{0,39}$/;
@@ -77,6 +78,8 @@ export interface SkinColorSelection {
 	skinId: string;
 	schemeId: string;
 	overrides: Record<string, string>;
+	/** Merchant heading/body Google Fonts; names from the bundled list only. */
+	fonts?: BrandFonts;
 }
 
 const HEX = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
@@ -316,7 +319,8 @@ export function parseColorSelection(input: unknown): SkinColorSelection | null {
 			n += 1;
 		}
 	}
-	return { skinId: r.skinId, schemeId, overrides };
+	const fonts = parseBrandFonts(r.fonts);
+	return { skinId: r.skinId, schemeId, overrides, ...(fonts ? { fonts } : {}) };
 }
 
 function defaultSchemeValues(
@@ -380,18 +384,18 @@ export function buildSkinColorCss(
 	schemes: SkinColorSchemeDef[],
 	selection: SkinColorSelection | null | undefined,
 ): string {
-	if (!SKIN_ID_PATTERN.test(skinId) || colors.length === 0) return "";
+	if (!SKIN_ID_PATTERN.test(skinId)) return "";
 	if (selection && selection.skinId !== skinId) return "";
 	const resolved = resolveColorValues(colors, schemes, selection);
-	const defaults = defaultSchemeValues(colors, schemes);
-	if (Object.keys(resolved).length === 0) return "";
-	if (sameValues(resolved, defaults)) return "";
-	const decls = colors
-		.map((t) => {
-			const v = resolved[t.token];
-			return v ? `${t.token}:${v}` : "";
-		})
-		.filter(Boolean);
+	const colorDecls = sameValues(resolved, defaultSchemeValues(colors, schemes))
+		? []
+		: colors
+				.map((t) => {
+					const v = resolved[t.token];
+					return v ? `${t.token}:${v}` : "";
+				})
+				.filter(Boolean);
+	const decls = [...colorDecls, ...brandFontsDecls(selection?.fonts)];
 	if (decls.length === 0) return "";
 	return `html[data-skin="${skinId}"]{${decls.join(";")}}`;
 }
