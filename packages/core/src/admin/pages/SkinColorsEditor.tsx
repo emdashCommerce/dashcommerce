@@ -22,6 +22,7 @@ import {
 import { Alert, Button, Input, toast, usePluginAPI } from "../kit";
 import { FontPicker, GoogleFontsList, fontPreviewUrl, isPickableFont } from "./FontPicker";
 import { T } from "../theme";
+import { TabBar, TabPanel } from "../ui/Tabs";
 
 export interface SkinColorsSkin {
 	id: string;
@@ -69,6 +70,8 @@ function warningLabel(colors: SkinColorToken[], token: string): string {
 	return colors.find((t) => t.token === token)?.label ?? token;
 }
 
+type CustomizeTab = "schemes" | "brand" | "fonts";
+
 export function SkinColorsEditor({ skin, saved, isActive, canManage, disabled, onSaved }: Props) {
 	const api = usePluginAPI();
 	const colors = skin.manifest.colors ?? [];
@@ -80,6 +83,7 @@ export function SkinColorsEditor({ skin, saved, isActive, canManage, disabled, o
 	const [heading, setHeading] = useState("");
 	const [body, setBody] = useState("");
 	const [previewSrc, setPreviewSrc] = useState("");
+	const [section, setSection] = useState<CustomizeTab>(schemes.length > 0 ? "schemes" : "brand");
 
 	useEffect(() => {
 		const match = saved?.skinId === skin.id;
@@ -284,6 +288,8 @@ export function SkinColorsEditor({ skin, saved, isActive, canManage, disabled, o
 	const previewAccent = values[tokenOfRole(colors, "accent") ?? "--accent"] ?? T.accent;
 	const previewOn = values[tokenOfRole(colors, "button-text") ?? "--accent-on"] ?? T.primaryFg;
 	const previewBorder = values[tokenOfRole(colors, "border") ?? "--border"] ?? T.border;
+	// A skin without schemes falls back to Brand colours.
+	const openSection = section === "schemes" && schemes.length === 0 ? "brand" : section;
 	const previewBrand =
 		values[tokenOfRole(colors, "brand") ?? "--brand"] ?? values["--pk"] ?? previewAccent;
 
@@ -295,9 +301,19 @@ export function SkinColorsEditor({ skin, saved, isActive, canManage, disabled, o
 				as-is.
 			</p>
 
+			<TabBar
+				idPrefix="dc-skin-customize"
+				label="Customize skin"
+				active={openSection}
+				onSelect={setSection}
+				tabs={[
+					...(schemes.length > 0 ? [{ id: "schemes" as const, label: "Schemes" }] : []),
+					{ id: "brand", label: "Brand colours" },
+					{ id: "fonts", label: "Fonts" },
+				]}
+			/>
 			{schemes.length > 0 && (
-				<div>
-					<div style={{ fontWeight: 600, marginBottom: 8, color: T.textStrong }}>Schemes</div>
+				<TabPanel idPrefix="dc-skin-customize" id="schemes" active={openSection}>
 					<div
 						style={{
 							display: "grid",
@@ -354,144 +370,145 @@ export function SkinColorsEditor({ skin, saved, isActive, canManage, disabled, o
 							);
 						})}
 					</div>
-				</div>
+				</TabPanel>
 			)}
-
-			<div
-				style={{
-					display: "grid",
-					gridTemplateColumns: "minmax(0, 1fr) minmax(220px, 280px)",
-					gap: 16,
-					alignItems: "start",
-				}}
-			>
-				<div style={{ display: "grid", gap: 10 }}>
-					<div style={{ fontWeight: 600, color: T.textStrong }}>Brand colours</div>
-					{colors.map((token) => {
-						const current =
-							drafts[token.token] ?? overrides[token.token] ?? values[token.token] ?? "";
-						const hex = toColorInputValue(current);
-						const overridden = Object.hasOwn(overrides, token.token);
-						return (
-							<div
-								key={token.token}
-								style={{
-									display: "grid",
-									gridTemplateColumns: "1fr auto auto",
-									gap: 8,
-									alignItems: "end",
-								}}
-							>
-								<Input
-									label={`${token.label} (${token.token})`}
-									value={current}
-									disabled={!canManage || disabled || busy}
-									onChange={(e) =>
-										setDrafts((d) => ({ ...d, [token.token]: e.currentTarget.value }))
-									}
-									onBlur={(e) => commitToken(token.token, e.currentTarget.value)}
-									onKeyDown={(e) => {
-										if (e.key === "Enter") {
-											e.currentTarget.blur();
-										}
-									}}
-									spellCheck={false}
-									autoComplete="off"
-								/>
-								{hex && (
-									<input
-										type="color"
-										aria-label={token.label}
-										value={hex}
-										disabled={!canManage || disabled || busy}
-										onChange={(e) => {
-											const next = e.currentTarget.value;
-											setDrafts((d) => ({ ...d, [token.token]: next }));
-											commitToken(token.token, next);
-										}}
-										style={{
-											width: 40,
-											height: 36,
-											padding: 0,
-											border: `1px solid ${T.border}`,
-											borderRadius: 6,
-											background: T.inputBg,
-											cursor: canManage ? "pointer" : "default",
-										}}
-									/>
-								)}
-								<Button
-									size="sm"
-									disabled={!canManage || disabled || busy || !overridden}
-									onClick={() => resetToken(token.token)}
-								>
-									Reset
-								</Button>
-							</div>
-						);
-					})}
-					<div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-						{saveButton}
-						<Button
-							disabled={!canManage || disabled || busy || Object.keys(overrides).length === 0}
-							onClick={() => {
-								setOverrides({});
-								setDrafts({});
-							}}
-						>
-							Reset all to scheme
-						</Button>
-					</div>
-				</div>
-
+			<TabPanel idPrefix="dc-skin-customize" id="brand" active={openSection}>
 				<div
 					style={{
-						border: `1px solid ${T.hairline}`,
-						borderRadius: 8,
-						overflow: "hidden",
-						background: previewBg,
-						color: previewText,
+						display: "grid",
+						gridTemplateColumns: "minmax(0, 1fr) minmax(220px, 280px)",
+						gap: 16,
+						alignItems: "start",
 					}}
 				>
-					<div style={{ padding: 16, display: "grid", gap: 10 }}>
-						<div style={{ fontWeight: 700, fontSize: "1.05em" }}>Live preview</div>
-						<p style={{ margin: 0, fontSize: "0.9em" }}>Body text on the page background.</p>
-						<p style={{ margin: 0, fontSize: "0.85em", color: previewMuted }}>
-							Muted text for prices and captions.
-						</p>
-						<div
-							style={{
-								background: previewSurface,
-								border: `1px solid ${previewBorder}`,
-								borderRadius: 8,
-								padding: 12,
-							}}
-						>
-							<div style={{ fontWeight: 600, marginBottom: 6 }}>Surface</div>
-							<div style={{ color: previewBrand, fontWeight: 600, fontSize: "0.9em" }}>
-								Brand colour
-							</div>
+					<div style={{ display: "grid", gap: 10 }}>
+						{colors.map((token) => {
+							const current =
+								drafts[token.token] ?? overrides[token.token] ?? values[token.token] ?? "";
+							const hex = toColorInputValue(current);
+							const overridden = Object.hasOwn(overrides, token.token);
+							return (
+								<div
+									key={token.token}
+									style={{
+										display: "grid",
+										gridTemplateColumns: "1fr auto auto",
+										gap: 8,
+										alignItems: "end",
+									}}
+								>
+									<Input
+										label={`${token.label} (${token.token})`}
+										value={current}
+										disabled={!canManage || disabled || busy}
+										onChange={(e) =>
+											setDrafts((d) => ({ ...d, [token.token]: e.currentTarget.value }))
+										}
+										onBlur={(e) => commitToken(token.token, e.currentTarget.value)}
+										onKeyDown={(e) => {
+											if (e.key === "Enter") {
+												e.currentTarget.blur();
+											}
+										}}
+										spellCheck={false}
+										autoComplete="off"
+									/>
+									{hex && (
+										<input
+											type="color"
+											aria-label={token.label}
+											value={hex}
+											disabled={!canManage || disabled || busy}
+											onChange={(e) => {
+												const next = e.currentTarget.value;
+												setDrafts((d) => ({ ...d, [token.token]: next }));
+												commitToken(token.token, next);
+											}}
+											style={{
+												width: 40,
+												height: 36,
+												padding: 0,
+												border: `1px solid ${T.border}`,
+												borderRadius: 6,
+												background: T.inputBg,
+												cursor: canManage ? "pointer" : "default",
+											}}
+										/>
+									)}
+									<Button
+										size="sm"
+										disabled={!canManage || disabled || busy || !overridden}
+										onClick={() => resetToken(token.token)}
+									>
+										Reset
+									</Button>
+								</div>
+							);
+						})}
+						<div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+							<Button
+								disabled={!canManage || disabled || busy || Object.keys(overrides).length === 0}
+								onClick={() => {
+									setOverrides({});
+									setDrafts({});
+								}}
+							>
+								Reset all to scheme
+							</Button>
 						</div>
-						<button
-							type="button"
-							tabIndex={-1}
-							style={{
-								border: 0,
-								borderRadius: 8,
-								padding: "10px 14px",
-								background: previewAccent,
-								color: previewOn,
-								fontWeight: 700,
-								cursor: "default",
-							}}
-						>
-							Add to cart
-						</button>
+					</div>
+
+					<div
+						style={{
+							border: `1px solid ${T.hairline}`,
+							borderRadius: 8,
+							overflow: "hidden",
+							background: previewBg,
+							color: previewText,
+						}}
+					>
+						<div style={{ padding: 16, display: "grid", gap: 10 }}>
+							<div style={{ fontWeight: 700, fontSize: "1.05em" }}>Live preview</div>
+							<p style={{ margin: 0, fontSize: "0.9em" }}>Body text on the page background.</p>
+							<p style={{ margin: 0, fontSize: "0.85em", color: previewMuted }}>
+								Muted text for prices and captions.
+							</p>
+							<div
+								style={{
+									background: previewSurface,
+									border: `1px solid ${previewBorder}`,
+									borderRadius: 8,
+									padding: 12,
+								}}
+							>
+								<div style={{ fontWeight: 600, marginBottom: 6 }}>Surface</div>
+								<div style={{ color: previewBrand, fontWeight: 600, fontSize: "0.9em" }}>
+									Brand colour
+								</div>
+							</div>
+							<button
+								type="button"
+								tabIndex={-1}
+								style={{
+									border: 0,
+									borderRadius: 8,
+									padding: "10px 14px",
+									background: previewAccent,
+									color: previewOn,
+									fontWeight: 700,
+									cursor: "default",
+								}}
+							>
+								Add to cart
+							</button>
+						</div>
 					</div>
 				</div>
-			</div>
-
-			{fontsSection}
+			</TabPanel>
+			<TabPanel idPrefix="dc-skin-customize" id="fonts" active={openSection}>
+				{fontsSection}
+			</TabPanel>
+			<div>{saveButton}</div>
 
 			{warnings.length > 0 && (
 				<Alert type="warning" title="Contrast">
