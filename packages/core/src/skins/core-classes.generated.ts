@@ -3,6 +3,12 @@
 
 /** Class names used by core's storefront components and islands: a skin may restyle them but not hide or reorder them. */
 export const CORE_CLASSES: ReadonlySet<string> = new Set([
+	"acc-account",
+	"acc-actions",
+	"acc-cta",
+	"acc-cta--primary",
+	"acc-link",
+	"acc-list",
 	"btn-primary",
 	"btn-secondary",
 	"dc-actions",
@@ -135,5 +141,11 @@ export const CORE_CLASSES: ReadonlySet<string> = new Set([
 	"hc-step-hint",
 	"hc-step-num",
 	"hc-step-title",
-	"hc-submit"
+	"hc-submit",
+	"is-error",
+	"lead",
+	"lookup",
+	"portal-form",
+	"portal-label",
+	"portal-status"
 ]);

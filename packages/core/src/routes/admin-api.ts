@@ -2942,6 +2942,7 @@ export const adminApiRoutes = {
 				_secrets: secrets,
 				_providers: await providerSettingsRows(ctx),
 				_canManagePayments: isAdmin(routeCtx),
+				_emailConfigured: !!ctx.email,
 			});
 		},
 	},

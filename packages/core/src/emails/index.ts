@@ -48,3 +48,4 @@ export {
 	sendVendorPayout,
 } from "./vendor-payout";
 export { composeVendorSettingsLink, sendVendorSettingsLink } from "./vendor-settings-link";
+export { composeSignInLink, sendSignInLink } from "./sign-in-link";

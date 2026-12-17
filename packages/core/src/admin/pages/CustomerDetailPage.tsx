@@ -17,6 +17,35 @@ interface Detail {
 	subscriptions: Subscription[];
 }
 
+export function formatDay(iso: string, locale?: string): string {
+	return new Date(iso).toLocaleDateString(locale, {
+		day: "numeric",
+		month: "short",
+		year: "numeric",
+	});
+}
+
+export function CustomerAccountRows({ customer, locale }: { customer: Customer; locale?: string }) {
+	if (!customer.accountCreatedAt) {
+		return (
+			<p>
+				<strong>Store account:</strong> No account
+			</p>
+		);
+	}
+	return (
+		<>
+			<p>
+				<strong>Account since:</strong> {formatDay(customer.accountCreatedAt, locale)}
+			</p>
+			<p>
+				<strong>Last sign-in:</strong>{" "}
+				{customer.lastSignInAt ? formatDay(customer.lastSignInAt, locale) : "—"}
+			</p>
+		</>
+	);
+}
+
 export function CustomerDetailPage() {
 	const api = usePluginAPI();
 	const [id, setId] = useState<string | null>(() => currentCustomerId());
@@ -44,11 +73,7 @@ export function CustomerDetailPage() {
 					variant="secondary"
 					onClick={() => {
 						if (window.location.hash) {
-							history.replaceState(
-								null,
-								"",
-								window.location.pathname + window.location.search,
-							);
+							history.replaceState(null, "", window.location.pathname + window.location.search);
 							window.dispatchEvent(new HashChangeEvent("hashchange"));
 						}
 					}}
@@ -64,6 +89,7 @@ export function CustomerDetailPage() {
 				<p>
 					<strong>Orders:</strong> {customer.ordersCount}
 				</p>
+				<CustomerAccountRows customer={customer} />
 				<div
 					style={{
 						display: "flex",
@@ -99,7 +125,11 @@ export function CustomerDetailPage() {
 							render: (o) => <StatusBadge status={o.status} />,
 						},
 						{ key: "total", header: "Total", render: (o) => <MoneyDisplay value={o.total} /> },
-						{ key: "when", header: "When", render: (o) => new Date(o.createdAt).toLocaleDateString() },
+						{
+							key: "when",
+							header: "When",
+							render: (o) => new Date(o.createdAt).toLocaleDateString(),
+						},
 					]}
 				/>
 			</Card>

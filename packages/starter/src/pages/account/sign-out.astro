@@ -1,0 +1,11 @@
+---
+import { ACCOUNT_COOKIE, isOwnOriginPost, signOutSession, storeOrigin } from "@dashcommerce/core/astro";
+
+if (Astro.request.method === "POST") {
+	const origin = await storeOrigin(Astro.locals, Astro.site, Astro.url);
+	if (!isOwnOriginPost(Astro.request, origin)) return new Response("Forbidden", { status: 403 });
+	await signOutSession(origin, Astro.cookies.get(ACCOUNT_COOKIE)?.value);
+	Astro.cookies.delete(ACCOUNT_COOKIE, { path: "/" });
+}
+return Astro.redirect("/account", 303);
+---

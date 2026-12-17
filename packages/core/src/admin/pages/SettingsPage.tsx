@@ -33,7 +33,15 @@ import type { CheckoutMode, TaxMode } from "../../settings/schema";
 import { T } from "../theme";
 import { ProviderCards } from "./ProviderCards";
 
-type Group = "store" | "provider" | "reviews" | "downloads" | "marketing" | "connect" | "stripe";
+type Group =
+	| "store"
+	| "provider"
+	| "reviews"
+	| "downloads"
+	| "marketing"
+	| "accounts"
+	| "connect"
+	| "stripe";
 
 interface GroupSpec {
 	id: Group;
@@ -70,6 +78,11 @@ const GROUPS: GroupSpec[] = [
 			"Controls how long signed download URLs stay valid and how many times each link can be used.",
 	},
 	{
+		id: "accounts",
+		title: "Customer accounts",
+		description: "Buyers sign in with a link sent to their email. No passwords.",
+	},
+	{
 		id: "marketing",
 		title: "Marketing",
 		description: "Abandoned-cart cadence and recovery token lifetime.",
@@ -92,7 +105,7 @@ export type SettingsTab =
 
 /** Tabs in order, each holding one or more of the groups above. */
 export const TABS: Array<{ id: SettingsTab; label: string; groups: Group[] }> = [
-	{ id: "general", label: "General", groups: ["store"] },
+	{ id: "general", label: "General", groups: ["store", "accounts"] },
 	{ id: "payments", label: "Payments", groups: ["provider", "stripe"] },
 	{ id: "connect", label: "Multi-vendor", groups: ["connect"] },
 	{ id: "reviews", label: "Reviews", groups: ["reviews"] },
@@ -100,7 +113,12 @@ export const TABS: Array<{ id: SettingsTab; label: string; groups: Group[] }> = 
 	{ id: "marketing", label: "Marketing", groups: ["marketing"] },
 ];
 
-const GENERAL_KEYS = new Set(["storeCountry", "enabledCurrencies", "defaultCurrency"]);
+const GENERAL_KEYS = new Set([
+	"storeCountry",
+	"enabledCurrencies",
+	"defaultCurrency",
+	"customerAccountsEnabled",
+]);
 
 /**
  * The tab a setting key is edited on. Stripe and provider credential keys
@@ -143,6 +161,7 @@ interface SettingsShape {
 	taxAppliesToShipping: boolean | null;
 	reviewsRequireApproval: boolean | null;
 	reviewsRequirePurchase: boolean | null;
+	customerAccountsEnabled: boolean | null;
 	downloadTokenTtlHours: number | null;
 	downloadMaxUses: number | null;
 	downloadGrantExpiryDays: number | null;
@@ -163,6 +182,8 @@ interface SettingsShape {
 	_providers?: ProviderRow[];
 	/** False for non-admins. Absent from older servers: treat as allowed. */
 	_canManagePayments?: boolean;
+	/** Whether EmDash has an email provider. Absent from older servers. */
+	_emailConfigured?: boolean;
 }
 
 interface SecretMeta {
@@ -854,6 +875,30 @@ export function GroupBody({
 						{...(errors.downloadGrantExpiryDays ? { invalid: true } : {})}
 					/>
 				</FormField>
+			</>
+		);
+	}
+
+	if (group === "accounts") {
+		const enabled = !!eff("customerAccountsEnabled", saved, draft);
+		return (
+			<>
+				<FormField
+					description="Let buyers sign in with an emailed link to see their orders, downloads and addresses."
+					error={errors.customerAccountsEnabled}
+				>
+					<Toggle
+						label="Customer accounts"
+						checked={enabled}
+						onChange={(v) => setField("customerAccountsEnabled", v)}
+						disabled={disabled}
+					/>
+				</FormField>
+				{enabled && saved._emailConfigured === false && (
+					<Alert type="warning">
+						Sign-in links need an email provider. Set one up under EmDash → Settings → Email.
+					</Alert>
+				)}
 			</>
 		);
 	}

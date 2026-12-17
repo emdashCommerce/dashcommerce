@@ -411,11 +411,13 @@ function customersStore(ctx: PluginContext): CustomersStore {
  * Does NOT increment order counters or spend totals — those belong to
  * the order path.
  */
-async function linkStripeCustomer(
+export async function linkStripeCustomer(
 	ctx: PluginContext,
-	email: string,
+	rawEmail: string,
 	stripeCustomerId: string,
 ): Promise<Customer> {
+	// Checkout stores emails lowercased; Stripe returns them as typed.
+	const email = rawEmail.trim().toLowerCase();
 	const existingResult = await customersStore(ctx).query({
 		where: { email },
 		limit: 1,
