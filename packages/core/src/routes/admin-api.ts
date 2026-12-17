@@ -10,8 +10,50 @@ import { orderItemFromStorage } from "../orders/order-item-storage";
  */
 
 import type { PluginContext, RouteContext, StorageCollection } from "emdash";
-import { randomId } from "../util/ids";
-import { add, money, sub, zero, type Money } from "../money";
+import { normalizeCurrencyList } from "../data/currencies";
+import { putLedgerEntry } from "../inventory/ledger";
+import {
+	availableOnHand,
+	getStockLevels,
+	isTrackedProduct,
+	loadTrackedBaseline,
+	observePublishedQuantity,
+	recordStamp,
+	setLiveOnHand,
+	stockLevelId,
+} from "../inventory/stock";
+import { type Money, add, money, sub, zero } from "../money";
+import { emitOrderCancelled, emitOrderRefundedStatus } from "../orders/integration-events";
+import { refundOrder } from "../orders/refund";
+import {
+	InvalidOrderTransitionError,
+	OrderNotFoundError,
+	OrderStockHoldError,
+	applyOrderStatusChange,
+} from "../orders/transition";
+import {
+	type PaymentProvider,
+	getPaymentProvider,
+	listPaymentProviders,
+	loadPaymentProviderCredentials,
+	providerCheckoutStyles,
+	providerCredentialSetting,
+} from "../payment-provider";
+import { normalizeProductFields } from "../products/normalize";
+import { recomputeSummary } from "../reviews/moderate";
+import { moderateReview } from "../reviews/moderate";
+import {
+	MASKED_SECRET_PREFIX,
+	SECRET_SETTINGS_KEYS,
+	SETTINGS_KEYS,
+	validateSettings,
+	validateSettingsKey,
+} from "../settings/schema";
+import { BUILTIN_SKIN_IDS, listUploadedSkins } from "../skins/store";
+import type { StripeClientOptions } from "../stripe/client";
+import { call as stripeCall } from "../stripe/client";
+import { listSubscriptionInvoiceRefunds } from "../subscriptions/invoice-refunds";
+import { cancel, pause, resume } from "../subscriptions/lifecycle";
 import type {
 	Coupon,
 	Customer,
@@ -30,28 +72,9 @@ import type {
 	VendorPayout,
 } from "../types";
 import { decrementForOrderItem, OversoldError } from "../inventory/decrement";
-import { putLedgerEntry } from "../inventory/ledger";
 import { restoreOrderItems } from "../inventory/restore";
-import {
-	availableOnHand,
-	getStockLevels,
-	isTrackedProduct,
-	loadTrackedBaseline,
-	observePublishedQuantity,
-	recordStamp,
-	setLiveOnHand,
-	stockLevelId,
-} from "../inventory/stock";
 import { issueGrantsForOrder } from "../downloads/grant";
-import { refundOrder } from "../orders/refund";
 import { sendReviewRequest } from "../emails";
-import { normalizeProductFields } from "../products/normalize";
-import { recomputeSummary } from "../reviews/moderate";
-import { moderateReview } from "../reviews/moderate";
-import { cancel, pause, resume } from "../subscriptions/lifecycle";
-import { listSubscriptionInvoiceRefunds } from "../subscriptions/invoice-refunds";
-import type { StripeClientOptions } from "../stripe/client";
-import { call as stripeCall } from "../stripe/client";
 import {
 	createVendorRecord,
 	findVendorByEmail,
@@ -68,26 +91,9 @@ import {
 } from "../vendors/applications";
 import { sendSettingsLink } from "../vendors/settings-token";
 import { parseShippingRules, storeCurrencies } from "../vendors/shipping";
+import { randomId } from "../util/ids";
 import { syncPayoutsFromStripe } from "../vendors/payouts";
-import { assertTransition } from "../orders/status";
-import {
-	MASKED_SECRET_PREFIX,
-	SECRET_SETTINGS_KEYS,
-	SETTINGS_KEYS,
-	validateSettings,
-	validateSettingsKey,
-} from "../settings/schema";
-import { normalizeCurrencyList } from "../data/currencies";
-import {
-	type PaymentProvider,
-	getPaymentProvider,
-	listPaymentProviders,
-	loadPaymentProviderCredentials,
-	providerCheckoutStyles,
-	providerCredentialSetting,
-} from "../payment-provider";
 import { EDITOR_ROUTE_PERMISSION } from "./route-permissions";
-import { BUILTIN_SKIN_IDS, listUploadedSkins } from "../skins/store";
 import { adminVariantRoutes } from "./admin-variants";
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -246,6 +252,8 @@ const SKIN_SETTINGS_KEYS: ReadonlySet<string> = new Set<string>([
  * so an Editor cannot reword what shoppers are told about paying.
  */
 const STOREFRONT_TEXT_SETTINGS_KEYS: ReadonlySet<string> = new Set<string>(["storefrontText"]);
+/** Shared secret for authorised extensions: admin-only. */
+const EXTENSION_SETTINGS_KEYS: ReadonlySet<string> = new Set<string>(["extensionSecret"]);
 
 /** Skin ids a `storefrontSkin` setting may name: built-in plus uploaded. */
 async function knownSkinIds(ctx: PluginContext): Promise<Set<string>> {
@@ -414,10 +422,10 @@ async function queryOrders(ctx: PluginContext, req: Request): Promise<Response> 
 		}
 		const minTotal = minTotalRaw ? Number.parseInt(minTotalRaw, 10) : null;
 		const maxTotal = maxTotalRaw ? Number.parseInt(maxTotalRaw, 10) : null;
-		if (Number.isFinite(minTotal ?? NaN)) {
+		if (Number.isFinite(minTotal ?? Number.NaN)) {
 			items = items.filter((o) => o.total.amount >= (minTotal ?? 0));
 		}
-		if (Number.isFinite(maxTotal ?? NaN)) {
+		if (Number.isFinite(maxTotal ?? Number.NaN)) {
 			items = items.filter((o) => o.total.amount <= (maxTotal ?? 0));
 		}
 		return json({ items, cursor: result.cursor, hasMore: result.hasMore });
@@ -522,112 +530,75 @@ async function postOrderStatus(
 	orderId: string,
 	routeCtx: RouteContext,
 ): Promise<Response> {
-	const body = (routeCtx.input ?? {}) as { status?: Order["status"] };
+	const body = (routeCtx.input ?? {}) as {
+		status?: Order["status"];
+		trackingNumber?: string;
+		trackingCarrier?: string;
+		trackingUrl?: string;
+		tracking?: Order["tracking"];
+	};
 	if (!body.status) return json({ error: "status required" }, 400);
 	// A refunded status should come from a real refund. Only an admin can
 	// set one by hand (for a refund made in the provider's dashboard).
 	if (REFUNDED_STATUSES.has(body.status) && !isAdmin(routeCtx)) {
 		return adminOnly("Only an admin can mark an order refunded.");
 	}
-	const order = await storeOf<Order>(ctx, "orders").get(orderId);
-	if (!order) return json({ error: "Order not found" }, 404);
+	const tracking = parseTrackingInput(body);
 	try {
-		assertTransition(order.status, body.status);
+		const { order, previous } = await applyOrderStatusChange(ctx, orderId, body.status, {
+			...(tracking ? { tracking } : {}),
+		});
+		if (previous.status !== "cancelled" && order.status === "cancelled") {
+			await emitOrderCancelled(ctx, order);
+		}
+		if (
+			previous.status !== order.status &&
+			REFUNDED_STATUSES.has(order.status) &&
+			!REFUNDED_STATUSES.has(previous.status)
+		) {
+			await emitOrderRefundedStatus(ctx, order);
+		}
+		return json({ order });
 	} catch (err) {
+		if (err instanceof OrderNotFoundError) {
+			return json({ error: "Order not found" }, 404);
+		}
+		if (err instanceof InvalidOrderTransitionError) {
+			return json({ error: err.message }, 400);
+		}
+		if (err instanceof OrderStockHoldError) {
+			return json({ error: err.message }, 409);
+		}
 		return json({ error: err instanceof Error ? err.message : "Invalid transition" }, 400);
 	}
-
-	let working = order;
-	if (order.status === "on-hold" && body.status === "processing" && order.metadata?.stockOversold) {
-		const items = await loadOrderItems(ctx, orderId);
-		let blocked: "oversold" | "uncertain" | null = null;
-		for (const item of items) {
-			try {
-				await decrementForOrderItem(ctx, item);
-			} catch (err) {
-				blocked = err instanceof OversoldError ? "oversold" : "uncertain";
-				ctx.log.warn("Staff retry could not debit remaining stock", {
-					orderId,
-					orderItemId: item.id,
-					productId: item.productId,
-					error: err instanceof Error ? err.message : String(err),
-				});
-			}
-		}
-		if (blocked === "oversold") {
-			return json({ error: "Stock is still insufficient. Replenish and try again." }, 409);
-		}
-		if (blocked === "uncertain") {
-			return json({ error: "Could not debit remaining stock. Leave the order on hold." }, 409);
-		}
-		const metadata = { ...order.metadata };
-		delete metadata.stockOversold;
-		working = { ...order, metadata };
-		try {
-			await issueGrantsForOrder(ctx, { ...working, status: "processing" }, items);
-		} catch (err) {
-			ctx.log.warn("Download grant issuance failed on stock-hold retry", {
-				orderId,
-				error: err instanceof Error ? err.message : String(err),
-			});
-		}
-	}
-
-	const updated: Order = {
-		...working,
-		status: body.status,
-		updatedAt: new Date().toISOString(),
-		...(body.status === "completed" ? { completedAt: new Date().toISOString() } : {}),
-		...(body.status === "cancelled" ? { cancelledAt: new Date().toISOString() } : {}),
-	};
-	await storeOf<Order>(ctx, "orders").put(orderId, updated);
-
-	const wasPaid =
-		Boolean(order.paidAt) ||
-		order.paymentStatus === "paid" ||
-		order.paymentStatus === "partially-refunded";
-	if (working.status !== "cancelled" && body.status === "cancelled" && wasPaid) {
-		try {
-			const items = await loadOrderItems(ctx, orderId);
-			await restoreOrderItems(ctx, items, "order_cancelled");
-		} catch (err) {
-			ctx.log.warn("Stock restore on cancel skipped", {
-				orderId,
-				error: err instanceof Error ? err.message : String(err),
-			});
-		}
-	}
-
-	// On fulfilment flip, queue a post-purchase review request. Best-effort
-	// and rate-limited inside `sendReviewRequest` via a KV marker, so a
-	// merchant flipping statuses back and forth won't cause duplicate sends.
-	if (working.status !== "completed" && body.status === "completed") {
-		try {
-			const items = await loadOrderItems(ctx, orderId);
-			// Best guess at product permalinks — the host site decides the
-			// actual URL shape. `/product/{slug}` is the starter default;
-			// merchants with a different scheme can override via settings
-			// later (out of scope for phase 15).
-			await sendReviewRequest(ctx, updated, items, (it) =>
-				ctx.url(`/product/${encodeURIComponent(it.productId)}`),
-			);
-		} catch (err) {
-			ctx.log.warn("review-request send skipped", {
-				orderId,
-				error: err instanceof Error ? err.message : String(err),
-			});
-		}
-	}
-
-	return json({ order: updated });
 }
 
-async function loadOrderItems(ctx: PluginContext, orderId: string): Promise<OrderItem[]> {
-	const res = await storeOf<OrderItem>(ctx, "order_items").query({
-		where: { orderId },
-		limit: 200,
-	});
-	return res.items.map((r) => orderItemFromStorage(r.id, r.data as OrderItem));
+function parseTrackingInput(body: {
+	trackingNumber?: string;
+	trackingCarrier?: string;
+	trackingUrl?: string;
+	tracking?: Order["tracking"];
+}): Order["tracking"] | undefined {
+	if (body.tracking && typeof body.tracking === "object") {
+		return {
+			...(typeof body.tracking.carrier === "string" ? { carrier: body.tracking.carrier } : {}),
+			...(typeof body.tracking.trackingNumber === "string"
+				? { trackingNumber: body.tracking.trackingNumber }
+				: {}),
+			...(typeof body.tracking.trackingUrl === "string"
+				? { trackingUrl: body.tracking.trackingUrl }
+				: {}),
+		};
+	}
+	const trackingNumber = typeof body.trackingNumber === "string" ? body.trackingNumber.trim() : "";
+	const carrier = typeof body.trackingCarrier === "string" ? body.trackingCarrier.trim() : "";
+	const trackingUrl = typeof body.trackingUrl === "string" ? body.trackingUrl.trim() : "";
+	if (!trackingNumber && !carrier && !trackingUrl) return undefined;
+	return {
+		...(carrier ? { carrier } : {}),
+		...(trackingNumber ? { trackingNumber } : {}),
+		...(trackingUrl ? { trackingUrl } : {}),
+	};
 }
 
 async function queryCustomers(ctx: PluginContext, req: Request): Promise<Response> {
@@ -2960,6 +2931,9 @@ export const adminApiRoutes = {
 					Object.keys(body).some((k) => STOREFRONT_TEXT_SETTINGS_KEYS.has(k))
 				) {
 					return adminOnly("Only an admin can change storefront text.");
+				}
+				if (!isAdmin(routeCtx) && Object.keys(body).some((k) => EXTENSION_SETTINGS_KEYS.has(k))) {
+					return adminOnly("Only an admin can change the extension secret.");
 				}
 				const currentEnabled = await ctx.kv.get<string[]>("settings:enabledCurrencies");
 				const skinIds =

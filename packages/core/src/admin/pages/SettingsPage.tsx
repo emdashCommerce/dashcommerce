@@ -43,7 +43,8 @@ type Group =
 	| "accounts"
 	| "connect"
 	| "vendors"
-	| "stripe";
+	| "stripe"
+	| "extensions";
 
 interface GroupSpec {
 	id: Group;
@@ -100,6 +101,12 @@ const GROUPS: GroupSpec[] = [
 		title: "New vendors",
 		description: "How sellers join from the Sell with us page.",
 	},
+	{
+		id: "extensions",
+		title: "Extensions",
+		description:
+			"Shared secret for sibling plugins such as print-on-demand. They send it as X-DashCommerce-Extension-Secret. EmDash plugins cannot call each other in-process.",
+	},
 ];
 
 export type SettingsTab =
@@ -113,7 +120,7 @@ export type SettingsTab =
 /** Tabs in order, each holding one or more of the groups above. */
 export const TABS: Array<{ id: SettingsTab; label: string; groups: Group[] }> = [
 	{ id: "general", label: "General", groups: ["store", "accounts"] },
-	{ id: "payments", label: "Payments", groups: ["provider", "stripe"] },
+	{ id: "payments", label: "Payments", groups: ["provider", "stripe", "extensions"] },
 	{ id: "connect", label: "Multi-vendor", groups: ["connect", "vendors"] },
 	{ id: "reviews", label: "Reviews", groups: ["reviews"] },
 	{ id: "downloads", label: "Downloads", groups: ["downloads"] },
@@ -197,6 +204,7 @@ interface SettingsShape {
 	stripePublishableKey: string | null;
 	stripeWebhookSecret: string | null;
 	stripeConnectWebhookSecret: string | null;
+	extensionSecret: string | null;
 	checkoutMode: CheckoutMode | null;
 	paymentProvider: string | null;
 	_secrets: Record<string, SecretMeta>;
@@ -514,6 +522,11 @@ export function SettingsPage() {
 									Only an admin can change vendor payout settings.
 								</Alert>
 							)}
+							{group.id === "extensions" && saved._canManagePayments === false && (
+								<Alert type="info" title="Admins only">
+									Only an admin can change the extension secret.
+								</Alert>
+							)}
 							<GroupBody
 								group={group.id}
 								saved={saved}
@@ -525,7 +538,9 @@ export function SettingsPage() {
 								setField={setField}
 								disabled={
 									saving ||
-									((isPaymentGroup(group.id) || group.id === "connect") &&
+									((isPaymentGroup(group.id) ||
+										group.id === "connect" ||
+										group.id === "extensions") &&
 										saved._canManagePayments === false)
 								}
 							/>
@@ -984,6 +999,55 @@ export function GroupBody({
 					disabled={disabled}
 				/>
 			</FormField>
+		);
+	}
+
+	if (group === "extensions") {
+		const generated = typeof draft.extensionSecret === "string" ? draft.extensionSecret : "";
+		return (
+			<>
+				{generated ? (
+					<FormField
+						label="Extension shared secret"
+						description="Copy this now, then save. It is masked after save. Sibling plugins send it as X-DashCommerce-Extension-Secret."
+						error={errors.extensionSecret}
+					>
+						<Input
+							value={generated}
+							onChange={(e) => {
+								const raw = e.currentTarget.value;
+								setField("extensionSecret", raw === "" ? undefined : raw);
+							}}
+							autoComplete="off"
+							disabled={disabled}
+						/>
+					</FormField>
+				) : (
+					<SecretField
+						keyName="extensionSecret"
+						label="Extension shared secret"
+						description="At least 16 characters. Sibling plugins send this as X-DashCommerce-Extension-Secret (or Authorization: Bearer). Generate one, copy it, then save."
+						saved={saved}
+						draft={draft}
+						errors={errors}
+						setField={setField}
+						disabled={disabled}
+					/>
+				)}
+				<Button
+					variant="secondary"
+					disabled={disabled}
+					onClick={() => {
+						const bytes = new Uint8Array(32);
+						crypto.getRandomValues(bytes);
+						let hex = "";
+						for (const b of bytes) hex += b.toString(16).padStart(2, "0");
+						setField("extensionSecret", hex);
+					}}
+				>
+					Generate a secret
+				</Button>
+			</>
 		);
 	}
 

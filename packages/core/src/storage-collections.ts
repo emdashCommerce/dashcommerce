@@ -18,7 +18,7 @@ type StorageConfig = NonNullable<PluginDescriptor["storage"]>;
 
 export const DASHCOMMERCE_STORAGE: StorageConfig = {
 	orders: {
-		indexes: ["customerId", "status", "paymentStatus", "createdAt", "paidAt"],
+		indexes: ["customerId", "status", "paymentStatus", "createdAt", "paidAt", "updatedAt"],
 		uniqueIndexes: ["stripePaymentIntentId", "orderNumber"],
 	},
 	order_items: {
@@ -152,6 +152,18 @@ export const DASHCOMMERCE_STORAGE: StorageConfig = {
 	stripe_events: {
 		indexes: ["type", "createdAt"],
 		uniqueIndexes: ["stripeEventId"],
+	},
+	/**
+	 * Outbox for authorised extensions (print-on-demand and similar).
+	 *
+	 * Core writes `order.paid`, `order.cancelled` and `order.refunded`
+	 * with a stable `eventId`. A unique index makes a second write for
+	 * the same business event a no-op. Extensions poll
+	 * `GET /extension/events` with a shared-secret header.
+	 */
+	integration_events: {
+		indexes: ["orderId", "type", "createdAt"],
+		uniqueIndexes: ["eventId"],
 	},
 	/**
 	 * Skins uploaded in the admin (Appearance), one row per skin id:

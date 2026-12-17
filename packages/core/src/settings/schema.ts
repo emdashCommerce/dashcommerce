@@ -87,6 +87,7 @@ export const SETTINGS_KEYS = [
 	"allowSkinPreview",
 	"storefrontText",
 	"customerAccountsEnabled",
+	"extensionSecret",
 ] as const;
 
 export type SettingsKey = (typeof SETTINGS_KEYS)[number];
@@ -95,6 +96,7 @@ export const SECRET_SETTINGS_KEYS: ReadonlySet<string> = new Set<string>([
 	"stripeSecretKey",
 	"stripeWebhookSecret",
 	"stripeConnectWebhookSecret",
+	"extensionSecret",
 ]);
 
 /** Sentinel the admin form writes when a secret is left untouched. */
@@ -219,6 +221,12 @@ export function validateSettingsKey(
 				return bad("paymentProvider must be a lowercase id (e.g. stripe, paystack, mock)");
 			}
 			return ok(value);
+		}
+		case "extensionSecret": {
+			if (typeof value !== "string" || value.trim().length < 16) {
+				return bad("extensionSecret must be at least 16 characters");
+			}
+			return ok(value.trim());
 		}
 		case "storefrontSkin": {
 			// The active skin's id; "" (or "default") is the template's own look.
