@@ -72,8 +72,22 @@ export function skinCssHref(id: string, hash: string): string {
 	return `${SKIN_CSS_ROUTE}?id=${encodeURIComponent(id)}&v=${encodeURIComponent(hash)}`;
 }
 
-export function skinColorsHref(id: string, hash: string): string {
-	return `${SKIN_COLORS_ROUTE}?id=${encodeURIComponent(id)}&v=${encodeURIComponent(hash)}`;
+/** Admin font-preview params on `?skin=` (the Customize tab's preview frame). */
+export const SKIN_PREVIEW_HEADING_PARAM = "skin_heading";
+export const SKIN_PREVIEW_BODY_PARAM = "skin_body";
+
+/**
+ * Colour/font override stylesheet. `previewFonts` (already list-checked)
+ * rides on the URL so a previewed font reaches the served CSS.
+ */
+export function skinColorsHref(
+	id: string,
+	hash: string,
+	previewFonts?: { heading?: string; body?: string },
+): string {
+	const base = `${SKIN_COLORS_ROUTE}?id=${encodeURIComponent(id)}&v=${encodeURIComponent(hash)}`;
+	if (!previewFonts) return base;
+	return `${base}&heading=${encodeURIComponent(previewFonts.heading ?? "")}&body=${encodeURIComponent(previewFonts.body ?? "")}`;
 }
 
 /** Google Fonts stylesheet for a manifest `fonts` query, or null when it is absent or invalid. */

@@ -16,11 +16,13 @@
  * `X-Content-Type-Options: nosniff`, never inlined into a page.
  */
 
+import { type BrandFonts, isGoogleFont, parseBrandFonts } from "../astro/brand-fonts";
 import type { PluginContext, RouteContext } from "emdash";
 import {
 	SCHEME_ID_PATTERN,
 	buildSkinColorCss,
 	defaultScheme,
+	emptyColorSelection,
 	parseColorSelection,
 	sanitizeCssColor,
 	sanitizeCssToken,
@@ -110,12 +112,19 @@ async function serveSkinColors(ctx: PluginContext, request: Request): Promise<Re
 	const url = new URL(request.url);
 	const id = url.searchParams.get("id") ?? "";
 	if (!SKIN_ID_PATTERN.test(id)) return notFoundCss();
-	const palette = await getSkinColorFields(ctx, id);
-	if (!palette) {
-		return cssResponse("/* no colour tokens */\n", "public, max-age=60");
-	}
-	const stored = await ctx.kv.get(`settings:${STOREFRONT_SKIN_COLORS_SETTING}`);
-	const selection = parseColorSelection(stored);
+	const palette = (await getSkinColorFields(ctx, id)) ?? { colors: [], schemes: [] };
+	const stored = parseColorSelection(await ctx.kv.get(`settings:${STOREFRONT_SKIN_COLORS_SETTING}`));
+	// The Customize tab's preview frame passes unsaved fonts; listed names only.
+	const previewing = url.searchParams.has("heading") || url.searchParams.has("body");
+	const selection = previewing
+		? {
+				...(stored?.skinId === id ? stored : emptyColorSelection(id)),
+				fonts: parseBrandFonts({
+					heading: url.searchParams.get("heading"),
+					body: url.searchParams.get("body"),
+				}),
+			}
+		: stored;
 	const css = buildSkinColorCss(id, palette.colors, palette.schemes, selection);
 	const hash = await skinColorCssHash(css);
 	const v = url.searchParams.get("v");
@@ -366,6 +375,7 @@ export const skinsRoutes = {
 				skinId?: unknown;
 				schemeId?: unknown;
 				overrides?: unknown;
+				fonts?: unknown;
 				activate?: unknown;
 			};
 			if (body.skinId === "" || body.skinId === null) {
@@ -379,10 +389,8 @@ export const skinsRoutes = {
 			if (!(await skinExists(ctx, body.skinId))) {
 				return json({ error: `There is no skin "${body.skinId}".` }, 404);
 			}
-			const palette = await getSkinColorFields(ctx, body.skinId);
-			if (!palette) {
-				return json({ error: "This skin has no colour tokens to change." }, 400);
-			}
+			// A skin without colour tokens can still take brand fonts.
+			const palette = (await getSkinColorFields(ctx, body.skinId)) ?? { colors: [], schemes: [] };
 			const schemeId =
 				body.schemeId === undefined || body.schemeId === null || body.schemeId === ""
 					? (defaultScheme(palette.schemes)?.id ?? "")
@@ -423,7 +431,32 @@ export const skinsRoutes = {
 					overrides[token] = color;
 				}
 			}
-			const colors = { skinId: body.skinId, schemeId, overrides };
+			// fonts: undefined keeps what this skin has saved; null or empty clears.
+			let fonts: BrandFonts | undefined;
+			if (body.fonts === undefined) {
+				const stored = parseColorSelection(
+					await ctx.kv.get(`settings:${STOREFRONT_SKIN_COLORS_SETTING}`),
+				);
+				fonts = stored?.skinId === body.skinId ? stored.fonts : undefined;
+			} else if (body.fonts !== null) {
+				if (typeof body.fonts !== "object" || Array.isArray(body.fonts)) {
+					return json({ error: "fonts must be { heading, body }." }, 400);
+				}
+				const picked: BrandFonts = {};
+				for (const slot of ["heading", "body"] as const) {
+					const v = (body.fonts as Record<string, unknown>)[slot];
+					if (v === undefined || v === null || v === "") continue;
+					if (!isGoogleFont(v)) {
+						return json(
+							{ error: `"${String(v).slice(0, 60)}" is not a Google font in the list.` },
+							400,
+						);
+					}
+					picked[slot] = v;
+				}
+				fonts = picked.heading || picked.body ? picked : undefined;
+			}
+			const colors = { skinId: body.skinId, schemeId, overrides, ...(fonts ? { fonts } : {}) };
 			const css = buildSkinColorCss(body.skinId, palette.colors, palette.schemes, colors);
 			await ctx.kv.set(`settings:${STOREFRONT_SKIN_COLORS_SETTING}`, colors);
 			ctx.log.info("Storefront skin colours changed", {
@@ -431,7 +464,7 @@ export const skinsRoutes = {
 				schemeId,
 				overrideCount: Object.keys(overrides).length,
 			});
-			// Activate with these colours: only after every check above passed.
+			// Activate with these changes: only after every check above passed.
 			const activate = body.activate === true;
 			if (activate) {
 				await ctx.kv.set(`settings:${STOREFRONT_SKIN_SETTING}`, body.skinId);

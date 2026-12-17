@@ -343,3 +343,89 @@ describe("skin colours", () => {
 		expect(h.kvStore.get("settings:storefrontSkinColors")).toBeUndefined();
 	});
 });
+
+describe("brand fonts", () => {
+	const fonts = { heading: "Playfair Display", body: "Lato" };
+
+	it("stores listed fonts and serves them in skins/colors", async () => {
+		const h = setup();
+		const res = await h.call("admin/skins/colors", {
+			input: { skinId: "calm", schemeId: "", overrides: {}, fonts },
+			user: ADMIN,
+		});
+		expect(res.status).toBe(200);
+		expect((h.kvStore.get("settings:storefrontSkinColors") as { fonts: unknown }).fonts).toEqual(
+			fonts,
+		);
+		const css = await h.call("skins/colors", {
+			url: "https://shop.example/x/skins/colors?id=calm",
+		});
+		expect(await css.text()).toContain('--font-display:"Playfair Display"');
+	});
+
+	it("refuses an unlisted font and writes nothing", async () => {
+		const h = setup();
+		const res = await h.call("admin/skins/colors", {
+			input: { skinId: "calm", schemeId: "", overrides: {}, fonts: { heading: "Lato;}body{x" } },
+			user: ADMIN,
+		});
+		expect(res.status).toBe(400);
+		expect(((await res.json()) as { error: string }).error).toContain("not a Google font");
+		expect(h.kvStore.get("settings:storefrontSkinColors")).toBeUndefined();
+	});
+
+	it("a save without fonts keeps the saved fonts; fonts: null clears them", async () => {
+		const h = setup();
+		await h.call("admin/skins/colors", {
+			input: { skinId: "calm", schemeId: "", overrides: {}, fonts },
+			user: ADMIN,
+		});
+		await h.call("admin/skins/colors", {
+			input: { skinId: "calm", schemeId: "linen-sage", overrides: {} },
+			user: ADMIN,
+		});
+		const kept = h.kvStore.get("settings:storefrontSkinColors") as { fonts?: { heading?: string } };
+		expect(kept.fonts?.heading).toBe("Playfair Display");
+		await h.call("admin/skins/colors", {
+			input: { skinId: "calm", schemeId: "linen-sage", overrides: {}, fonts: null },
+			user: ADMIN,
+		});
+		expect("fonts" in (h.kvStore.get("settings:storefrontSkinColors") as object)).toBe(false);
+	});
+
+	it("a skin without colour tokens can save fonts but not colours", async () => {
+		const h = setup();
+		const skin = calmCopy("plain");
+		const { colors: _c, schemes: _s, ...manifest } = skin.manifest;
+		const up = await h.call("admin/skins/upload", {
+			input: { manifest: JSON.stringify(manifest), css: skin.css },
+			user: ADMIN,
+		});
+		expect(up.status).toBe(200);
+		const ok = await h.call("admin/skins/colors", {
+			input: { skinId: "plain", fonts: { body: "Lato" } },
+			user: ADMIN,
+		});
+		expect(ok.status).toBe(200);
+		const css = await h.call("skins/colors", {
+			url: "https://shop.example/x/skins/colors?id=plain",
+		});
+		expect(await css.text()).toContain("--font-sans:");
+		const bad = await h.call("admin/skins/colors", {
+			input: { skinId: "plain", overrides: { "--bg": "#ffffff" } },
+			user: ADMIN,
+		});
+		expect(bad.status).toBe(400);
+	});
+
+	it("skins/colors applies listed font params, for the preview frame", async () => {
+		const h = setup();
+		const css = await h.call("skins/colors", {
+			url: "https://shop.example/x/skins/colors?id=calm&heading=Playfair%20Display&body=Nope",
+		});
+		const text = await css.text();
+		expect(text).toContain('--font-display:"Playfair Display"');
+		expect(text).not.toContain("--font-sans");
+		expect(text).not.toContain("Nope");
+	});
+});

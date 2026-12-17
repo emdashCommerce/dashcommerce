@@ -14,12 +14,14 @@
  * clears it.
  */
 
+import { type BrandFonts, brandFontsHref, parseBrandFonts } from "./brand-fonts";
 import type { ShopSettingReader } from "./currency";
 import {
 	type SkinColorSchemeDef,
 	type SkinColorToken,
 	buildSkinColorCss,
 	colorFieldsFrom,
+	emptyColorSelection,
 	parseColorSelection,
 	skinColorCssHash,
 } from "./skin-colors";
@@ -27,7 +29,9 @@ import {
 	ALLOW_SKIN_PREVIEW_SETTING,
 	DEFAULT_SKIN_VALUE,
 	SKIN_ID_PATTERN,
+	SKIN_PREVIEW_BODY_PARAM,
 	SKIN_PREVIEW_COOKIE,
+	SKIN_PREVIEW_HEADING_PARAM,
 	SKIN_PREVIEW_PARAM,
 	STOREFRONT_SKIN_COLORS_SETTING,
 	STOREFRONT_SKIN_SETTING,
@@ -53,6 +57,8 @@ export interface ActiveSkin {
 	cssHref: string;
 	/** Google Fonts stylesheet for the skin's fonts, or null. */
 	fontsHref: string | null;
+	/** Google Fonts stylesheet for the merchant's brand fonts on this skin, or null. */
+	brandFontsHref: string | null;
 	/**
 	 * Scoped colour overrides (`html[data-skin="id"]{--token:…}`), or "" when
 	 * the store uses the skin's default scheme with no overrides.
@@ -205,8 +211,13 @@ export async function getActiveSkin(
 		link: SkinLinkInfo,
 		preview: boolean,
 		selectionRaw: unknown,
+		previewFonts?: BrandFonts,
 	): Promise<ActiveSkin> => {
-		const selection = parseColorSelection(selectionRaw);
+		const stored = parseColorSelection(selectionRaw);
+		// A font preview swaps in the previewed fonts for this render only.
+		const selection = previewFonts
+			? { ...(stored?.skinId === id ? stored : emptyColorSelection(id)), fonts: previewFonts }
+			: stored;
 		const colorCss = buildSkinColorCss(id, link.colors ?? [], link.schemes ?? [], selection);
 		const colorCssHash = await skinColorCssHash(colorCss);
 		return {
@@ -214,9 +225,10 @@ export async function getActiveSkin(
 			colorScheme: link.colorScheme,
 			cssHref: skinCssHref(id, link.hash),
 			fontsHref: skinFontsHref(link.fonts),
+			brandFontsHref: selection?.skinId === id ? brandFontsHref(selection.fonts) : null,
 			colorCss,
 			colorCssHash,
-			colorsHref: colorCss ? skinColorsHref(id, colorCssHash) : null,
+			colorsHref: colorCss ? skinColorsHref(id, colorCssHash, previewFonts) : null,
 			preview,
 		};
 	};
@@ -230,9 +242,21 @@ export async function getActiveSkin(
 			if (requested === DEFAULT_SKIN_VALUE) return null;
 			const link = await resolve(requested);
 			if (link) {
-				if (param !== null && param !== cookie) setPreviewCookie(astro.cookies, requested);
+				const q = astro.url.searchParams;
+				const fontPreview =
+					param !== null && (q.has(SKIN_PREVIEW_HEADING_PARAM) || q.has(SKIN_PREVIEW_BODY_PARAM));
+				// The preview frame must not change which skin the admin browses with.
+				if (!fontPreview && param !== null && param !== cookie) {
+					setPreviewCookie(astro.cookies, requested);
+				}
 				const selection = await readSetting(STOREFRONT_SKIN_COLORS_SETTING);
-				return toActive(requested, link, true, selection);
+				const previewFonts = fontPreview
+					? (parseBrandFonts({
+							heading: q.get(SKIN_PREVIEW_HEADING_PARAM),
+							body: q.get(SKIN_PREVIEW_BODY_PARAM),
+						}) ?? {})
+					: undefined;
+				return toActive(requested, link, true, selection, previewFonts);
 			}
 			// Unknown id: drop a stale cookie and fall back to the store's skin.
 			if (param === null) clearPreviewCookie(astro.cookies);
