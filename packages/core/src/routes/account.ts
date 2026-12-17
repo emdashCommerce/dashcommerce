@@ -46,6 +46,8 @@ const EMAIL_COOLDOWN_MS = 60_000;
 const IP_LIMIT_PER_HOUR = 10;
 /** Shared by every request the host gives no IP for. */
 const NO_IP_LIMIT_PER_HOUR = 30;
+/** Stops the store being used to mail strangers in bulk. A flood can fill it; existing sessions still work. */
+const STORE_LIMIT_PER_HOUR = 1000;
 
 export function json(body: unknown, status = 200): Response {
 	return new Response(JSON.stringify(body), {
@@ -134,6 +136,12 @@ async function handleSignInLink(routeCtx: RouteContext, _ctx?: PluginContext): P
 			: new Date(now).toISOString();
 	});
 	if (!cooledDown) return sent;
+	if (!(await reserve(ctx, `state:signInAll:${hour}`, countUpTo(STORE_LIMIT_PER_HOUR)))) {
+		ctx.log.warn("Sign-in links refused: the store sent its hourly maximum", {
+			limit: STORE_LIMIT_PER_HOUR,
+		});
+		return sent;
+	}
 
 	const token = newToken();
 	await ctx.kv.set(`state:signIn:${await hashToken(token)}`, {
