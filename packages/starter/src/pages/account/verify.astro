@@ -5,6 +5,8 @@ import {
 	ACCOUNT_COOKIE,
 	accountCookieOptions,
 	accountsEnabledForPage,
+	isOwnOriginPost,
+	storeOrigin,
 	verifySignIn,
 } from "@dashcommerce/core/astro";
 import AccountIsland from "@dashcommerce/core/astro/islands/AccountIsland";
@@ -17,12 +19,14 @@ if (SANDBOXED || !(await accountsEnabledForPage())) return new Response("Not fou
 let token = Astro.url.searchParams.get("token") ?? "";
 let failure: string | null = null;
 if (Astro.request.method === "POST") {
+	const origin = await storeOrigin(Astro.locals, Astro.site, Astro.url);
+	// A form posted from another site could sign this browser in to someone else's account.
+	if (!isOwnOriginPost(Astro.request, origin)) return new Response("Forbidden", { status: 403 });
 	const form = await Astro.request.formData();
 	token = String(form.get("token") ?? "");
-	const origin = (Astro.site ?? Astro.url).origin;
 	const result = await verifySignIn(origin, token);
 	if (result.ok) {
-		Astro.cookies.set(ACCOUNT_COOKIE, result.sessionToken, accountCookieOptions(Astro.url, result.expiresAt));
+		Astro.cookies.set(ACCOUNT_COOKIE, result.sessionToken, accountCookieOptions(origin, result.expiresAt));
 		return Astro.redirect("/account", 303);
 	}
 	failure = result.message;

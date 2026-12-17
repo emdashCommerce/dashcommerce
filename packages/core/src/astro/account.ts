@@ -38,12 +38,43 @@ export interface AccountAddress {
 	phone?: string;
 }
 
-export function accountCookieOptions(url: URL, expiresAt: string) {
+/**
+ * The store's public origin: EmDash's configured site URL read at run time,
+ * else the build-time `site`, else the request. Behind a proxy the request
+ * URL is the internal address, and a build-once image has a placeholder
+ * `site`, so neither is used while a configured one exists.
+ */
+export async function storeOrigin(
+	locals: unknown,
+	site: URL | undefined,
+	url: URL,
+): Promise<string> {
+	try {
+		const mod = (await import("emdash/plugin-utils")) as {
+			getConfiguredSiteOrigin?: (l: unknown) => string | undefined;
+		};
+		const configured = mod.getConfiguredSiteOrigin?.(locals);
+		if (configured) return new URL(configured).origin;
+	} catch {
+		// Older EmDash without plugin-utils: fall through.
+	}
+	return (site ?? url).origin;
+}
+
+/**
+ * EmDash turns off Astro's own form-origin check, so the sign-in and
+ * sign-out pages check it: only a form posted from this store counts.
+ */
+export function isOwnOriginPost(request: Request, origin: string): boolean {
+	return request.headers.get("origin") === origin;
+}
+
+export function accountCookieOptions(origin: string, expiresAt: string) {
 	return {
 		httpOnly: true as const,
 		sameSite: "lax" as const,
 		path: "/" as const,
-		secure: url.protocol === "https:",
+		secure: new URL(origin).protocol === "https:",
 		expires: new Date(expiresAt),
 	};
 }
@@ -74,7 +105,10 @@ export async function verifySignIn(
 		if (res.ok && body.sessionToken && body.expiresAt) {
 			return { ok: true, sessionToken: body.sessionToken, expiresAt: body.expiresAt };
 		}
-		return { ok: false, message: body.error ?? fallback };
+		// The plugin's own wording only for a used-up link; anything else
+		// (setting off, origin refused) gets the plain retry message.
+		if (res.status === 400) return { ok: false, message: body.error ?? fallback };
+		return { ok: false, message: "We couldn't sign you in just now. Please try again." };
 	} catch {
 		return { ok: false, message: "We couldn't sign you in just now. Please try again." };
 	}

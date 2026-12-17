@@ -1,7 +1,7 @@
 ---
 import Shop from "../../layouts/Shop.astro";
 import { SANDBOXED } from "../../lib/edition";
-import { ACCOUNT_COOKIE, accountsEnabledForPage, fetchAccountMe } from "@dashcommerce/core/astro";
+import { ACCOUNT_COOKIE, accountsEnabledForPage, fetchAccountMe, storeOrigin } from "@dashcommerce/core/astro";
 import AccountIsland from "@dashcommerce/core/astro/islands/AccountIsland";
 
 // Core-only feature: not available in the sandboxed edition.
@@ -11,7 +11,10 @@ if (SANDBOXED) return new Response("Not found", { status: 404 });
 // sign-in form). Off, it stays the email-gated explainer below.
 const accounts = await accountsEnabledForPage();
 const me = accounts
-	? await fetchAccountMe((Astro.site ?? Astro.url).origin, Astro.cookies.get(ACCOUNT_COOKIE)?.value)
+	? await fetchAccountMe(
+			await storeOrigin(Astro.locals, Astro.site, Astro.url),
+			Astro.cookies.get(ACCOUNT_COOKIE)?.value,
+		)
 	: null;
 ---
 <Shop title="Account">

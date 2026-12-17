@@ -128,6 +128,47 @@ function useList<T>(route: string) {
 	return { items, error };
 }
 
+export interface OrderItemRow {
+	name: string;
+	quantity: number;
+	total: Money;
+}
+
+export function OrderItems({ items }: { items: OrderItemRow[] }) {
+	return (
+		<ul className="acc-list">
+			{items.map((it, i) => (
+				<li key={`${it.name}-${i}`}>
+					{it.name} × {it.quantity} · {formatMoney(it.total)}
+				</li>
+			))}
+		</ul>
+	);
+}
+
+function OrderLine({ order }: { order: OrderRow }) {
+	const [items, setItems] = useState<OrderItemRow[] | null>(null);
+	const [open, setOpen] = useState(false);
+	function toggle() {
+		setOpen((o) => !o);
+		if (!items) {
+			api<{ items: OrderItemRow[] }>(`account/order?id=${encodeURIComponent(order.id)}`)
+				.then((r) => setItems(r.items))
+				.catch(() => setItems([]));
+		}
+	}
+	return (
+		<li>
+			<strong>{order.orderNumber}</strong> · {day(order.createdAt)} · {order.status} ·{" "}
+			{formatMoney(order.total)}
+			<button type="button" className="acc-link" aria-expanded={open} onClick={toggle}>
+				{open ? "Hide" : "Details"}
+			</button>
+			{open && (items ? <OrderItems items={items} /> : <p>Loading…</p>)}
+		</li>
+	);
+}
+
 function Orders() {
 	const [items, setItems] = useState<OrderRow[] | null>(null);
 	const [cursor, setCursor] = useState<string | null>(null);
@@ -152,10 +193,7 @@ function Orders() {
 			{items && items.length > 0 && (
 				<ul className="acc-list">
 					{items.map((o) => (
-						<li key={o.id}>
-							<strong>{o.orderNumber}</strong> · {day(o.createdAt)} · {o.status} ·{" "}
-							{formatMoney(o.total)}
-						</li>
+						<OrderLine key={o.id} order={o} />
 					))}
 				</ul>
 			)}
@@ -228,17 +266,27 @@ function Addresses({ me }: { me: AccountMe }) {
 	const [addresses, setAddresses] = useState<AccountAddress[]>(me.addresses);
 	const [defaultId, setDefaultId] = useState(me.defaultShippingAddressId);
 	const [draft, setDraft] = useState(EMPTY_ADDRESS);
+	/** The address being edited, or null when the form adds a new one. */
+	const [editing, setEditing] = useState<string | null>(null);
 	const [status, setStatus] = useState<string | null>(null);
+	function edit(a: AccountAddress) {
+		setEditing(a.id);
+		setDraft({ ...EMPTY_ADDRESS, ...a, line2: a.line2 ?? "" });
+	}
 	async function add(e: FormEvent) {
 		e.preventDefault();
 		try {
 			const makeDefault = addresses.length === 0;
 			const r = await api<{ address: AccountAddress }>("account/addresses", {
+				...(editing ? { id: editing } : {}),
 				address: draft,
 				makeDefault,
 			});
-			setAddresses((a) => [...a, r.address]);
+			setAddresses((list) =>
+				editing ? list.map((x) => (x.id === editing ? r.address : x)) : [...list, r.address],
+			);
 			if (makeDefault) setDefaultId(r.address.id);
+			setEditing(null);
 			setDraft(EMPTY_ADDRESS);
 			setStatus(null);
 		} catch (err) {
@@ -291,6 +339,9 @@ function Addresses({ me }: { me: AccountMe }) {
 								Make default
 							</button>
 						)}
+						<button type="button" className="acc-link" onClick={() => edit(a)}>
+							Edit
+						</button>
 						<button type="button" className="acc-link" onClick={() => remove(a.id)}>
 							Remove
 						</button>
@@ -324,8 +375,20 @@ function Addresses({ me }: { me: AccountMe }) {
 					</select>
 				</label>
 				<button type="submit" className="acc-cta acc-cta--primary">
-					Save address
+					{editing ? "Save changes" : "Save address"}
 				</button>
+				{editing && (
+					<button
+						type="button"
+						className="acc-link"
+						onClick={() => {
+							setEditing(null);
+							setDraft(EMPTY_ADDRESS);
+						}}
+					>
+						Cancel
+					</button>
+				)}
 				{status && <p className="portal-status is-error">{status}</p>}
 			</form>
 		</section>

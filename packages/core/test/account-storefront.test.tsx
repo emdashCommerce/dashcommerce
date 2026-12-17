@@ -15,12 +15,10 @@ describe("storefront sign-in", () => {
 	});
 
 	it("cookie is Secure on https and not on http", () => {
-		const https = accountCookieOptions(new URL("https://shop.example/account/verify"), future);
+		const https = accountCookieOptions("https://shop.example", future);
 		expect(https).toMatchObject({ httpOnly: true, sameSite: "lax", path: "/", secure: true });
 		expect(https.expires.toISOString()).toBe(future);
-		expect(
-			accountCookieOptions(new URL("http://localhost:4321/account/verify"), future).secure,
-		).toBe(false);
+		expect(accountCookieOptions("http://localhost:4321", future).secure).toBe(false);
 	});
 
 	it("verifySignIn posts the token with the store's Origin and returns the session", async () => {

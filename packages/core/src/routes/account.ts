@@ -44,8 +44,7 @@ import { getPublicSiteUrl } from "../util/site-url";
 
 const EMAIL_COOLDOWN_MS = 60_000;
 const IP_LIMIT_PER_HOUR = 10;
-/** Shared by every request the host gives no IP for. */
-const NO_IP_LIMIT_PER_HOUR = 30;
+let warnedNoIp = false;
 /** Stops the store being used to mail strangers in bulk. A flood can fill it; existing sessions still work. */
 const STORE_LIMIT_PER_HOUR = 1000;
 
@@ -128,11 +127,16 @@ async function handleSignInLink(routeCtx: RouteContext, _ctx?: PluginContext): P
 
 	const hour = new Date().toISOString().slice(0, 13);
 	const ip = routeCtx.requestMeta?.ip;
-	const ipKey = ip ? `state:signInIp:${ip}:${hour}` : `state:signInIp:unknown:${hour}`;
-	if (!(await reserve(ctx, ipKey, countUpTo(ip ? IP_LIMIT_PER_HOUR : NO_IP_LIMIT_PER_HOUR)))) {
-		if (!ip)
-			ctx.log.warn("Sign-in links refused: requests with no client IP share one hourly limit");
-		return sent;
+	if (ip) {
+		if (!(await reserve(ctx, `state:signInIp:${ip}:${hour}`, countUpTo(IP_LIMIT_PER_HOUR))))
+			return sent;
+	} else if (!warnedNoIp) {
+		// Off Cloudflare, EmDash only knows the client IP when told which proxy
+		// header to trust. Without it the per-email cooldown and store cap still apply.
+		warnedNoIp = true;
+		ctx.log.warn(
+			"Sign-in links: no client IP, so the per-IP limit is off. Set EMDASH_TRUSTED_PROXY_HEADERS to your proxy's client-IP header.",
+		);
 	}
 	if (!(await reserve(ctx, `state:signInAll:${hour}`, countUpTo(STORE_LIMIT_PER_HOUR)))) {
 		ctx.log.warn("Sign-in links refused: the store sent its hourly maximum", {
