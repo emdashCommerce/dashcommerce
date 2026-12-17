@@ -60,6 +60,8 @@ const MANIFEST_KEYS = new Set([
 	"swatch",
 	"css",
 	"preview",
+	"colors",
+	"schemes",
 ]);
 
 // Anchored Google Fonts css2 family= query: 1–3 families, no extra parameters.
@@ -75,6 +77,174 @@ export const CSS_FILE_PATTERN = /^[A-Za-z0-9._-]+\.css$/;
 export const ID_PATTERN = /^[a-z][a-z0-9-]{1,39}$/;
 export const VERSION_PATTERN = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
 export const HEX_PATTERN = /^#[0-9a-fA-F]{6}$/;
+export const CSS_TOKEN_PATTERN = /^--[a-z][a-z0-9-]{0,39}$/;
+export const SCHEME_ID_PATTERN = /^[a-z][a-z0-9-]{1,39}$/;
+export const MAX_COLOR_TOKENS = 32;
+export const MAX_COLOR_SCHEMES = 16;
+export const MAX_COLOR_VALUE_LENGTH = 64;
+export const SKIN_COLOR_ROLES = [
+	"brand",
+	"accent",
+	"background",
+	"surface",
+	"text",
+	"muted",
+	"border",
+	"button-text",
+];
+
+const SAFE_HEX = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+const SAFE_RGB =
+	/^rgba?\(\s*(?:\d{1,3}%?)\s*(?:[, ]\s*(?:\d{1,3}%?)){2}(?:\s*[,/]\s*(?:0|1|0?\.\d+|\d{1,3}%))?\s*\)$/i;
+const SAFE_HSL =
+	/^hsla?\(\s*-?\d+(?:\.\d+)?(?:deg)?\s*(?:[, ]\s*\d{1,3}%){2}(?:\s*[,/]\s*(?:0|1|0?\.\d+|\d{1,3}%))?\s*\)$/i;
+const BANNED_IN_COLOR = /[<>"'\\]|url\s*\(|var\s*\(|calc\s*\(|expression\s*\(|\/\*|--/i;
+
+export function sanitizeCssColor(value) {
+	if (typeof value !== "string") return null;
+	const s = value.trim();
+	if (s.length < 4 || s.length > MAX_COLOR_VALUE_LENGTH) return null;
+	if (BANNED_IN_COLOR.test(s)) return null;
+	if (SAFE_HEX.test(s)) return s.toLowerCase();
+	if (SAFE_RGB.test(s) || SAFE_HSL.test(s)) return s.replace(/\s+/g, " ");
+	return null;
+}
+
+function parseColorTokens(input, errors) {
+	if (input === undefined) return [];
+	if (!Array.isArray(input)) {
+		errors.push("manifest: colors must be an array");
+		return [];
+	}
+	if (input.length > MAX_COLOR_TOKENS) {
+		errors.push(`manifest: colors has more than ${MAX_COLOR_TOKENS} tokens`);
+	}
+	const out = [];
+	const seen = new Set();
+	for (let i = 0; i < input.length && i < MAX_COLOR_TOKENS; i++) {
+		const r = input[i];
+		if (r === null || typeof r !== "object" || Array.isArray(r)) {
+			errors.push(`manifest: colors[${i}] must be an object`);
+			continue;
+		}
+		for (const k of Object.keys(r)) {
+			if (k !== "token" && k !== "label" && k !== "default" && k !== "role") {
+				errors.push(`manifest: colors[${i}] unknown field "${k}"`);
+			}
+		}
+		if (typeof r.token !== "string" || !CSS_TOKEN_PATTERN.test(r.token.trim())) {
+			errors.push(`manifest: colors[${i}] has a bad token`);
+			continue;
+		}
+		const token = r.token.trim();
+		if (seen.has(token)) {
+			errors.push(`manifest: colors token "${token}" is duplicated`);
+			continue;
+		}
+		seen.add(token);
+		if (typeof r.label !== "string" || r.label.trim().length < 1 || r.label.length > 40) {
+			errors.push(`manifest: colors[${i}] label must be 1–40 characters`);
+			continue;
+		}
+		let fallback;
+		if (r.default !== undefined) {
+			const c = sanitizeCssColor(r.default);
+			if (!c) {
+				errors.push(`manifest: colors[${i}] default is not a hex, rgb() or hsl() colour`);
+				continue;
+			}
+			fallback = c;
+		}
+		if (r.role !== undefined && !SKIN_COLOR_ROLES.includes(r.role)) {
+			errors.push(`manifest: colors[${i}] role is not a known colour role`);
+			continue;
+		}
+		out.push({
+			token,
+			label: r.label.trim(),
+			...(fallback ? { default: fallback } : {}),
+			...(r.role ? { role: r.role } : {}),
+		});
+	}
+	return out;
+}
+
+function parseColorSchemes(input, tokenSet, errors) {
+	if (input === undefined) return [];
+	if (!Array.isArray(input)) {
+		errors.push("manifest: schemes must be an array");
+		return [];
+	}
+	if (input.length > MAX_COLOR_SCHEMES) {
+		errors.push(`manifest: schemes has more than ${MAX_COLOR_SCHEMES} entries`);
+	}
+	if (input.length === 0) {
+		errors.push("manifest: schemes must have at least one scheme");
+		return [];
+	}
+	const out = [];
+	const seen = new Set();
+	for (let i = 0; i < input.length && i < MAX_COLOR_SCHEMES; i++) {
+		const r = input[i];
+		if (r === null || typeof r !== "object" || Array.isArray(r)) {
+			errors.push(`manifest: schemes[${i}] must be an object`);
+			continue;
+		}
+		for (const k of Object.keys(r)) {
+			if (k !== "id" && k !== "name" && k !== "values") {
+				errors.push(`manifest: schemes[${i}] unknown field "${k}"`);
+			}
+		}
+		if (typeof r.id !== "string" || !SCHEME_ID_PATTERN.test(r.id)) {
+			errors.push(`manifest: schemes[${i}] has a bad id`);
+			continue;
+		}
+		if (seen.has(r.id)) {
+			errors.push(`manifest: schemes id "${r.id}" is duplicated`);
+			continue;
+		}
+		seen.add(r.id);
+		if (typeof r.name !== "string" || r.name.trim().length < 1 || r.name.length > 40) {
+			errors.push(`manifest: schemes[${i}] name must be 1–40 characters`);
+			continue;
+		}
+		if (r.values === null || typeof r.values !== "object" || Array.isArray(r.values)) {
+			errors.push(`manifest: schemes[${i}] values must be an object`);
+			continue;
+		}
+		const values = {};
+		for (const [k, v] of Object.entries(r.values)) {
+			if (!tokenSet.has(k)) {
+				errors.push(`manifest: schemes[${i}] value "${k}" is not in colors`);
+				continue;
+			}
+			const c = sanitizeCssColor(v);
+			if (!c) {
+				errors.push(`manifest: schemes[${i}] "${k}" is not a hex, rgb() or hsl() colour`);
+				continue;
+			}
+			values[k] = c;
+		}
+		out.push({ id: r.id, name: r.name.trim(), values });
+	}
+	return out;
+}
+
+export function validateManifestColorFields(m) {
+	const errors = [];
+	const hasColors = m.colors !== undefined;
+	const hasSchemes = m.schemes !== undefined;
+	if (!hasColors && !hasSchemes) return errors;
+	const tokens = parseColorTokens(m.colors, errors);
+	if (hasSchemes) {
+		if (!hasColors) {
+			errors.push("manifest: schemes requires colors");
+			return errors;
+		}
+		parseColorSchemes(m.schemes, new Set(tokens.map((t) => t.token)), errors);
+	}
+	return errors;
+}
 
 const BANNED_AT = new Set(["import", "font-face", "namespace", "charset"]);
 const BANNED_FUNCS = new Set(["url", "image-set", "-webkit-image-set"]);
@@ -612,6 +782,7 @@ export function validateManifest(m) {
 			errors.push(`manifest: css must be a file name in the skin directory, got "${m.css}"`);
 		}
 	}
+	errors.push(...validateManifestColorFields(m));
 	return errors;
 }
 

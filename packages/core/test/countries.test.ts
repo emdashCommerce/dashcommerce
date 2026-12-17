@@ -27,6 +27,11 @@ describe("COUNTRY_TABLE", () => {
 		expect(isValidCountryCode("XX")).toBe(false);
 	});
 
+	it("is in name order, so every country list reads A to Z", () => {
+		const names = COUNTRY_TABLE.map((c) => c.name);
+		expect(names).toEqual([...names].sort((x, y) => x.localeCompare(y)));
+	});
+
 	it("is exported from @dashcommerce/core/astro", () => {
 		const index = source("../src/astro/index.ts");
 		expect(index).toContain('export { COUNTRY_TABLE, type CountryInfo } from "./countries"');
@@ -50,7 +55,7 @@ describe("checkout country selects", () => {
 	});
 
 	it("starter embedded checkout builds options from COUNTRY_TABLE", () => {
-		expect(starter).toContain('import { COUNTRY_TABLE } from "@dashcommerce/core/astro"');
+		expect(starter).toMatch(/import \{[^}]*COUNTRY_TABLE[^}]*\} from "@dashcommerce\/core\/astro"/);
 		expect(starter).toContain('id="country"');
 		expect(starter).toContain('id="bCountry"');
 		expect(starter).toContain("<select");

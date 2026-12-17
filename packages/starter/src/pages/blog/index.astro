@@ -9,10 +9,12 @@ import {
 import { Image } from "emdash/ui";
 import Shop from "../../layouts/Shop.astro";
 import { getSiteMeta } from "../../lib/site-meta";
+import { loadStorefrontTextOverrides, t } from "@dashcommerce/core/astro";
 
 export const prerender = false;
 
 const meta = await getSiteMeta();
+const text = await loadStorefrontTextOverrides();
 const { entries: posts } = await getEmDashCollection("posts");
 
 // Sort newest first. `published_date` is an editor override; fall back to the
@@ -107,18 +109,15 @@ const restCards = rest.map(toCard);
 ---
 
 <Shop
-  title="Journal"
-  description="Product stories, buying guides and behind-the-scenes."
+  title={t("blog.heroEyebrow", text)}
+  description={t("blog.metaDescription", text)}
 >
   <!-- ═══════════ BLOG HERO ═══════════ -->
   <section class="blog-hero">
     <div class="container blog-hero-inner">
-      <p class="blog-eyebrow">The Journal</p>
-      <h1 class="blog-title">Notes &amp; stories</h1>
-      <p class="blog-sub">
-        Product stories, buying guides, and the occasional peek inside the
-        workshop. New writing roughly every other week.
-      </p>
+      <p class="blog-eyebrow">{t("blog.heroEyebrow", text)}</p>
+      <h1 class="blog-title">{t("blog.heroTitle", text)}</h1>
+      <p class="blog-sub">{t("blog.heroSub", text)}</p>
     </div>
   </section>
 
@@ -126,8 +125,8 @@ const restCards = rest.map(toCard);
   {categories.length > 0 && (
     <div class="blog-nav-strip">
       <div class="container blog-nav-inner">
-        <span class="blog-nav-label">Filter</span>
-        <a href="/blog" class="blog-chip is-active">All <em>{allSorted.length}</em></a>
+        <span class="blog-nav-label">{t("blog.filter", text)}</span>
+        <a href="/blog" class="blog-chip is-active">{t("blog.all", text)} <em>{allSorted.length}</em></a>
         {categories.filter((c) => c.count > 0).map((c) => (
           <a href={`/blog/category/${c.slug}`} class="blog-chip">
             {c.label} <em>{c.count}</em>
@@ -142,10 +141,10 @@ const restCards = rest.map(toCard);
     {sorted.length === 0 ? (
       <div class="blog-empty">
         <div class="blog-empty-icon" aria-hidden="true">✦</div>
-        <h2>No posts yet</h2>
+        <h2>{t("blog.empty", text)}</h2>
         <p>
-          Write your first post in the admin and it'll appear here.
-          <a href="/_emdash/admin/content/posts/new">Create a post →</a>
+          {t("blog.emptyBody", text)}
+          <a href="/_emdash/admin/content/posts/new">{t("blog.createPost", text)}</a>
         </p>
       </div>
     ) : (
@@ -157,7 +156,7 @@ const restCards = rest.map(toCard);
                 <Image image={featuredCard.cover} alt="" class="blog-featured-cover" loading="eager" />
               )}
               <div class="blog-featured-overlay"></div>
-              <span class="blog-pill">Latest</span>
+              <span class="blog-pill">{t("blog.latest", text)}</span>
             </div>
             <div class="blog-featured-body">
               {featuredCard.categories.length > 0 && (
@@ -172,7 +171,7 @@ const restCards = rest.map(toCard);
               <div class="blog-card-meta">
                 {featuredCard.author && <span>{featuredCard.author}</span>}
                 {featuredCard.date && <span>{featuredCard.date}</span>}
-                {featuredCard.minutes > 0 && <span>{featuredCard.minutes} min read</span>}
+                {featuredCard.minutes > 0 && <span>{t("blog.minRead", text, { minutes: featuredCard.minutes })}</span>}
               </div>
             </div>
           </a>
@@ -180,7 +179,7 @@ const restCards = rest.map(toCard);
 
         {restCards.length > 0 && (
           <div class="blog-grid-hd">
-            <h3>More from the journal</h3>
+            <h3>{t("blog.more", text)}</h3>
           </div>
         )}
 
@@ -192,7 +191,7 @@ const restCards = rest.map(toCard);
                   {c.cover && (
                     <Image image={c.cover} alt="" class="blog-card-cover" loading="lazy" />
                   )}
-                  <div class="blog-card-view">Read →</div>
+                  <div class="blog-card-view">{t("blog.read", text)}</div>
                 </div>
                 <div class="blog-card-body">
                   {c.categories.length > 0 && (
@@ -202,7 +201,7 @@ const restCards = rest.map(toCard);
                   {c.excerpt && <p class="blog-card-excerpt">{c.excerpt}</p>}
                   <div class="blog-card-meta">
                     {c.date && <span>{c.date}</span>}
-                    {c.minutes > 0 && <span>{c.minutes} min read</span>}
+                    {c.minutes > 0 && <span>{t("blog.minRead", text, { minutes: c.minutes })}</span>}
                   </div>
                 </div>
               </a>

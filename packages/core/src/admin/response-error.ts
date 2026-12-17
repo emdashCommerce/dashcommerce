@@ -22,3 +22,15 @@ export async function responseErrorMessage(res: Response, fallback: string): Pro
 	if (typeof message === "string" && message.trim()) return message.trim();
 	return fallback;
 }
+
+/** The error to throw for a failed admin request, carrying the JSON body for per-field errors. */
+export async function responseError(
+	res: Response,
+	fallback: string,
+): Promise<Error & { body?: unknown }> {
+	const body: unknown = await res
+		.clone()
+		.json()
+		.catch(() => undefined);
+	return Object.assign(new Error(await responseErrorMessage(res, fallback)), { body });
+}

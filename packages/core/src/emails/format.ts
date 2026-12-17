@@ -4,6 +4,7 @@
  * engine — composers stay quick to import and easy to tree-shake.
  */
 
+import { t, type StorefrontTextMap } from "../astro/storefront-text";
 import { format as formatMoneyBase, type Money } from "../money";
 import type { Address } from "../types";
 
@@ -24,6 +25,8 @@ export function formatAddress(a: Address): string {
 	return lines.join("\n");
 }
 
-export function greet(firstName?: string): string {
-	return firstName ? `Hi ${firstName},` : "Hi,";
+export function greet(firstName?: string, text?: StorefrontTextMap): string {
+	return firstName
+		? t("email.hiNamed", text, { name: firstName })
+		: t("email.hi", text);
 }

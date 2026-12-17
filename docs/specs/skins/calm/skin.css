@@ -502,7 +502,7 @@ html[data-skin="calm"]
 		.co-submit,
 		.co-pay-btn
 	) {
-	color: var(--accent-on) !important;
+	color: var(--button-text, var(--accent-on)) !important;
 }
 html[data-skin="calm"] .filter-tab.active .filter-count {
 	color: inherit;
@@ -552,6 +552,9 @@ html[data-skin="calm"] {
 	--border-strong: rgba(18, 18, 24, 0.28);
 	--accent: #121218;
 	--accent-on: #ffffff;
+	--button-bg: #121218;
+	--button-text: #ffffff;
+	--focus: #8a5200;
 	--hero-bg: #f3f2ed;
 	--font-display: "Nunito Sans", "Helvetica Neue", Arial, sans-serif;
 	--font-serif: var(--font-display);

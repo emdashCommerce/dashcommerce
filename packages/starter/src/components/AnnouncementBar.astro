@@ -11,15 +11,17 @@
  * `messages` prop so the layout still renders something sensible.
  */
 import { getEmDashCollection } from "emdash";
+import { loadStorefrontTextOverrides, t } from "@dashcommerce/core/astro";
 
 interface Props {
 	messages?: string[];
 }
+const text = await loadStorefrontTextOverrides();
 const {
 	messages: fallbackMessages = [
-		"Shipping options and costs shown at checkout",
-		"30-day returns, no questions asked",
-		"Secure checkout",
+		t("header.announcementFallback1", text),
+		t("header.announcementFallback2", text),
+		t("header.announcementFallback3", text),
 	],
 } = Astro.props;
 
@@ -60,7 +62,7 @@ const all = [...items, ...items];
 ---
 
 {items.length > 0 && (
-	<div class="ann-bar" role="banner" aria-label="Site announcements">
+	<div class="ann-bar" role="banner" aria-label={t("header.announcementsAria", text)}>
 		<div class="ann-track" aria-hidden="true">
 			{all.map((it, i) => (
 				<>

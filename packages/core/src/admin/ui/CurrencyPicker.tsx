@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { usePluginAPI } from "../kit";
+import { selectStyle, usePluginAPI } from "../kit";
 
 export function CurrencyPicker({
 	value,
@@ -27,6 +27,7 @@ export function CurrencyPicker({
 		<select
 			value={value ?? ""}
 			onChange={(e) => onChange(e.target.value || null)}
+			style={selectStyle}
 		>
 			<option value="">All currencies</option>
 			{currencies.map((c) => (

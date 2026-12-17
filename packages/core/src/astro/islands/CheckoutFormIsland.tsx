@@ -22,10 +22,12 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { extractErrorMessage } from "../extract-error-message";
+import { t, type StorefrontTextMap } from "../storefront-text";
 
 export interface CheckoutFormIslandProps {
 	publishableKey: string;
 	returnUrl: string;
+	text?: StorefrontTextMap;
 }
 
 interface IntentResponse {
@@ -60,6 +62,7 @@ async function fetchCartReady(): Promise<boolean> {
 export default function CheckoutFormIsland({
 	publishableKey,
 	returnUrl,
+	text,
 }: CheckoutFormIslandProps) {
 	const [intent, setIntent] = useState<IntentResponse | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -94,13 +97,13 @@ export default function CheckoutFormIsland({
 			if (!res.ok) {
 				// Let the customer retry once they fix whatever's missing.
 				startedRef.current = false;
-				setError(extractErrorMessage(body, "Could not start checkout"));
+				setError(extractErrorMessage(body, t("checkout.couldNotStart", text)));
 				return;
 			}
 			setIntent(body as IntentResponse);
 		} catch (err) {
 			startedRef.current = false;
-			setError(extractErrorMessage(err, "Could not start checkout"));
+			setError(extractErrorMessage(err, t("checkout.couldNotStart", text)));
 		}
 	}, [publishableKey]);
 
@@ -125,9 +128,9 @@ export default function CheckoutFormIsland({
 		};
 	}, [start]);
 
-	if (error) return <div role="alert">Checkout unavailable: {error}</div>;
+	if (error) return <div role="alert">{t("checkout.unavailable", text, { error })}</div>;
 	if (!intent || !stripeModule || !stripePromise) {
-		return <div>Loading checkout…</div>;
+		return <div>{t("checkout.loading", text)}</div>;
 	}
 
 	const { Elements } = stripeModule;
@@ -138,7 +141,7 @@ export default function CheckoutFormIsland({
 			stripe={stripePromise}
 			options={{ clientSecret: intent.clientSecret }}
 		>
-			<InnerForm returnUrl={finalReturnUrl} stripeModule={stripeModule} />
+			<InnerForm returnUrl={finalReturnUrl} stripeModule={stripeModule} text={text} />
 		</Elements>
 	);
 }
@@ -146,9 +149,11 @@ export default function CheckoutFormIsland({
 function InnerForm({
 	returnUrl,
 	stripeModule,
+	text,
 }: {
 	returnUrl: string;
 	stripeModule: typeof import("@stripe/react-stripe-js");
+	text?: StorefrontTextMap;
 }) {
 	const { PaymentElement, useStripe, useElements } = stripeModule;
 	const stripe = useStripe();
@@ -166,7 +171,7 @@ function InnerForm({
 			confirmParams: { return_url: returnUrl },
 		});
 		if (error) {
-			setError(extractErrorMessage(error, "Payment failed"));
+			setError(extractErrorMessage(error, t("checkout.paymentFailed", text)));
 		}
 		setSubmitting(false);
 	}
@@ -179,7 +184,7 @@ function InnerForm({
 				className="dc-checkout-form__submit"
 				disabled={!stripe || submitting}
 			>
-				{submitting ? "Processing…" : "Pay now"}
+				{submitting ? t("checkout.processing", text) : t("checkout.payNow", text)}
 			</button>
 			{error && (
 				<p role="alert" className="dc-checkout-form__error">

@@ -97,7 +97,7 @@
 							"label": "subscription"
 						}
 					],
-					"default": "simple"
+					"defaultValue": "simple"
 				},
 				{
 					"slug": "sku",
@@ -119,7 +119,7 @@
 					"slug": "manage_stock",
 					"label": "Track Inventory",
 					"type": "boolean",
-					"default": true
+					"defaultValue": true
 				},
 				{
 					"slug": "stock_quantity",
@@ -131,7 +131,7 @@
 					"label": "Stock Status",
 					"type": "select",
 					"required": true,
-					"default": "instock",
+					"defaultValue": "instock",
 					"options": [
 						{
 							"value": "instock",
@@ -151,7 +151,7 @@
 					"slug": "backorders",
 					"label": "Allow Backorders",
 					"type": "select",
-					"default": "no",
+					"defaultValue": "no",
 					"options": [
 						{
 							"value": "no",
@@ -183,7 +183,7 @@
 					"slug": "tax_class",
 					"label": "Tax Class",
 					"type": "string",
-					"default": "standard"
+					"defaultValue": "standard"
 				},
 				{
 					"slug": "shipping_class_slug",
@@ -195,19 +195,19 @@
 					"slug": "featured",
 					"label": "Featured",
 					"type": "boolean",
-					"default": false
+					"defaultValue": false
 				},
 				{
 					"slug": "is_downloadable",
 					"label": "Downloadable",
 					"type": "boolean",
-					"default": false
+					"defaultValue": false
 				},
 				{
 					"slug": "is_virtual",
 					"label": "Virtual (no shipping)",
 					"type": "boolean",
-					"default": false
+					"defaultValue": false
 				},
 				{
 					"slug": "downloadable_files",
@@ -237,7 +237,7 @@
 					"slug": "button_text",
 					"label": "Button Text (for external type)",
 					"type": "string",
-					"default": "Buy now"
+					"defaultValue": "Buy now"
 				},
 				{
 					"slug": "vendor_id",
@@ -319,6 +319,72 @@
 						}
 					],
 					"help": "Side by side moves the slide's image or video into a panel next to the text. With no image or video, the panel shows the featured product. Every skin supports both layouts."
+				},
+				{
+					"slug": "panel_style",
+					"label": "Text panel",
+					"type": "select",
+					"required": false,
+					"defaultValue": "card",
+					"options": [
+						{
+							"value": "card",
+							"label": "Card (background behind the copy)"
+						},
+						{
+							"value": "none",
+							"label": "None (no background; shadow over photos)"
+						}
+					],
+					"help": "Card is the default. None removes the panel fill; a text shadow keeps the copy readable over an image or video."
+				},
+				{
+					"slug": "panel_width",
+					"label": "Panel width",
+					"type": "select",
+					"required": false,
+					"defaultValue": "auto",
+					"options": [
+						{
+							"value": "auto",
+							"label": "Auto (up to about 720px, then wrap)"
+						},
+						{
+							"value": "narrow",
+							"label": "Narrow"
+						},
+						{
+							"value": "wide",
+							"label": "Wide"
+						},
+						{
+							"value": "full",
+							"label": "Full width of the slide"
+						}
+					],
+					"help": "Auto grows the panel up to about 720px, then wraps. Narrow, wide and full set a fixed max."
+				},
+				{
+					"slug": "panel_align",
+					"label": "Panel align",
+					"type": "select",
+					"required": false,
+					"defaultValue": "left",
+					"options": [
+						{
+							"value": "left",
+							"label": "Left"
+						},
+						{
+							"value": "center",
+							"label": "Center"
+						},
+						{
+							"value": "right",
+							"label": "Right"
+						}
+					],
+					"help": "Where the text panel sits in the slide."
 				},
 				{
 					"slug": "bg_type",

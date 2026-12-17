@@ -3,7 +3,7 @@
  *
  *   line subtotals → subtotal
  *   subtotal − (coupon discounts) = taxable amount
- *   shipping from chosen method
+ *   shipping from chosen method, plus each vendor's own fee
  *   tax over (items + optionally shipping)
  *   total = subtotal − discounts + shipping + tax
  *
@@ -58,8 +58,17 @@ export function computeDiscountTotal(coupons: AppliedCoupon[], currency: string)
 	);
 }
 
-export function computeShippingTotal(cart: Pick<CartState, "shippingMethod" | "currency">): Money {
-	return cart.shippingMethod?.amount ?? zero(cart.currency);
+/** The platform's chosen method plus each vendor's own fee. */
+export function computeShippingTotal(
+	cart: Pick<CartState, "shippingMethod" | "vendorShipping" | "currency">,
+): Money {
+	return sum(
+		[
+			cart.shippingMethod?.amount ?? zero(cart.currency),
+			...(cart.vendorShipping ?? []).map((fee) => fee.amount),
+		],
+		cart.currency,
+	);
 }
 
 function taxIncludedInGross(gross: Money, rate: number): Money {

@@ -154,7 +154,13 @@ describe("split refunds", () => {
 			});
 			getCol("vendors").set("v1", vendor("v1", "RS_V1"));
 			const cart = ticketCart("sess_without_settlement");
-			if (split) cart.items = cart.items.map((line) => ({ ...line, vendorId: "v1" }));
+			if (split) {
+				cart.items = cart.items.map((line) => ({
+					...line,
+					productId: `${line.productId}:v1`,
+					vendorId: "v1",
+				}));
+			}
 			await ctx.kv.set(`cart:${cart.sessionId}`, cart);
 			const routeCtx = {
 				...ctx,

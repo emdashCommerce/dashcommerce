@@ -1,0 +1,15 @@
+---
+// The buyer's account, or the sign-in form when `me` is null.
+// Wraps AccountIsland.
+
+import type { AccountMe } from "../account";
+import AccountIsland from "../islands/AccountIsland.tsx";
+
+interface Props {
+	me: AccountMe | null;
+	notice?: string;
+}
+
+const { me, notice } = Astro.props;
+---
+<AccountIsland client:load me={me} notice={notice} />

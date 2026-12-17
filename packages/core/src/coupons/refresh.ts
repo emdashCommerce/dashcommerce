@@ -11,6 +11,7 @@ import type { PluginContext } from "emdash";
 import { computeSubtotal } from "../cart/calculate";
 import { zero } from "../money";
 import type { AppliedCoupon, CartState, Coupon } from "../types";
+import { isMarketplace } from "../vendors/readiness";
 import { resolveDiscount, validateCoupon } from "./validate";
 
 type CouponsStore = {
@@ -32,6 +33,7 @@ export function reapplyCoupons(
 	coupons: Coupon[],
 	cart: CartState,
 	productCategories?: Record<string, string[]>,
+	marketplace = false,
 ): AppliedCoupon[] {
 	const subtotal = computeSubtotal(cart.items, cart.currency);
 	const refreshed: AppliedCoupon[] = [];
@@ -46,10 +48,11 @@ export function reapplyCoupons(
 		const validation = validateCoupon(coupon, {
 			cart: working,
 			productCategories,
+			marketplace,
 		});
 		if (!validation.ok) continue;
 		try {
-			const next = resolveDiscount(coupon, working, productCategories);
+			const next = resolveDiscount(coupon, working, productCategories, marketplace);
 			refreshed.push(next);
 			working = { ...working, coupons: [...working.coupons, next] };
 		} catch {
@@ -62,7 +65,8 @@ export function reapplyCoupons(
 /**
  * Load each applied coupon from storage, re-validate, and re-resolve
  * discount amounts. Invalid / expired / no-longer-applicable coupons
- * are dropped.
+ * are dropped. Only the codes are read from the cart: each coupon's owner
+ * and what it takes off each line come from the stored coupon again.
  */
 export async function refreshAppliedCoupons(
 	ctx: PluginContext,
@@ -84,6 +88,6 @@ export async function refreshAppliedCoupons(
 
 	return {
 		...cart,
-		coupons: reapplyCoupons(definitions, cart, productCategories),
+		coupons: reapplyCoupons(definitions, cart, productCategories, await isMarketplace(ctx)),
 	};
 }

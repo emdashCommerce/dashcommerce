@@ -25,7 +25,7 @@ import {
 	useState,
 } from "react";
 import { apiFetch, API_BASE } from "@emdash-cms/admin";
-import { responseErrorMessage } from "./response-error";
+import { responseError } from "./response-error";
 export {
 	confirm,
 	toast,
@@ -36,11 +36,7 @@ export {
 	type ToastApi,
 	type ToastKind,
 } from "./kit-feedback";
-import {
-	CURRENCY_TABLE,
-	getCurrencyInfo,
-	type CurrencyInfo,
-} from "../data/currencies";
+import { CURRENCY_TABLE, getCurrencyInfo, type CurrencyInfo } from "../data/currencies";
 
 export { getCurrencyInfo } from "../data/currencies";
 import { COUNTRY_TABLE, type CountryInfo } from "../data/countries";
@@ -73,15 +69,10 @@ function pluginRoute(path: string): string {
  */
 async function parse<T>(res: Response): Promise<T> {
 	if (!res.ok) {
-		throw new Error(await responseErrorMessage(res, `Request failed with ${res.status}`));
+		throw await responseError(res, `Request failed with ${res.status}`);
 	}
 	const body = (await res.json()) as Record<string, unknown> | null;
-	if (
-		body &&
-		typeof body === "object" &&
-		"data" in body &&
-		body.data !== undefined
-	) {
+	if (body && typeof body === "object" && "data" in body && body.data !== undefined) {
 		return body.data as T;
 	}
 	return body as T;
@@ -93,20 +84,9 @@ export interface PluginAPI {
 		params?: Record<string, unknown>,
 		init?: { signal?: AbortSignal },
 	): Promise<T>;
-	post<T = unknown>(
-		path: string,
-		body?: unknown,
-		init?: { signal?: AbortSignal },
-	): Promise<T>;
-	patch<T = unknown>(
-		path: string,
-		body?: unknown,
-		init?: { signal?: AbortSignal },
-	): Promise<T>;
-	delete<T = unknown>(
-		path: string,
-		init?: { signal?: AbortSignal },
-	): Promise<T>;
+	post<T = unknown>(path: string, body?: unknown, init?: { signal?: AbortSignal }): Promise<T>;
+	patch<T = unknown>(path: string, body?: unknown, init?: { signal?: AbortSignal }): Promise<T>;
+	delete<T = unknown>(path: string, init?: { signal?: AbortSignal }): Promise<T>;
 }
 
 function withQuery(path: string, params?: Record<string, unknown>): string {
@@ -128,15 +108,9 @@ const api: PluginAPI = {
 		init?: { signal?: AbortSignal },
 	): Promise<T> {
 		const url = withQuery(pluginRoute(path), params);
-		return parse<T>(
-			await apiFetch(url, init?.signal ? { signal: init.signal } : undefined),
-		);
+		return parse<T>(await apiFetch(url, init?.signal ? { signal: init.signal } : undefined));
 	},
-	async post<T>(
-		path: string,
-		body?: unknown,
-		init?: { signal?: AbortSignal },
-	): Promise<T> {
+	async post<T>(path: string, body?: unknown, init?: { signal?: AbortSignal }): Promise<T> {
 		return parse<T>(
 			await apiFetch(pluginRoute(path), {
 				method: "POST",
@@ -146,11 +120,7 @@ const api: PluginAPI = {
 			}),
 		);
 	},
-	async patch<T>(
-		path: string,
-		body?: unknown,
-		init?: { signal?: AbortSignal },
-	): Promise<T> {
+	async patch<T>(path: string, body?: unknown, init?: { signal?: AbortSignal }): Promise<T> {
 		return parse<T>(
 			await apiFetch(pluginRoute(path), {
 				method: "PATCH",
@@ -160,10 +130,7 @@ const api: PluginAPI = {
 			}),
 		);
 	},
-	async delete<T>(
-		path: string,
-		init?: { signal?: AbortSignal },
-	): Promise<T> {
+	async delete<T>(path: string, init?: { signal?: AbortSignal }): Promise<T> {
 		return parse<T>(
 			await apiFetch(pluginRoute(path), {
 				method: "DELETE",
@@ -304,6 +271,28 @@ export function Input({ label, style, ...rest }: InputProps) {
 	);
 }
 
+/** Native dropdowns hide the browser arrow and draw this chevron 12px in from the border. */
+const CHEVRON =
+	"url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238b8f98' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E\")";
+
+export const chevronStyle: CSSProperties = {
+	appearance: "none",
+	backgroundImage: CHEVRON,
+	backgroundRepeat: "no-repeat",
+	backgroundPosition: "right 12px center",
+	backgroundSize: "10px 6px",
+};
+
+export const selectStyle: CSSProperties = {
+	border: `1px solid ${T.border}`,
+	borderRadius: 6,
+	padding: "6px 32px 6px 10px",
+	fontSize: "0.95em",
+	backgroundColor: T.inputBg,
+	color: T.inputFg,
+	...chevronStyle,
+};
+
 export interface SelectOption {
 	value: string;
 	label: string;
@@ -318,19 +307,18 @@ export function Select({ label, options, style, children, ...rest }: SelectProps
 	const select = (
 		<select
 			style={{
-				border: `1px solid ${T.border}`,
-				borderRadius: 6,
-				padding: "6px 10px",
-				fontSize: "0.95em",
-				background: T.inputBg,
-				color: T.inputFg,
+				...selectStyle,
 				...style,
 			}}
 			{...rest}
 		>
 			{options
 				? options.map((o) => (
-						<option key={o.value} value={o.value} style={{ background: T.inputBg, color: T.inputFg }}>
+						<option
+							key={o.value}
+							value={o.value}
+							style={{ background: T.inputBg, color: T.inputFg }}
+						>
 							{o.label}
 						</option>
 					))
@@ -409,9 +397,7 @@ export function Table<T>({
 }: TableProps<T>) {
 	if (data.length === 0) {
 		return (
-			<p style={{ color: T.textSubtle, fontStyle: "italic", margin: "1rem 0" }}>
-				{emptyMessage}
-			</p>
+			<p style={{ color: T.textSubtle, fontStyle: "italic", margin: "1rem 0" }}>{emptyMessage}</p>
 		);
 	}
 	return (
@@ -457,10 +443,7 @@ export function Table<T>({
 								}}
 							>
 								{columns.map((c) => (
-									<td
-										key={c.key}
-										style={{ padding: "8px 10px", color: T.text }}
-									>
+									<td key={c.key} style={{ padding: "8px 10px", color: T.text }}>
 										{c.render
 											? c.render(row)
 											: // @ts-expect-error — untyped row[key] access is intentional
@@ -577,20 +560,14 @@ export function FormField({
 			}}
 		>
 			{label && (
-				<label
-					htmlFor={fieldId}
-					style={{ fontSize: "0.85em", color: T.label, fontWeight: 500 }}
-				>
+				<label htmlFor={fieldId} style={{ fontSize: "0.85em", color: T.label, fontWeight: 500 }}>
 					{label}
 					{required && <span style={{ color: T.danger, marginLeft: 4 }}>*</span>}
 				</label>
 			)}
 			{children}
 			{description && !error && (
-				<p
-					id={descId}
-					style={{ fontSize: "0.78em", color: T.textSubtle, margin: "2px 0 0" }}
-				>
+				<p id={descId} style={{ fontSize: "0.78em", color: T.textSubtle, margin: "2px 0 0" }}>
 					{description}
 				</p>
 			)}
@@ -793,10 +770,7 @@ export function Combobox({
 	const [query, setQuery] = useState("");
 	const rootRef = useRef<HTMLDivElement>(null);
 
-	const selected = useMemo(
-		() => options.find((o) => o.value === value) ?? null,
-		[options, value],
-	);
+	const selected = useMemo(() => options.find((o) => o.value === value) ?? null, [options, value]);
 
 	useEffect(() => {
 		if (!open) return;
@@ -840,8 +814,9 @@ export function Combobox({
 					width: "100%",
 					textAlign: "left",
 					border: `1px solid ${border}`,
-					background: disabled ? T.surfaceSunken : T.inputBg,
-					padding: "6px 30px 6px 10px",
+					backgroundColor: disabled ? T.surfaceSunken : T.inputBg,
+					...chevronStyle,
+					padding: "6px 32px 6px 10px",
 					borderRadius: 6,
 					fontSize: "0.95em",
 					cursor: disabled ? "not-allowed" : "pointer",
@@ -852,18 +827,6 @@ export function Combobox({
 				aria-expanded={open}
 			>
 				{selected ? selected.label : placeholder}
-				<span
-					aria-hidden
-					style={{
-						position: "absolute",
-						right: 10,
-						top: "50%",
-						transform: "translateY(-50%)",
-						color: T.textSubtle,
-					}}
-				>
-					▾
-				</span>
 			</button>
 			{open && (
 				<div
@@ -967,8 +930,7 @@ export function Combobox({
 										style={{
 											width: "100%",
 											textAlign: "left",
-											background:
-												opt.value === value ? T.selected : "transparent",
+											background: opt.value === value ? T.selected : "transparent",
 											border: "none",
 											padding: "6px 10px",
 											fontSize: "0.9em",
@@ -982,9 +944,7 @@ export function Combobox({
 									>
 										<span>{opt.label}</span>
 										{opt.hint && (
-											<span style={{ color: T.textSubtle, fontSize: "0.85em" }}>
-												{opt.hint}
-											</span>
+											<span style={{ color: T.textSubtle, fontSize: "0.85em" }}>{opt.hint}</span>
 										)}
 									</button>
 								</li>
@@ -1220,9 +1180,7 @@ export function MultiSelect({
 												{opt.label}
 											</span>
 											{opt.hint && (
-												<span style={{ color: T.textSubtle, fontSize: "0.85em" }}>
-													{opt.hint}
-												</span>
+												<span style={{ color: T.textSubtle, fontSize: "0.85em" }}>{opt.hint}</span>
 											)}
 										</button>
 									</li>
@@ -1268,13 +1226,9 @@ export function MoneyMinor({
 	return <Money value={{ amount, currency }} locale={locale ?? "en-US"} />;
 }
 
-export function currencyOptions(
-	codes?: readonly string[],
-): ComboboxOption[] {
+export function currencyOptions(codes?: readonly string[]): ComboboxOption[] {
 	const list: readonly CurrencyInfo[] = codes
-		? (codes
-				.map((c) => getCurrencyInfo(c))
-				.filter(Boolean) as CurrencyInfo[])
+		? (codes.map((c) => getCurrencyInfo(c)).filter(Boolean) as CurrencyInfo[])
 		: CURRENCY_TABLE;
 	return list.map((c) => ({
 		value: c.code,
@@ -1363,10 +1317,7 @@ export interface DateRangePickerProps {
 
 export function DateRangePicker({ value, onChange, presets = true }: DateRangePickerProps) {
 	const invalid = value.from && value.to && value.from > value.to;
-	const tz =
-		typeof Intl !== "undefined"
-			? Intl.DateTimeFormat().resolvedOptions().timeZone
-			: "UTC";
+	const tz = typeof Intl !== "undefined" ? Intl.DateTimeFormat().resolvedOptions().timeZone : "UTC";
 	return (
 		<div
 			style={{
@@ -1391,13 +1342,13 @@ export function DateRangePicker({ value, onChange, presets = true }: DateRangePi
 				}}
 				aria-label="Start date"
 			/>
-			<span aria-hidden style={{ color: T.text }}>→</span>
+			<span aria-hidden style={{ color: T.text }}>
+				→
+			</span>
 			<input
 				type="date"
 				value={value.to}
-				onChange={(e: ChangeEvent<HTMLInputElement>) =>
-					onChange({ ...value, to: e.target.value })
-				}
+				onChange={(e: ChangeEvent<HTMLInputElement>) => onChange({ ...value, to: e.target.value })}
 				style={{
 					border: `1px solid ${invalid ? T.danger : T.border}`,
 					borderRadius: 6,

@@ -141,6 +141,10 @@ export async function onInstall(
 	await setIfMissing(ctx, "settings:connectEnabled", false);
 	await setIfMissing(ctx, "settings:connectPlatformFeePercent", 10);
 
+	// Storefront copy overrides. Empty object = English defaults from the
+	// registry. Merchants edit keys from the Storefront text admin page.
+	await setIfMissing(ctx, "settings:storefrontText", {});
+
 	// Signing secrets — 32 bytes hex, rotate only if missing.
 	await rotateSecretIfMissing(ctx, "state:downloadSigningSecret");
 	await rotateSecretIfMissing(ctx, "state:subscriptionSigningSecret");

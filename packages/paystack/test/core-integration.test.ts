@@ -293,8 +293,13 @@ function makeContext(
 		},
 		storage,
 		content: {
+			/** `<productId>:<vendorId>` is that product as sold by that vendor. */
 			async get(collection: string, id: string) {
-				return collection === "products" ? (products.get(id) ?? null) : null;
+				if (collection !== "products") return null;
+				const [base, vendorId] = id.split(":");
+				const product = products.get(base ?? id);
+				if (!product || !vendorId) return product ?? null;
+				return { ...product, id, data: { ...product.data, vendor_id: vendorId } };
 			},
 		},
 		http: { fetch: fetchImpl },
@@ -959,8 +964,8 @@ describe("@dashcommerce/paystack multi-vendor through core", () => {
 		};
 		const base = cart.items[0] as Record<string, unknown>;
 		cart.items = [
-			{ ...base, lineId: "l1", vendorId: "v1" },
-			{ ...base, lineId: "l2", vendorId: "v2" },
+			{ ...base, lineId: "l1", productId: `${base.productId}:v1`, vendorId: "v1" },
+			{ ...base, lineId: "l2", productId: `${base.productId}:v2`, vendorId: "v2" },
 			{ ...base, lineId: "l3" },
 		];
 		cart.subtotal = { amount: 450000, currency: "KES" };

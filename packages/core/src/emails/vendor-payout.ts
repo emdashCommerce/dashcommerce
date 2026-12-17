@@ -6,6 +6,7 @@
  */
 
 import type { PluginContext } from "emdash";
+import { loadStorefrontTextOverridesFromKv, t, type StorefrontTextMap } from "../astro/storefront-text";
 import type { Vendor, VendorPayout } from "../types";
 import { formatMoney } from "./format";
 import { escapeHtml, renderHtml } from "./layout";
@@ -16,13 +17,14 @@ export interface ComposeVendorPayoutInput {
 	payout: VendorPayout;
 	siteName: string;
 	dashboardUrl?: string;
+	text?: StorefrontTextMap;
 }
 
 export function composeVendorPayout(
 	input: ComposeVendorPayoutInput,
 ): ComposedEmail {
-	const { vendor, payout, siteName, dashboardUrl } = input;
-	const subject = `Payout sent — ${formatMoney(payout.amount)}`;
+	const { vendor, payout, siteName, dashboardUrl, text } = input;
+	const name = vendor.name || t("email.vendor.there", text);
 
 	const arrival = payout.arrivalDate
 		? new Date(payout.arrivalDate).toLocaleDateString("en-US", {
@@ -32,12 +34,21 @@ export function composeVendorPayout(
 			})
 		: null;
 
-	const text = [
-		`Hi ${vendor.name || "there"},`,
+	const vars = {
+		name,
+		amount: formatMoney(payout.amount),
+		date: arrival ?? "",
+		url: dashboardUrl ?? "",
+		site: siteName,
+	};
+	const subject = t("email.payout.subject", text, vars);
+
+	const textBody = [
+		t("email.vendor.hi", text, vars),
 		"",
-		`A payout of ${formatMoney(payout.amount)} has been sent to your connected bank account.`,
-		arrival ? `Expected arrival: ${arrival}` : "",
-		dashboardUrl ? `Full history: ${dashboardUrl}` : "",
+		t("email.payout.body", text, vars),
+		arrival ? t("email.payout.arrival", text, vars) : "",
+		dashboardUrl ? t("email.payout.history", text, vars) : "",
 		"",
 		`— ${siteName}`,
 	]
@@ -45,19 +56,20 @@ export function composeVendorPayout(
 		.join("\n");
 
 	const body = `
-	<h1>Payout sent</h1>
-	<p>Hi ${escapeHtml(vendor.name || "there")},</p>
-	<p>A payout of <strong>${escapeHtml(formatMoney(payout.amount))}</strong> has been sent to your connected bank account.</p>
-	${arrival ? `<p class="muted">Expected arrival: <strong>${escapeHtml(arrival)}</strong></p>` : ""}
-	${dashboardUrl ? `<p style="margin-top:20px;"><a class="btn" href="${escapeHtml(dashboardUrl)}">Open seller dashboard</a></p>` : ""}`;
+	<h1>${escapeHtml(t("email.payout.heading", text))}</h1>
+	<p>${escapeHtml(t("email.vendor.hi", text, vars))}</p>
+	<p>${escapeHtml(t("email.payout.body", text, vars))}</p>
+	${arrival ? `<p class="muted">${escapeHtml(t("email.payout.arrival", text, vars))}</p>` : ""}
+	${dashboardUrl ? `<p style="margin-top:20px;"><a class="btn" href="${escapeHtml(dashboardUrl)}">${escapeHtml(t("email.vendor.openDashboard", text))}</a></p>` : ""}`;
 
 	return {
 		subject,
-		text,
+		text: textBody,
 		html: renderHtml({
 			siteName,
-			preheader: `Payout ${formatMoney(payout.amount)}`,
+			preheader: t("email.payout.preheader", text, vars),
 			body,
+			footer: escapeHtml(t("email.footer", text, { site: siteName })),
 		}),
 	};
 }
@@ -82,6 +94,7 @@ export async function sendVendorPayout(
 			payout,
 			siteName: ctx.site.name,
 			...(dashboardUrl ? { dashboardUrl } : {}),
+			text: await loadStorefrontTextOverridesFromKv(ctx.kv),
 		});
 		await ctx.email.send({ to: vendor.email, subject, text, html });
 		await ctx.kv.set(SENT_KEY(payout.stripePayoutId), new Date().toISOString());

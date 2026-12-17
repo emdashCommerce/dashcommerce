@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { extractErrorMessage } from "../extract-error-message";
+import { t, type StorefrontTextMap } from "../storefront-text";
 
 /**
  * Slide-in cart drawer used by the storefront header.
@@ -54,11 +55,13 @@ const API = "/_emdash/api/plugins/dashcommerce";
 export interface CartDrawerIslandProps {
 	checkoutHref?: string;
 	cartHref?: string;
+	text?: StorefrontTextMap;
 }
 
 export default function CartDrawerIsland({
 	checkoutHref = "/checkout",
 	cartHref = "/cart",
+	text,
 }: CartDrawerIslandProps) {
 	const [open, setOpen] = useState(false);
 	const [cart, setCart] = useState<CartState | null>(null);
@@ -115,12 +118,12 @@ export default function CartDrawerIsland({
 				error?: unknown;
 			};
 			if (!res.ok) {
-				setError(extractErrorMessage(body, `Update failed (${res.status})`));
+				setError(extractErrorMessage(body, t("cart.updateFailed", text, { status: res.status })));
 				return;
 			}
 			applyCart(body.cart ?? null);
 		} catch (err) {
-			setError(extractErrorMessage(err, "Network error"));
+			setError(extractErrorMessage(err, t("cart.networkError", text)));
 		} finally {
 			setPending(false);
 		}
@@ -139,12 +142,12 @@ export default function CartDrawerIsland({
 				error?: unknown;
 			};
 			if (!res.ok) {
-				setError(extractErrorMessage(body, `Remove failed (${res.status})`));
+				setError(extractErrorMessage(body, t("cart.removeFailed", text, { status: res.status })));
 				return;
 			}
 			applyCart(body.cart ?? null);
 		} catch (err) {
-			setError(extractErrorMessage(err, "Network error"));
+			setError(extractErrorMessage(err, t("cart.networkError", text)));
 		} finally {
 			setPending(false);
 		}
@@ -152,7 +155,7 @@ export default function CartDrawerIsland({
 
 	async function clearCart() {
 		const confirmed = window.confirm(
-			"Remove everything from your cart?",
+			t("cart.clearConfirm", text),
 		);
 		if (!confirmed) return;
 		setPending(true);
@@ -167,12 +170,12 @@ export default function CartDrawerIsland({
 				error?: unknown;
 			};
 			if (!res.ok) {
-				setError(extractErrorMessage(body, `Clear failed (${res.status})`));
+				setError(extractErrorMessage(body, t("cart.clearFailed", text, { status: res.status })));
 				return;
 			}
 			applyCart(body.cart ?? null);
 		} catch (err) {
-			setError(extractErrorMessage(err, "Network error"));
+			setError(extractErrorMessage(err, t("cart.networkError", text)));
 		} finally {
 			setPending(false);
 		}
@@ -186,18 +189,18 @@ export default function CartDrawerIsland({
 				type="button"
 				className="dc-cart-trigger"
 				onClick={() => setOpen(!open)}
-				aria-label="Cart"
+				aria-label={t("header.cart", text)}
 			>
-				Cart {itemCount > 0 && <span>({itemCount})</span>}
+				{t("header.cart", text)} {itemCount > 0 && <span>({itemCount})</span>}
 			</button>
 			{open && (
-				<aside className="dc-cart-drawer" aria-label="Shopping cart">
+				<aside className="dc-cart-drawer" aria-label={t("cart.shoppingCartAria", text)}>
 					<header>
-						<h3>Cart</h3>
+						<h3>{t("cart.title", text)}</h3>
 						<button
 							type="button"
 							onClick={() => setOpen(false)}
-							aria-label="Close"
+							aria-label={t("cart.close", text)}
 						>
 							×
 						</button>
@@ -224,11 +227,11 @@ export default function CartDrawerIsland({
 											<div
 												className="dc-qty-controls"
 												role="group"
-												aria-label={`Quantity of ${it.title}`}
+												aria-label={t("cart.qtyOf", text, { title: it.title })}
 											>
 												<button
 													type="button"
-													aria-label={`Decrease quantity of ${it.title}`}
+													aria-label={t("cart.decreaseQty", text, { title: it.title })}
 													disabled={pending || it.quantity <= 1}
 													onClick={() => updateQuantity(it.lineId, it.quantity - 1)}
 												>
@@ -239,7 +242,7 @@ export default function CartDrawerIsland({
 												</span>
 												<button
 													type="button"
-													aria-label={`Increase quantity of ${it.title}`}
+													aria-label={t("cart.increaseQty", text, { title: it.title })}
 													disabled={pending}
 													onClick={() => updateQuantity(it.lineId, it.quantity + 1)}
 												>
@@ -249,8 +252,8 @@ export default function CartDrawerIsland({
 											<button
 												type="button"
 												className="dc-remove"
-												aria-label={`Remove ${it.title}`}
-												title="Remove"
+												aria-label={t("cart.removeItem", text, { title: it.title })}
+												title={t("cart.remove", text)}
 												disabled={pending}
 												onClick={() => removeLine(it.lineId)}
 											>
@@ -262,37 +265,37 @@ export default function CartDrawerIsland({
 							</ul>
 							<footer>
 								<div className="dc-total-row dc-grand">
-									<strong>Total</strong>
+									<strong>{t("cart.total", text)}</strong>
 									<strong>{formatMoney(cart.total)}</strong>
 								</div>
 								<a className="dc-checkout-button" href={checkoutHref}>
-									Checkout
+									{t("cart.checkout", text)}
 								</a>
 								<div className="dc-cart-secondary">
 									<a href={cartHref} className="dc-view-cart">
-										View cart →
+										{t("cart.viewCart", text)}
 									</a>
 									<button
 										type="button"
 										className="dc-clear-cart"
 										onClick={clearCart}
 										disabled={pending}
-										aria-label="Clear cart"
+										aria-label={t("cart.clear", text)}
 									>
-										Clear cart
+										{t("cart.clear", text)}
 									</button>
 								</div>
 							</footer>
 						</>
 					) : (
 						<div className="dc-cart-drawer-empty">
-							<p>Your cart is empty.</p>
+							<p>{t("cart.empty", text)}</p>
 							<a
 								href="/shop"
 								className="dc-checkout-button"
 								onClick={() => setOpen(false)}
 							>
-								Continue shopping
+								{t("cart.continueShopping", text)}
 							</a>
 						</div>
 					)}

@@ -30,6 +30,7 @@ import {
 	getCurrencyInfo,
 	usePluginAPI,
 } from "../kit";
+import { type CurrencyCode, minorUnitsFactor } from "../../money";
 import { T } from "../theme";
 
 interface PriceEntry {
@@ -219,7 +220,7 @@ function PriceMapEditor({
 			label={field?.label ?? "Prices"}
 			description={
 				field?.help ??
-				"Set an amount for each currency you accept. Amounts are in minor units (e.g. 1999 = $19.99)."
+				"Set a price for each currency you accept, e.g. 19.99."
 			}
 			{...(field?.required ? { required: true } : {})}
 		>
@@ -330,6 +331,16 @@ function PriceMapEditor({
 	);
 }
 
+/** A stored price (minor units, 2499) as the price box shows it (24.99). */
+export function priceToInput(amount: number | undefined, code: string): number | null {
+	return amount === undefined ? null : amount / minorUnitsFactor(code as CurrencyCode);
+}
+
+/** A typed price (24.99) as the field stores it, in minor units (2499). */
+export function inputToPrice(value: number | undefined, code: string): number | undefined {
+	return value === undefined ? undefined : Math.round(value * minorUnitsFactor(code as CurrencyCode));
+}
+
 /** Room for a 9-digit amount plus the currency symbol. */
 export const PRICE_BOX_MIN = "13rem";
 
@@ -362,6 +373,7 @@ function PriceRow({
 }) {
 	const info = getCurrencyInfo(code);
 	const symbol = info?.symbol ?? code;
+	const step = 1 / minorUnitsFactor(code as CurrencyCode);
 	const active = entry !== undefined;
 
 	// Wraps rather than squeezing: in a narrow editor column (or at 360px)
@@ -411,10 +423,10 @@ function PriceRow({
 			</div>
 			<div style={PRICE_BOX}>
 				<NumberInput
-					value={entry?.amount ?? null}
-					onChange={onAmountChange}
+					value={priceToInput(entry?.amount, code)}
+					onChange={(v) => onAmountChange(inputToPrice(v, code))}
 					min={0}
-					step={1}
+					step={step}
 					prefix={symbol}
 					placeholder={active ? "0" : "Not sold in this currency"}
 					aria-label={`${code} price`}
@@ -424,10 +436,10 @@ function PriceRow({
 			{showCompareAt && (
 				<div style={PRICE_BOX}>
 					<NumberInput
-						value={entry?.compareAtAmount ?? null}
-						onChange={onCompareAtChange}
+						value={priceToInput(entry?.compareAtAmount, code)}
+						onChange={(v) => onCompareAtChange(inputToPrice(v, code))}
 						min={0}
-						step={1}
+						step={step}
 						prefix={symbol}
 						placeholder="Compare-at (optional)"
 						aria-label={`${code} compare-at price`}

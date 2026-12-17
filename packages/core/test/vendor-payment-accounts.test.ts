@@ -90,6 +90,7 @@ describe("creating a vendor with a provider account", () => {
 			name: "Acme Widgets",
 			email: "ops@acme.example",
 			platformFeePercent: 5,
+			payoutCountry: "NG",
 			paymentAccount: {
 				providerId: "flw",
 				accountReference: "RS_ABC123",
@@ -179,6 +180,7 @@ describe("patching a vendor's provider account", () => {
 			"admin/vendors/item",
 			"PATCH",
 			{
+				payoutCountry: "NG",
 				paymentAccount: {
 					providerId: "flw",
 					accountReference: "RS_FIRST",
@@ -239,6 +241,7 @@ describe("patching a vendor's provider account", () => {
 			"admin/vendors/item",
 			"PATCH",
 			{
+				payoutCountry: "NG",
 				paymentAccount: {
 					providerId: "flw",
 					accountReference: "RS_ABC123",

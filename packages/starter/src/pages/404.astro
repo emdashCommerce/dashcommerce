@@ -1,0 +1,17 @@
+---
+import NoticePage from "../components/NoticePage.astro";
+
+export const prerender = false;
+---
+
+<NoticePage
+  eyebrow="404"
+  title="Page not found"
+  description="The page you were looking for isn't here."
+>
+  <p>The page you were looking for isn't here. It may have moved, or the link may be wrong.</p>
+  <Fragment slot="actions">
+    <a class="btn-primary" href="/shop">Browse the shop</a>
+    <a class="btn-ghost" href="/">Go to the home page</a>
+  </Fragment>
+</NoticePage>

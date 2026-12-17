@@ -8,16 +8,18 @@
 import Shop from "../../layouts/Shop.astro";
 import CheckoutSuccess from "../../components/CheckoutSuccess.astro";
 import { SANDBOXED } from "../../lib/edition";
+import { loadStorefrontTextOverrides, t } from "@dashcommerce/core/astro";
 
 export const prerender = false;
 
-if (!SANDBOXED) return new Response("Not found", { status: 404 });
+const text = await loadStorefrontTextOverrides();
+if (!SANDBOXED) return new Response(t("blog.notFound", text), { status: 404 });
 ---
 
-<Shop title="Order confirmation" description="Your order status.">
+<Shop title={t("checkout.successTitle", text)} description={t("checkout.successMeta", text)}>
 	<div class="container-narrow success-wrap">
 		<CheckoutSuccess />
-		<p><a href="/shop">Back to shop</a></p>
+		<p><a href="/shop">{t("checkout.backToShop", text)}</a></p>
 	</div>
 </Shop>
 

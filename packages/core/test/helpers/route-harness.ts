@@ -49,6 +49,8 @@ export function makeRouteContext(
 	},
 ) {
 	const kvStore = new Map<string, unknown>(Object.entries(initialKv));
+	const kvRevisions = new Map<string, string>();
+	let kvRevision = 0;
 	const collections = new Map<string, Map<string, Row>>();
 	const getCol = (name: string) => {
 		let col = collections.get(name);
@@ -178,15 +180,33 @@ export function makeRouteContext(
 			},
 			async set(key: string, value: unknown) {
 				kvStore.set(key, value);
+				kvRevisions.set(key, String(++kvRevision));
 			},
 			async delete(key: string) {
 				kvStore.delete(key);
+				kvRevisions.delete(key);
+			},
+			async getVersioned<T>(key: string) {
+				if (!kvStore.has(key)) return null;
+				return { value: kvStore.get(key) as T, revision: kvRevisions.get(key) ?? "initial" };
+			},
+			async compareAndSet(key: string, expected: string | null, value: unknown) {
+				const current = kvStore.has(key) ? (kvRevisions.get(key) ?? "initial") : null;
+				if (current !== expected) return { applied: false };
+				kvStore.set(key, value);
+				kvRevisions.set(key, String(++kvRevision));
+				return { applied: true, revision: kvRevisions.get(key) };
 			},
 		},
 		storage,
 		content: {
+			/** `prod_ticket:<vendorId>` is the ticket as sold by that vendor. */
 			async get(collection: string, id: string) {
-				return collection === "products" ? (products.get(id) ?? null) : null;
+				if (collection !== "products") return null;
+				const [base, vendorId] = id.split(":");
+				const product = products.get(base ?? id);
+				if (!product || !vendorId) return product ?? null;
+				return { ...product, id, data: { ...product.data, vendor_id: vendorId } };
 			},
 		},
 		http: { fetch: fetchImpl },

@@ -22,6 +22,7 @@ export interface StripeAccount {
 	details_submitted?: boolean;
 	charges_enabled?: boolean;
 	payouts_enabled?: boolean;
+	country?: string;
 	metadata?: Record<string, string>;
 }
 
@@ -92,6 +93,33 @@ export async function retrieveAccount(
 		path: `/accounts/${encodeURIComponent(id)}`,
 		client,
 	});
+}
+
+/**
+ * Countries Stripe opens accounts in, from its Country Specs. That is every
+ * country Stripe operates in; it says nothing about which of them this
+ * platform is allowed to pay.
+ */
+export async function listAccountCountries(
+	ctx: PluginContext,
+	client: StripeClientOptions,
+): Promise<string[]> {
+	const countries: string[] = [];
+	let startingAfter: string | undefined;
+	// Stripe lists a few dozen countries; the cap only stops a runaway loop.
+	for (let pages = 0; pages < 10; pages++) {
+		const page = await call<{ data?: Array<{ id: string }>; has_more?: boolean }>(ctx, {
+			method: "GET",
+			path: "/country_specs",
+			params: { limit: 100, ...(startingAfter ? { starting_after: startingAfter } : {}) },
+			client,
+		});
+		const specs = page.data ?? [];
+		for (const spec of specs) countries.push(spec.id.toUpperCase());
+		startingAfter = specs[specs.length - 1]?.id;
+		if (!page.has_more || !startingAfter) break;
+	}
+	return countries;
 }
 
 export interface CreateAccountLinkInput {

@@ -17,11 +17,13 @@
  *   - vendor invite              → vendors/onboarding.ts
  *   - vendor activated           → routes/webhook.ts (account.updated)
  *   - vendor payout              → routes/webhook.ts (payout.paid)
+ *   - vendor settings link       → routes/admin-api.ts (admin/vendors/settings-link)
+ *   - vendor new order           → orders/create.ts (beside the receipt)
+ *   - vendor application received → routes/vendor-apply.ts
+ *   - vendor application approved → vendors/applications.ts (settings link, "approved")
  */
 
-export {
-	composeAbandonedCart,
-} from "./abandoned-cart";
+export { composeAbandonedCart } from "./abandoned-cart";
 export { composeDunning } from "./dunning";
 export type { ComposedEmail } from "./receipt";
 export { composeOrderReceipt, sendOrderReceipt } from "./receipt";
@@ -40,7 +42,11 @@ export {
 	sendVendorActivated,
 	sendVendorInvite,
 } from "./vendor-onboarding";
+export { composeVendorOrder, sendVendorOrders } from "./vendor-order";
 export {
 	composeVendorPayout,
 	sendVendorPayout,
 } from "./vendor-payout";
+export { composeVendorSettingsLink, sendVendorSettingsLink } from "./vendor-settings-link";
+export { composeSignInLink, sendSignInLink } from "./sign-in-link";
+export { composeApplicationReceived, sendApplicationReceived } from "./vendor-application";

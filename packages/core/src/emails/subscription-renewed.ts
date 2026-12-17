@@ -7,6 +7,7 @@
  */
 
 import type { PluginContext } from "emdash";
+import { loadStorefrontTextOverridesFromKv, t, type StorefrontTextMap } from "../astro/storefront-text";
 import type { Customer, Subscription, SubscriptionInvoice } from "../types";
 import { formatMoney, greet } from "./format";
 import { escapeHtml, renderHtml } from "./layout";
@@ -18,12 +19,13 @@ export interface ComposeRenewalInput {
 	invoice: SubscriptionInvoice;
 	siteName: string;
 	portalUrl?: string;
+	text?: StorefrontTextMap;
 }
 
 export function composeSubscriptionRenewed(
 	input: ComposeRenewalInput,
 ): ComposedEmail {
-	const { customer, subscription, invoice, siteName, portalUrl } = input;
+	const { customer, subscription, invoice, siteName, portalUrl, text } = input;
 
 	const nextBillDate = subscription.currentPeriodEnd
 		? new Date(subscription.currentPeriodEnd).toLocaleDateString("en-US", {
@@ -33,14 +35,15 @@ export function composeSubscriptionRenewed(
 			})
 		: null;
 
-	const subject = `Subscription renewed — ${formatMoney(invoice.amount)}`;
+	const vars = { amount: formatMoney(invoice.amount), date: nextBillDate ?? "", site: siteName };
+	const subject = t("email.renewal.subject", text, vars);
 
-	const text = [
-		greet(customer.firstName),
+	const textBody = [
+		greet(customer.firstName, text),
 		"",
-		`Your subscription renewed for ${formatMoney(invoice.amount)}. Thanks for sticking with us.`,
-		nextBillDate ? `Next bill: ${nextBillDate}` : "",
-		portalUrl ? `Manage subscription: ${portalUrl}` : "",
+		t("email.renewal.body", text, vars),
+		nextBillDate ? t("email.renewal.nextBill", text, vars) : "",
+		portalUrl ? `${t("email.renewal.manage", text)}: ${portalUrl}` : "",
 		"",
 		`— ${siteName}`,
 	]
@@ -48,19 +51,20 @@ export function composeSubscriptionRenewed(
 		.join("\n");
 
 	const body = `
-	<h1>Subscription renewed</h1>
-	<p>${escapeHtml(greet(customer.firstName))}</p>
-	<p>Your subscription renewed for <strong>${escapeHtml(formatMoney(invoice.amount))}</strong>. Thanks for sticking with us.</p>
-	${nextBillDate ? `<p class="muted">Next bill: ${escapeHtml(nextBillDate)}</p>` : ""}
-	${portalUrl ? `<p style="margin-top:20px;"><a class="btn" href="${escapeHtml(portalUrl)}">Manage subscription</a></p>` : ""}`;
+	<h1>${escapeHtml(t("email.renewal.heading", text))}</h1>
+	<p>${escapeHtml(greet(customer.firstName, text))}</p>
+	<p>${escapeHtml(t("email.renewal.body", text, vars))}</p>
+	${nextBillDate ? `<p class="muted">${escapeHtml(t("email.renewal.nextBill", text, vars))}</p>` : ""}
+	${portalUrl ? `<p style="margin-top:20px;"><a class="btn" href="${escapeHtml(portalUrl)}">${escapeHtml(t("email.renewal.manage", text))}</a></p>` : ""}`;
 
 	return {
 		subject,
-		text,
+		text: textBody,
 		html: renderHtml({
 			siteName,
-			preheader: `Renewed — ${formatMoney(invoice.amount)}`,
+			preheader: t("email.renewal.preheader", text, vars),
 			body,
+			footer: escapeHtml(t("email.footer", text, { site: siteName })),
 		}),
 	};
 }
@@ -75,7 +79,10 @@ export async function sendSubscriptionRenewed(
 ): Promise<void> {
 	if (!ctx.email) return;
 	try {
-		const { subject, text, html } = composeSubscriptionRenewed(input);
+		const { subject, text, html } = composeSubscriptionRenewed({
+			...input,
+			text: input.text ?? (await loadStorefrontTextOverridesFromKv(ctx.kv)),
+		});
 		await ctx.email.send({ to: input.customer.email, subject, text, html });
 	} catch (err) {
 		ctx.log.warn("Failed to send subscription renewal email", {

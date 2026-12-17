@@ -71,4 +71,14 @@ describe("core storefront source stays inside src/astro", () => {
 		expect(source).toContain('from "../countries"');
 		expect(source).not.toContain("../data/countries");
 	});
+
+	test("islands do not import the server storefront-text loader", async () => {
+		const glob = new Bun.Glob("packages/core/src/astro/islands/*.{ts,tsx}");
+		for await (const file of glob.scan(REPO_ROOT)) {
+			const source = await Bun.file(join(REPO_ROOT, file)).text();
+			expect(source, file).not.toContain("storefront-text-load");
+			expect(source, file).not.toContain('from "emdash"');
+			expect(source, file).not.toContain("import(\"emdash\")");
+		}
+	});
 });

@@ -20,13 +20,17 @@ interface Props {
   locale?: string;
 }
 
+import { t } from "../storefront-text";
+import { loadStorefrontTextOverrides } from "../storefront-text-load";
+
 const { grants, locale } = Astro.props;
 const dtFmt = (iso: string) => new Date(iso).toLocaleString(locale ?? "en-US");
+const text = await loadStorefrontTextOverrides();
 ---
 <section class="dc-downloads">
-  <h2>Your downloads</h2>
+  <h2>{t("downloads.title", text)}</h2>
   {grants.length === 0 ? (
-    <p>No digital items yet.</p>
+    <p>{t("downloads.empty", text)}</p>
   ) : (
     <ul>
       {grants.map((g) => {
@@ -37,14 +41,14 @@ const dtFmt = (iso: string) => new Date(iso).toLocaleString(locale ?? "en-US");
           <li class={disabled ? 'dc-disabled' : ''}>
             <strong>{g.fileName}</strong>
             {disabled ? (
-              <span> · {exhausted ? `Downloaded ${g.usesCount}/${g.maxUses}` : 'Expired'}</span>
+              <span> · {exhausted ? t("downloads.used", text, { used: g.usesCount, max: g.maxUses }) : t("downloads.expired", text)}</span>
             ) : (
               <>
                 {' '}
                 <a href={g.downloadUrl} download>
-                  Download
+                  {t("downloads.download", text)}
                 </a>
-                <span class="dc-meta"> · {g.usesCount}/{g.maxUses} uses · expires {dtFmt(g.expiresAt)}</span>
+                <span class="dc-meta">{t("downloads.meta", text, { used: g.usesCount, max: g.maxUses, expires: dtFmt(g.expiresAt) })}</span>
               </>
             )}
           </li>

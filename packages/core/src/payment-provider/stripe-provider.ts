@@ -16,6 +16,7 @@ import {
 	createCheckoutSession,
 } from "../stripe/checkout-sessions";
 import type { StripeClientOptions } from "../stripe/client";
+import { listAccountCountries } from "../stripe/connect";
 import { type StripePaymentIntent, retrievePaymentIntent } from "../stripe/payment-intents";
 import { createRefund as stripeCreateRefund } from "../stripe/refunds";
 import { verifyStripeSignature } from "../stripe/webhook-verify";
@@ -344,6 +345,10 @@ export const stripePaymentProvider: PaymentProvider = {
 		return unhandled(event.type, event, providerEventId);
 	},
 
+	listPayoutCountries(ctx: PaymentProviderRuntimeContext, credentials: PaymentProviderCredentials) {
+		return listAccountCountries(asPluginContext(ctx), toStripeClient(credentials));
+	},
+
 	async refund(
 		ctx: PaymentProviderRuntimeContext,
 		input: CreateRefundInput,
@@ -363,6 +368,17 @@ export const stripePaymentProvider: PaymentProvider = {
 			throw new Error("Stripe refund requires refundRequestId for idempotency");
 		}
 
+		// A vendor order is a destination charge: the vendor holds the money and
+		// the platform holds only its fee. Unless the refund reverses that
+		// transfer, Stripe takes the whole refund from the platform's balance.
+		// Asking Stripe covers orders placed before this check existed.
+		const pi = await retrievePaymentIntent(
+			asPluginContext(ctx),
+			paymentReference,
+			toStripeClient(credentials),
+		);
+		const paidToVendor = Boolean(pi.transfer_data?.destination);
+
 		const refund = await stripeCreateRefund(
 			asPluginContext(ctx),
 			{
@@ -370,6 +386,8 @@ export const stripePaymentProvider: PaymentProvider = {
 				amount: input.amount,
 				reason: stripeRefundReason(input.reason),
 				...(input.metadata ? { metadata: input.metadata } : {}),
+				...(paidToVendor ? { reverseTransfer: true } : {}),
+				...(paidToVendor && pi.application_fee_amount ? { refundApplicationFee: true } : {}),
 			},
 			toStripeClient(credentials),
 			refundRequestId,

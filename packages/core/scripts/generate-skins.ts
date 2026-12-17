@@ -87,7 +87,8 @@ export const CORE_CLASSES: ReadonlySet<string> = new Set(${JSON.stringify(classe
 export const BUILTIN_SKIN_CSS: Readonly<Record<string, string>> = ${JSON.stringify(css, null, "\t")};
 `;
 
-	const metaFile = `${HEADER("docs/specs/skins")}import type { SkinColorScheme } from "./skin-contract";
+	const metaFile = `${HEADER("docs/specs/skins")}import type { SkinColorSchemeDef, SkinColorToken } from "./skin-colors";
+import type { SkinColorScheme } from "./skin-contract";
 
 export interface BuiltinSkin {
 	manifest: {
@@ -104,6 +105,8 @@ export interface BuiltinSkin {
 		author?: string;
 		license?: string;
 		homepage?: string;
+		colors?: SkinColorToken[];
+		schemes?: SkinColorSchemeDef[];
 	};
 	/** Hash of the served CSS. */
 	hash: string;

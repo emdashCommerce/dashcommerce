@@ -9,6 +9,15 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+	type RuleDraft,
+	adminSellStatus,
+	countriesInOtherRules,
+	draftsToRules,
+	emptyRuleDraft,
+	rulesToDrafts,
+} from "../../astro/vendor-settings";
+import type { Vendor, VendorPaymentAccount, VendorPayout, VendorShippingRule } from "../../types";
+import {
 	Alert,
 	Button,
 	Card,
@@ -17,6 +26,7 @@ import {
 	Input,
 	Loading,
 	Money,
+	MultiSelect,
 	NumberInput,
 	Select,
 	Table,
@@ -25,10 +35,22 @@ import {
 	toast,
 	usePluginAPI,
 } from "../kit";
+import { T } from "../theme";
 import { EmptyState } from "../ui/EmptyState";
 import { StatusBadge } from "../ui/StatusBadge";
-import type { Vendor, VendorPaymentAccount, VendorPayout } from "../../types";
-import { T } from "../theme";
+import { TabBar, TabPanel } from "../ui/Tabs";
+import { VendorApplicationsCard } from "./VendorApplicationsCard";
+
+/** A vendor as `GET admin/vendors` lists them. */
+type VendorRow = Vendor & { sellBlock?: string | null; shipsPhysical?: boolean };
+
+/** What `POST admin/vendors/settings-link` answers, with the vendor it is for. */
+interface SettingsLink {
+	vendorName: string;
+	url: string;
+	expiresAt: string;
+	emailed: boolean;
+}
 
 const STATUS_OPTIONS = [
 	{ value: "", label: "All statuses" },
@@ -58,8 +80,14 @@ const COUNTRY_BY_CURRENCY: Record<string, string> = {
 
 interface SettingsGateState {
 	connectEnabled: boolean;
+	/** A Connected accounts webhook secret is saved, so Stripe tells us when a vendor is ready. */
+	connectWebhookSecretSet: boolean;
 	defaultFeePercent: number;
 	defaultCurrency: string | null;
+	/** The currencies a shipping rule may carry a fee in: the store's enabled ones. */
+	currencies: string[];
+	/** Only an Admin may send a settings link; the server refuses anyone else. */
+	canManagePayments: boolean;
 	/** Registered providers that can split a payment across vendor accounts. */
 	splitsProviders: Array<{
 		id: string;
@@ -73,12 +101,14 @@ interface SettingsGateState {
 
 type PageState = "loading" | "disabled" | "ready" | "error";
 
+type VendorsTab = "vendors" | "applications" | "add";
+
 export function VendorsPage() {
 	const api = usePluginAPI();
 	const [pageState, setPageState] = useState<PageState>("loading");
 	const [loadError, setLoadError] = useState<string | null>(null);
 	const [gate, setGate] = useState<SettingsGateState | null>(null);
-	const [vendors, setVendors] = useState<Vendor[]>([]);
+	const [vendors, setVendors] = useState<VendorRow[]>([]);
 	const [q, setQ] = useState("");
 	const [statusFilter, setStatusFilter] = useState<string>("");
 	const [onboarding, setOnboarding] = useState<{
@@ -88,6 +118,9 @@ export function VendorsPage() {
 		feePercent: number | null;
 	} | null>(null);
 	const [linkUrl, setLinkUrl] = useState<string | null>(null);
+	const [settingsLink, setSettingsLink] = useState<SettingsLink | null>(null);
+	const [tab, setTab] = useState<VendorsTab>("vendors");
+	const [applicationsPending, setApplicationsPending] = useState(0);
 	const [payouts, setPayouts] = useState<Record<string, VendorPayout[]>>({});
 	const [pending, setPending] = useState<Record<string, boolean>>({});
 	const [editing, setEditing] = useState<{
@@ -98,7 +131,7 @@ export function VendorsPage() {
 		const params: Record<string, string> = {};
 		if (statusFilter) params.status = statusFilter;
 		if (q.trim()) params.q = q.trim();
-		const res = await api.get<{ items: Vendor[] }>("admin/vendors", params);
+		const res = await api.get<{ items: VendorRow[] }>("admin/vendors", params);
 		setVendors(res.items ?? []);
 	}, [api, statusFilter, q]);
 
@@ -130,16 +163,25 @@ export function VendorsPage() {
 							? provider.payoutVerificationCountries
 							: null,
 					}));
+				const defaultCurrency =
+					typeof settings.defaultCurrency === "string" ? settings.defaultCurrency : null;
+				const enabledCurrencies = Array.isArray(settings.enabledCurrencies)
+					? settings.enabledCurrencies.filter((c): c is string => typeof c === "string")
+					: [];
+				const secrets = settings._secrets as
+					| Record<string, { isSet?: boolean } | undefined>
+					| undefined;
 				setGate({
 					connectEnabled: enabled,
+					connectWebhookSecretSet: secrets?.stripeConnectWebhookSecret?.isSet === true,
 					defaultFeePercent:
 						typeof settings.connectPlatformFeePercent === "number"
 							? (settings.connectPlatformFeePercent as number)
 							: 0,
-					defaultCurrency:
-						typeof settings.defaultCurrency === "string"
-							? (settings.defaultCurrency as string)
-							: null,
+					defaultCurrency,
+					// The same choice as the server's `storeCurrencies`.
+					currencies: enabledCurrencies.length > 0 ? enabledCurrencies : [defaultCurrency ?? "USD"],
+					canManagePayments: settings._canManagePayments === true,
 					splitsProviders,
 				});
 				if (!enabled && splitsProviders.length === 0) {
@@ -202,22 +244,17 @@ export function VendorsPage() {
 		);
 	}
 
+	const canAdd = Boolean(gate?.connectEnabled || (gate && gate.splitsProviders.length > 0));
+
 	return (
 		<div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-			{gate?.connectEnabled ? (
-				<VendorOnboardingCard
-					gate={gate}
-					api={api}
-					state={onboarding}
-					setState={setOnboarding}
-					onSuccess={async (url) => {
-						setLinkUrl(url);
-						await loadVendors();
-					}}
-				/>
-			) : gate && gate.splitsProviders.length > 0 ? (
-				<ProviderVendorCard gate={gate} api={api} onSuccess={loadVendors} />
-			) : null}
+			{gate?.connectEnabled && (
+				<p style={{ margin: 0, color: T.textMuted, fontSize: "0.9em" }}>
+					{gate.connectWebhookSecretSet
+						? "Vendor status updates automatically from Stripe when a vendor finishes onboarding."
+						: "After a vendor finishes Stripe onboarding, press Refresh on their row to update their status. Add a Connected accounts webhook secret under Settings → Multi-vendor to make this automatic."}
+				</p>
+			)}
 			{linkUrl && (
 				<Card title="Onboarding link">
 					<Alert type="success" title="Send this link to the vendor">
@@ -243,195 +280,315 @@ export function VendorsPage() {
 					</Alert>
 				</Card>
 			)}
-			<Card title="Vendors">
-				<div
-					style={{
-						display: "flex",
-						gap: 8,
-						marginBottom: 12,
-						flexWrap: "wrap",
-					}}
-				>
-					<Input
-						value={q}
-						onChange={(e) => setQ(e.currentTarget.value)}
-						placeholder="Search name, email, or Stripe account…"
-						style={{ flex: "1 1 280px" }}
-					/>
-					<Combobox
-						value={statusFilter || null}
-						onChange={(next) => setStatusFilter(next ?? "")}
-						options={STATUS_OPTIONS.map((o) => ({
-							value: o.value,
-							label: o.label,
-						}))}
-						placeholder="All statuses"
-						allowClear
-					/>
-				</div>
-				{vendors.length === 0 ? (
-					<EmptyState
-						title="No vendors match your filters"
-						description="Try clearing filters or onboarding a new vendor above."
-					/>
-				) : (
-					<Table<Vendor>
-						data={vendors}
-						getRowKey={(v) => v.id}
-						columns={[
-							{
-								key: "name",
-								header: "Vendor",
-								render: (v) => (
-									<div>
-										<div style={{ fontWeight: 500 }}>{v.name}</div>
-										<div style={{ color: T.textMuted, fontSize: "0.85em" }}>
-											{v.email}
+			{settingsLink && (
+				<Card title={`Settings link for ${settingsLink.vendorName}`}>
+					<Alert type="warning" title="Whoever holds this link can change this vendor's settings">
+						The link lets whoever holds it manage this vendor's shipping, coupons and payout setup,
+						without signing in. Sending a new link ends the old one.
+					</Alert>
+					<FormField label="Settings link">
+						<Input readOnly value={settingsLink.url} onFocus={(e) => e.currentTarget.select()} />
+					</FormField>
+					<p style={{ margin: "4px 0", fontSize: "0.9em" }}>
+						Expires {new Date(settingsLink.expiresAt).toLocaleString()}.{" "}
+						{settingsLink.emailed
+							? "It was emailed to the vendor."
+							: "It was not emailed: copy it and send it to the vendor yourself."}
+					</p>
+					<div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+						<Button
+							size="sm"
+							onClick={async () => {
+								try {
+									await navigator.clipboard.writeText(settingsLink.url);
+									toast.success("Copied to clipboard");
+								} catch {
+									toast.warning("Copy failed", "Select and copy manually.");
+								}
+							}}
+						>
+							Copy
+						</Button>
+						<Button size="sm" onClick={() => setSettingsLink(null)}>
+							Hide link
+						</Button>
+					</div>
+				</Card>
+			)}
+			<TabBar
+				idPrefix="dc-vendors"
+				label="Vendors"
+				active={tab}
+				onSelect={setTab}
+				tabs={[
+					{ id: "vendors", label: "Vendors" },
+					{
+						id: "applications",
+						label:
+							applicationsPending > 0 ? `Applications (${applicationsPending})` : "Applications",
+					},
+					...(canAdd ? [{ id: "add" as const, label: "Add a vendor" }] : []),
+				]}
+			/>
+			<TabPanel idPrefix="dc-vendors" id="vendors" active={tab}>
+				<Card title="Vendors">
+					<div
+						style={{
+							display: "flex",
+							gap: 8,
+							marginBottom: 12,
+							flexWrap: "wrap",
+						}}
+					>
+						<Input
+							value={q}
+							onChange={(e) => setQ(e.currentTarget.value)}
+							placeholder="Search name, email, or Stripe account…"
+							style={{ flex: "1 1 280px" }}
+						/>
+						<Combobox
+							value={statusFilter || null}
+							onChange={(next) => setStatusFilter(next ?? "")}
+							options={STATUS_OPTIONS.map((o) => ({
+								value: o.value,
+								label: o.label,
+							}))}
+							placeholder="All statuses"
+							allowClear
+						/>
+					</div>
+					{vendors.length === 0 ? (
+						<EmptyState
+							title="No vendors match your filters"
+							description="Try clearing filters, or add a vendor under Add a vendor."
+						/>
+					) : (
+						<Table<VendorRow>
+							data={vendors}
+							getRowKey={(v) => v.id}
+							columns={[
+								{
+									key: "name",
+									header: "Vendor",
+									render: (v) => (
+										<div>
+											<div style={{ fontWeight: 500 }}>{v.name}</div>
+											<div style={{ color: T.textMuted, fontSize: "0.85em" }}>{v.email}</div>
 										</div>
-									</div>
-								),
-							},
-							{
-								key: "status",
-								header: "Status",
-								render: (v) => <StatusBadge status={v.onboardingStatus} />,
-							},
-							{
-								key: "charges",
-								header: "Charges",
-								render: (v) => (v.chargesEnabled ? "✓" : "—"),
-							},
-							{
-								key: "payouts",
-								header: "Payouts",
-								render: (v) => (v.payoutsEnabled ? "✓" : "—"),
-							},
-							{
-								key: "fee",
-								header: "Fee %",
-								render: (v) => `${v.platformFeePercent}%`,
-							},
-							{
-								key: "actions",
-								header: "",
-								render: (v) => (
-									<div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-										<Button
-											size="sm"
-											onClick={() =>
-												setEditing({
-													vendor: v,
-												})
-											}
-										>
-											Edit
-										</Button>
-										{v.stripeAccountId && (
+									),
+								},
+								{
+									key: "status",
+									header: "Status",
+									render: (v) => <StatusBadge status={v.onboardingStatus} />,
+								},
+								{
+									key: "selling",
+									header: "Selling",
+									render: (v) => adminSellStatus(v.sellBlock, v.shipsPhysical),
+								},
+								{
+									key: "charges",
+									header: "Charges",
+									render: (v) => (v.chargesEnabled ? "✓" : "—"),
+								},
+								{
+									key: "payouts",
+									header: "Payouts",
+									render: (v) => (v.payoutsEnabled ? "✓" : "—"),
+								},
+								{
+									key: "fee",
+									header: "Fee %",
+									render: (v) => `${v.platformFeePercent}%`,
+								},
+								{
+									key: "actions",
+									header: "",
+									render: (v) => (
+										<div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
 											<Button
 												size="sm"
-												disabled={!!pending[`refresh:${v.id}`]}
+												onClick={() =>
+													setEditing({
+														vendor: v,
+													})
+												}
+											>
+												Edit
+											</Button>
+											{v.stripeAccountId && (
+												<Button
+													size="sm"
+													disabled={!!pending[`refresh:${v.id}`]}
+													onClick={async () => {
+														setPending((p) => ({ ...p, [`refresh:${v.id}`]: true }));
+														try {
+															await api.post<{ vendor: Vendor }>(
+																`admin/vendors/refresh?id=${encodeURIComponent(v.id)}`,
+															);
+															toast.success("Refreshed from Stripe");
+															await loadVendors();
+														} catch (err) {
+															toast.error(
+																"Refresh failed",
+																err instanceof Error ? err.message : undefined,
+															);
+														} finally {
+															setPending((p) => {
+																const n = { ...p };
+																delete n[`refresh:${v.id}`];
+																return n;
+															});
+														}
+													}}
+												>
+													{pending[`refresh:${v.id}`] ? "Refreshing…" : "Refresh"}
+												</Button>
+											)}
+											<Button
+												size="sm"
+												disabled={!v.payoutsEnabled || !!pending[`payouts:${v.id}`]}
 												onClick={async () => {
-													setPending((p) => ({ ...p, [`refresh:${v.id}`]: true }));
+													setPending((p) => ({ ...p, [`payouts:${v.id}`]: true }));
 													try {
-														await api.post<{ vendor: Vendor }>(
-															`admin/vendors/refresh?id=${encodeURIComponent(v.id)}`,
+														const res = await api.get<{ items: VendorPayout[] }>(
+															`admin/vendors/payouts?id=${encodeURIComponent(v.id)}&sync=1`,
 														);
-														toast.success("Refreshed from Stripe");
-														await loadVendors();
+														setPayouts((p) => ({ ...p, [v.id]: res.items }));
+														toast.success(
+															"Payouts synced",
+															`${res.items.length} payout${res.items.length === 1 ? "" : "s"}`,
+														);
 													} catch (err) {
 														toast.error(
-															"Refresh failed",
+															"Payout sync failed",
 															err instanceof Error ? err.message : undefined,
 														);
 													} finally {
 														setPending((p) => {
 															const n = { ...p };
-															delete n[`refresh:${v.id}`];
+															delete n[`payouts:${v.id}`];
 															return n;
 														});
 													}
 												}}
 											>
-												{pending[`refresh:${v.id}`] ? "Refreshing…" : "Refresh"}
+												Sync payouts
 											</Button>
-										)}
-										<Button
-											size="sm"
-											disabled={!v.payoutsEnabled || !!pending[`payouts:${v.id}`]}
-											onClick={async () => {
-												setPending((p) => ({ ...p, [`payouts:${v.id}`]: true }));
-												try {
-													const res = await api.get<{ items: VendorPayout[] }>(
-														`admin/vendors/payouts?id=${encodeURIComponent(v.id)}&sync=1`,
-													);
-													setPayouts((p) => ({ ...p, [v.id]: res.items }));
-													toast.success(
-														"Payouts synced",
-														`${res.items.length} payout${res.items.length === 1 ? "" : "s"}`,
-													);
-												} catch (err) {
-													toast.error(
-														"Payout sync failed",
-														err instanceof Error ? err.message : undefined,
-													);
-												} finally {
-													setPending((p) => {
-														const n = { ...p };
-														delete n[`payouts:${v.id}`];
-														return n;
+											<Button
+												size="sm"
+												onClick={async () => {
+													const ok = await confirm({
+														title: "Generate a new onboarding link?",
+														description:
+															"Use this to re-invite the vendor after a rejected or stalled Stripe Connect application.",
+														confirmLabel: "Generate link",
 													});
-												}
-											}}
-										>
-											Sync payouts
-										</Button>
-										<Button
-											size="sm"
-											onClick={async () => {
-												const ok = await confirm({
-													title: "Generate a new onboarding link?",
-													description:
-														"Use this to re-invite the vendor after a rejected or stalled Stripe Connect application.",
-													confirmLabel: "Generate link",
-												});
-												if (!ok) return;
-												try {
-													const res = await api.post<{ url: string }>(
-														"admin/vendors/onboard-link",
-														{
-															vendorId: v.id,
-															email: v.email,
-															name: v.name,
-															refreshUrl: `${window.location.origin}/vendor/refresh`,
-															returnUrl: `${window.location.origin}/vendor/done`,
-														},
-													);
-													setLinkUrl(res.url);
-													toast.success("Onboarding link ready");
-												} catch (err) {
-													toast.error(
-														"Could not generate link",
-														err instanceof Error ? err.message : undefined,
-													);
-												}
-											}}
-										>
-											Relink
-										</Button>
-									</div>
-								),
-							},
-						]}
-					/>
-				)}
-				{Object.entries(payouts).length > 0 && (
-					<div style={{ marginTop: 16 }}>
-						{Object.entries(payouts).map(([vendorId, list]) => (
-							<PayoutList key={vendorId} vendorId={vendorId} payouts={list} />
-						))}
-					</div>
-				)}
-			</Card>
+													if (!ok) return;
+													try {
+														const res = await api.post<{ url: string }>(
+															"admin/vendors/onboard-link",
+															{
+																vendorId: v.id,
+																email: v.email,
+																name: v.name,
+																refreshUrl: `${window.location.origin}/vendor/refresh`,
+																returnUrl: `${window.location.origin}/vendor/done`,
+															},
+														);
+														setLinkUrl(res.url);
+														toast.success("Onboarding link ready");
+													} catch (err) {
+														toast.error(
+															"Could not generate link",
+															err instanceof Error ? err.message : undefined,
+														);
+													}
+												}}
+											>
+												Relink
+											</Button>
+											{gate?.canManagePayments && (
+												<Button
+													size="sm"
+													disabled={!!pending[`settings-link:${v.id}`]}
+													onClick={async () => {
+														const ok = await confirm({
+															title: `Send ${v.name} a new settings link?`,
+															description: `The link lets whoever holds it manage this vendor's shipping, coupons and payout setup for 7 days, without signing in. It is emailed to ${v.email} when the store can send mail. Sending a new link ends any link sent before.`,
+															confirmLabel: "Send link",
+														});
+														if (!ok) return;
+														setPending((p) => ({ ...p, [`settings-link:${v.id}`]: true }));
+														try {
+															const res = await api.post<Omit<SettingsLink, "vendorName">>(
+																"admin/vendors/settings-link",
+																{ vendorId: v.id },
+															);
+															setSettingsLink({ ...res, vendorName: v.name });
+															toast.success(
+																res.emailed ? "Settings link emailed" : "Settings link ready",
+															);
+														} catch (err) {
+															toast.error(
+																"Could not send settings link",
+																err instanceof Error ? err.message : undefined,
+															);
+														} finally {
+															setPending((p) => {
+																const n = { ...p };
+																delete n[`settings-link:${v.id}`];
+																return n;
+															});
+														}
+													}}
+												>
+													{pending[`settings-link:${v.id}`] ? "Sending…" : "Settings link"}
+												</Button>
+											)}
+										</div>
+									),
+								},
+							]}
+						/>
+					)}
+					{Object.entries(payouts).length > 0 && (
+						<div style={{ marginTop: 16 }}>
+							{Object.entries(payouts).map(([vendorId, list]) => (
+								<PayoutList key={vendorId} vendorId={vendorId} payouts={list} />
+							))}
+						</div>
+					)}
+				</Card>
+			</TabPanel>
+			<TabPanel idPrefix="dc-vendors" id="applications" active={tab}>
+				<VendorApplicationsCard
+					onPendingCount={setApplicationsPending}
+					onApproved={async (link) => {
+						setSettingsLink(link);
+						await loadVendors();
+					}}
+				/>
+			</TabPanel>
+			{canAdd && (
+				<TabPanel idPrefix="dc-vendors" id="add" active={tab}>
+					{gate?.connectEnabled ? (
+						<VendorOnboardingCard
+							gate={gate}
+							api={api}
+							state={onboarding}
+							setState={setOnboarding}
+							onSuccess={async (url) => {
+								setLinkUrl(url);
+								await loadVendors();
+							}}
+						/>
+					) : gate && gate.splitsProviders.length > 0 ? (
+						<ProviderVendorCard gate={gate} api={api} onSuccess={loadVendors} />
+					) : null}
+				</TabPanel>
+			)}
 
 			{editing && (
 				<EditVendorModal
@@ -440,6 +597,7 @@ export function VendorsPage() {
 					api={api}
 					defaultFeePercent={gate?.defaultFeePercent ?? 0}
 					defaultCurrency={gate?.defaultCurrency ?? null}
+					currencies={gate?.currencies ?? []}
 					onClose={() => setEditing(null)}
 					onChanged={async () => {
 						setEditing(null);
@@ -455,10 +613,7 @@ export function VendorsPage() {
 							setEditing(null);
 							await loadVendors();
 						} catch (err) {
-							toast.error(
-								"Save failed",
-								err instanceof Error ? err.message : undefined,
-							);
+							toast.error("Save failed", err instanceof Error ? err.message : undefined);
 						}
 					}}
 				/>
@@ -522,10 +677,7 @@ function VendorOnboardingCard({
 			setState(null);
 			await onSuccess(res.url);
 		} catch (err) {
-			toast.error(
-				"Onboarding failed",
-				err instanceof Error ? err.message : undefined,
-			);
+			toast.error("Onboarding failed", err instanceof Error ? err.message : undefined);
 		} finally {
 			setSubmitting(false);
 		}
@@ -575,14 +727,42 @@ function VendorOnboardingCard({
 					disabled={submitting}
 				/>
 			</FormField>
-			<Button
-				variant="primary"
-				onClick={onboard}
-				disabled={!valid || submitting}
-			>
+			<Button variant="primary" onClick={onboard} disabled={!valid || submitting}>
 				{submitting ? "Generating…" : "Generate onboarding link"}
 			</Button>
 		</Card>
+	);
+}
+
+/**
+ * Where a vendor is paid. Asked before a payout account is attached, and the
+ * server checks it against the countries the provider can pay.
+ */
+function PayoutCountryField({
+	value,
+	onChange,
+	disabled,
+}: {
+	value: string;
+	onChange: (next: string) => void;
+	disabled: boolean;
+}) {
+	const countries = useMemo(() => countryOptions(), []);
+	return (
+		<FormField
+			label="Payout country"
+			description="Where this vendor is paid. It cannot change while they have a payout account."
+		>
+			<Select
+				value={value}
+				onChange={(e) => onChange(e.currentTarget.value)}
+				options={[
+					{ value: "", label: "Choose a country" },
+					...countries.map((c) => ({ value: c.value, label: c.label })),
+				]}
+				disabled={disabled}
+			/>
+		</FormField>
 	);
 }
 
@@ -600,6 +780,7 @@ function ProviderVendorCard({
 	const [fee, setFee] = useState<number | null>(gate.defaultFeePercent);
 	const [providerId, setProviderId] = useState(gate.splitsProviders[0]?.id ?? "");
 	const [accountReference, setAccountReference] = useState("");
+	const [payoutCountry, setPayoutCountry] = useState("");
 	const [submitting, setSubmitting] = useState(false);
 
 	const valid =
@@ -609,6 +790,7 @@ function ProviderVendorCard({
 		fee >= 0 &&
 		fee <= 100 &&
 		providerId.length > 0 &&
+		payoutCountry.length === 2 &&
 		accountReference.trim().length >= 4;
 
 	async function add(): Promise<void> {
@@ -619,6 +801,7 @@ function ProviderVendorCard({
 				name: name.trim(),
 				email: email.trim(),
 				platformFeePercent: fee ?? 0,
+				payoutCountry,
 				paymentAccount: {
 					providerId,
 					accountReference: accountReference.trim(),
@@ -673,10 +856,8 @@ function ProviderVendorCard({
 					/>
 				</FormField>
 			)}
-			<FormField
-				label="Payout account"
-				description="The provider's account id for this vendor."
-			>
+			<PayoutCountryField value={payoutCountry} onChange={setPayoutCountry} disabled={submitting} />
+			<FormField label="Payout account" description="The provider's account id for this vendor.">
 				<Input
 					value={accountReference}
 					onChange={(e) => setAccountReference(e.currentTarget.value)}
@@ -728,8 +909,7 @@ function PayoutAccountForm({
 	onChanged: () => Promise<void>;
 }) {
 	const stored = vendor.paymentAccounts?.[provider.id];
-	const initialCountry =
-		COUNTRY_BY_CURRENCY[(defaultCurrency ?? "").toUpperCase()] ?? "NG";
+	const initialCountry = COUNTRY_BY_CURRENCY[(defaultCurrency ?? "").toUpperCase()] ?? "NG";
 	const [country, setCountry] = useState(initialCountry);
 	const [banks, setBanks] = useState<Array<{ code: string; name: string }> | null>(null);
 	const [bankCode, setBankCode] = useState("");
@@ -778,15 +958,13 @@ function PayoutAccountForm({
 		return (
 			<div style={{ marginTop: 12, paddingTop: 12, borderTop: `1px solid ${T.border}` }}>
 				<Alert type="success" title={`${provider.label} payout account`}>
-					{stored.accountName ?? stored.label ?? "Account"} ·{" "}
-					{stored.bankName ?? stored.bankCode}
-					{stored.maskedAccountNumber ? ` ${stored.maskedAccountNumber}` : ""} ·{" "}
-					{stored.status}
+					{stored.accountName ?? stored.label ?? "Account"} · {stored.bankName ?? stored.bankCode}
+					{stored.maskedAccountNumber ? ` ${stored.maskedAccountNumber}` : ""} · {stored.status}
 					{stored.verified === false ? " · unverified" : ""}
 				</Alert>
 				<p style={{ color: T.textMuted, fontSize: "0.9em", marginTop: 0 }}>
-					Removing it here detaches the account from this vendor in DashCommerce. The
-					account at the provider is unchanged.
+					Removing it here detaches the account from this vendor in DashCommerce. The account at the
+					provider is unchanged.
 				</p>
 				<Button
 					size="sm"
@@ -992,9 +1170,7 @@ function PayoutAccountForm({
 					disabled={creating}
 				/>
 			</FormField>
-			<FormField
-				label={splitType === "percentage" ? "Platform fee (%)" : "Flat platform fee"}
-			>
+			<FormField label={splitType === "percentage" ? "Platform fee (%)" : "Flat platform fee"}>
 				<NumberInput
 					value={splitValue}
 					onChange={(v) => setSplitValue(v ?? null)}
@@ -1023,6 +1199,7 @@ function EditVendorModal({
 	api,
 	defaultFeePercent,
 	defaultCurrency,
+	currencies,
 	onClose,
 	onSave,
 	onChanged,
@@ -1039,10 +1216,14 @@ function EditVendorModal({
 	api: ReturnType<typeof usePluginAPI>;
 	defaultFeePercent: number;
 	defaultCurrency: string | null;
+	currencies: string[];
 	onClose: () => void;
 	onSave: (patch: {
 		name?: string;
 		platformFeePercent?: number;
+		payoutCountry?: string;
+		suspended?: boolean;
+		shippingRules?: VendorShippingRule[];
 		paymentAccounts?: Array<{
 			providerId: string;
 			accountReference: string | null;
@@ -1065,11 +1246,25 @@ function EditVendorModal({
 		return out;
 	});
 	const [saving, setSaving] = useState(false);
-	const isValid =
-		name.trim().length > 0 &&
-		typeof fee === "number" &&
-		fee >= 0 &&
-		fee <= 100;
+	const [payoutCountry, setPayoutCountry] = useState("");
+	const [suspended, setSuspended] = useState(initial.suspended === true);
+	const [rules, setRules] = useState<RuleDraft[]>(() =>
+		rulesToDrafts(initial.shippingRules ?? [], currencies),
+	);
+	// Rules are checked and sent only once edited, so a rule this form cannot
+	// show in full (a fee in a currency the store dropped) never blocks
+	// suspending or renaming the vendor.
+	const [rulesEdited, setRulesEdited] = useState(false);
+	const [rulesError, setRulesError] = useState<string | null>(null);
+	const changeRules = (next: (current: RuleDraft[]) => RuleDraft[]) => {
+		setRulesEdited(true);
+		setRulesError(null);
+		setRules(next);
+	};
+	const countries = useMemo(() => countryOptions(), []);
+	const asksPayoutCountry =
+		!initial.payoutCountry && providers.some((provider) => !provider.payoutOnboarding);
+	const isValid = name.trim().length > 0 && typeof fee === "number" && fee >= 0 && fee <= 100;
 
 	function setAccount(providerId: string, patch: Partial<PaymentAccountDraft>): void {
 		setAccounts((current) => ({
@@ -1113,11 +1308,7 @@ function EditVendorModal({
 			>
 				<h2 style={{ margin: "0 0 12px" }}>Edit vendor</h2>
 				<FormField label="Name">
-					<Input
-						value={name}
-						onChange={(e) => setName(e.currentTarget.value)}
-						disabled={saving}
-					/>
+					<Input value={name} onChange={(e) => setName(e.currentTarget.value)} disabled={saving} />
 				</FormField>
 				<FormField
 					label="Platform fee"
@@ -1133,6 +1324,100 @@ function EditVendorModal({
 						disabled={saving}
 					/>
 				</FormField>
+				<FormField
+					label="Selling"
+					description="A suspended vendor's products cannot be added to a cart or checked out."
+				>
+					<Select
+						value={suspended ? "suspended" : "selling"}
+						onChange={(e) => setSuspended(e.currentTarget.value === "suspended")}
+						options={[
+							{ value: "selling", label: "Selling" },
+							{ value: "suspended", label: "Suspended" },
+						]}
+						disabled={saving}
+					/>
+				</FormField>
+				{asksPayoutCountry && (
+					<PayoutCountryField value={payoutCountry} onChange={setPayoutCountry} disabled={saving} />
+				)}
+				<div style={{ marginTop: 12, paddingTop: 12, borderTop: `1px solid ${T.border}` }}>
+					<h3 style={{ margin: "0 0 4px", fontSize: "1em" }}>Shipping rules</h3>
+					<p style={{ fontSize: "0.78em", color: T.textSubtle, margin: "0 0 8px" }}>
+						Where this vendor ships and one fee per order. A country in no rule is not shipped to,
+						and with no rules their physical products cannot be bought. Leave a currency's fee empty
+						where they do not ship in it; enter 0 for free shipping.
+					</p>
+					{rules.length === 0 && (
+						<p style={{ fontSize: "0.9em", color: T.textMuted }}>No shipping rules.</p>
+					)}
+					{rules.map((rule, index) => {
+						const taken = countriesInOtherRules(rules, index);
+						const edit = (patch: Partial<RuleDraft>) =>
+							changeRules((current) =>
+								current.map((r, i) => (i === index ? { ...r, ...patch } : r)),
+							);
+						return (
+							<div
+								// biome-ignore lint/suspicious/noArrayIndexKey: rules have no id of their own
+								key={index}
+								style={{
+									border: `1px solid ${T.border}`,
+									borderRadius: 6,
+									padding: "4px 12px 12px",
+									marginBottom: 8,
+								}}
+							>
+								<FormField label={`Rule ${index + 1}: countries`}>
+									<MultiSelect
+										value={rule.countries}
+										onChange={(next) => edit({ countries: next })}
+										// A country may be in one rule only.
+										options={countries.filter((c) => !taken.has(c.value))}
+										disabled={saving}
+										placeholder="Add country…"
+									/>
+								</FormField>
+								{currencies.map((currency) => (
+									<FormField
+										key={currency}
+										label={`Rule ${index + 1}: fee per order in ${currency}`}
+									>
+										<Input
+											inputMode="decimal"
+											aria-label={`Rule ${index + 1}: fee per order in ${currency}`}
+											value={rule.fees[currency] ?? ""}
+											onChange={(e) =>
+												edit({ fees: { ...rule.fees, [currency]: e.currentTarget.value } })
+											}
+											placeholder="Does not ship in this currency"
+											disabled={saving}
+										/>
+									</FormField>
+								))}
+								<Button
+									size="sm"
+									disabled={saving}
+									onClick={() => changeRules((current) => current.filter((_, i) => i !== index))}
+								>
+									Remove rule {index + 1}
+								</Button>
+							</div>
+						);
+					})}
+					<Button
+						size="sm"
+						disabled={saving}
+						onClick={() => changeRules((current) => [...current, emptyRuleDraft(currencies)])}
+					>
+						Add a rule
+					</Button>
+					{rulesError && (
+						<Alert type="error" title="Shipping rules">
+							{rulesError}
+						</Alert>
+					)}
+				</div>
 				{providers.map((provider) =>
 					provider.payoutOnboarding ? (
 						<PayoutAccountForm
@@ -1200,23 +1485,34 @@ function EditVendorModal({
 						variant="primary"
 						disabled={!isValid || saving}
 						onClick={async () => {
+							const parsedRules = rulesEdited ? draftsToRules(rules, currencies) : null;
+							if (parsedRules && "error" in parsedRules) {
+								setRulesError(parsedRules.error);
+								toast.error("Shipping rules not saved", parsedRules.error);
+								return;
+							}
 							setSaving(true);
 							const patch: {
 								name?: string;
 								platformFeePercent?: number;
+								payoutCountry?: string;
+								suspended?: boolean;
+								shippingRules?: VendorShippingRule[];
 								paymentAccounts?: Array<{
 									providerId: string;
 									accountReference: string | null;
 									status: VendorPaymentAccount["status"];
 								}>;
 							} = {};
+							// The list replaces the vendor's rules.
+							if (parsedRules) patch.shippingRules = parsedRules.rules;
+							if (payoutCountry) patch.payoutCountry = payoutCountry;
+							if (suspended !== (initial.suspended === true)) patch.suspended = suspended;
 							if (name.trim() !== initial.name) patch.name = name.trim();
 							if (fee !== initial.platformFeePercent && typeof fee === "number")
 								patch.platformFeePercent = fee;
 							if (providers.length > 0) {
-								const manualProviders = providers.filter(
-									(provider) => !provider.payoutOnboarding,
-								);
+								const manualProviders = providers.filter((provider) => !provider.payoutOnboarding);
 								if (manualProviders.length > 0) {
 									patch.paymentAccounts = manualProviders.map((provider) => ({
 										providerId: provider.id,
@@ -1250,9 +1546,7 @@ function PayoutList({
 }) {
 	return (
 		<div style={{ marginTop: 12 }}>
-			<h3 style={{ margin: "0 0 6px", fontSize: "0.95em" }}>
-				Recent payouts for {vendorId}
-			</h3>
+			<h3 style={{ margin: "0 0 6px", fontSize: "0.95em" }}>Recent payouts for {vendorId}</h3>
 			{payouts.length === 0 ? (
 				<p style={{ color: T.textMuted, fontSize: "0.9em" }}>No payouts yet.</p>
 			) : (
@@ -1283,9 +1577,7 @@ function PayoutList({
 						{
 							key: "stripe",
 							header: "Stripe payout",
-							render: (p) => (
-								<code style={{ fontSize: "0.8em" }}>{p.stripePayoutId}</code>
-							),
+							render: (p) => <code style={{ fontSize: "0.8em" }}>{p.stripePayoutId}</code>,
 						},
 					]}
 				/>

@@ -8,9 +8,10 @@
  * need to understand the internal coercion rules — they only check `ok`.
  */
 
+import { DEFAULT_SKIN_VALUE, SKIN_ID_PATTERN } from "../astro/skin-contract";
 import { isValidCountryCode } from "../data/countries";
 import { isValidCurrencyCode, normalizeCurrencyList } from "../data/currencies";
-import { DEFAULT_SKIN_VALUE, SKIN_ID_PATTERN } from "../astro/skin-contract";
+import { validateStorefrontText } from "../astro/storefront-text";
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -78,10 +79,15 @@ export const SETTINGS_KEYS = [
 	"stripeSecretKey",
 	"stripePublishableKey",
 	"stripeWebhookSecret",
+	"stripeConnectWebhookSecret",
+	"vendorApplications",
 	"checkoutMode",
 	"paymentProvider",
 	"storefrontSkin",
 	"allowSkinPreview",
+	"storefrontText",
+	"customerAccountsEnabled",
+	"extensionSecret",
 ] as const;
 
 export type SettingsKey = (typeof SETTINGS_KEYS)[number];
@@ -89,6 +95,8 @@ export type SettingsKey = (typeof SETTINGS_KEYS)[number];
 export const SECRET_SETTINGS_KEYS: ReadonlySet<string> = new Set<string>([
 	"stripeSecretKey",
 	"stripeWebhookSecret",
+	"stripeConnectWebhookSecret",
+	"extensionSecret",
 ]);
 
 /** Sentinel the admin form writes when a secret is left untouched. */
@@ -107,6 +115,14 @@ export type TaxMode = (typeof TAX_MODES)[number];
  * better mobile UX. Merchants who need the embedded flow for custom
  * branding reasons can opt in.
  */
+/**
+ * How sellers join a marketplace: `approve` (the operator approves each
+ * application), `open` (anyone who applies is sent their settings link) or
+ * `closed` (no applications).
+ */
+export const VENDOR_APPLICATION_MODES = ["approve", "open", "closed"] as const;
+export type VendorApplicationMode = (typeof VENDOR_APPLICATION_MODES)[number];
+
 export const CHECKOUT_MODES = ["hosted", "embedded"] as const;
 export type CheckoutMode = (typeof CHECKOUT_MODES)[number];
 export const DEFAULT_CHECKOUT_MODE: CheckoutMode = "hosted";
@@ -166,6 +182,7 @@ export function validateSettingsKey(
 		case "reviewsRequireApproval":
 		case "reviewsRequirePurchase":
 		case "connectEnabled":
+		case "customerAccountsEnabled":
 			return asBool(value, key);
 		case "downloadTokenTtlHours":
 			return asInt(value, key, 1, 24 * 365);
@@ -182,7 +199,17 @@ export function validateSettingsKey(
 		case "stripePublishableKey":
 			return asStringWithPrefix(value, key, ["pk_test_", "pk_live_"]);
 		case "stripeWebhookSecret":
+		case "stripeConnectWebhookSecret":
 			return asStringWithPrefix(value, key, ["whsec_"]);
+		case "vendorApplications": {
+			if (
+				typeof value !== "string" ||
+				!VENDOR_APPLICATION_MODES.includes(value as VendorApplicationMode)
+			) {
+				return bad(`vendorApplications must be one of: ${VENDOR_APPLICATION_MODES.join(", ")}`);
+			}
+			return ok(value);
+		}
 		case "checkoutMode": {
 			if (typeof value !== "string" || !CHECKOUT_MODES.includes(value as CheckoutMode)) {
 				return bad(`checkoutMode must be one of: ${CHECKOUT_MODES.join(", ")}`);
@@ -195,6 +222,12 @@ export function validateSettingsKey(
 			}
 			return ok(value);
 		}
+		case "extensionSecret": {
+			if (typeof value !== "string" || value.trim().length < 16) {
+				return bad("extensionSecret must be at least 16 characters");
+			}
+			return ok(value.trim());
+		}
 		case "storefrontSkin": {
 			// The active skin's id; "" (or "default") is the template's own look.
 			// Whether the skin exists is checked by the caller (it needs storage).
@@ -204,6 +237,10 @@ export function validateSettingsKey(
 			if (id === "" || id === DEFAULT_SKIN_VALUE) return ok("");
 			if (!SKIN_ID_PATTERN.test(id)) return bad(`storefrontSkin "${value}" is not a skin id`);
 			return ok(id);
+		}
+		case "storefrontText": {
+			const parsed = validateStorefrontText(value);
+			return parsed.ok ? ok(parsed.value) : bad(parsed.error);
 		}
 		default:
 			return bad(`Unknown settings key: ${key}`);

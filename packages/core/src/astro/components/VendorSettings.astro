@@ -1,0 +1,11 @@
+---
+// VendorSettings — the page a vendor reaches through the settings link the
+// store sends them (`/vendor/settings#token=…`). Mount it on that path: the
+// link, and the way back from Stripe's payout onboarding, both point there.
+//
+// It takes no props. The island reads the token from the URL fragment in the
+// browser, so nothing vendor-specific is rendered on the server.
+
+import VendorSettingsIsland from "../islands/VendorSettingsIsland.tsx";
+---
+<VendorSettingsIsland client:load />

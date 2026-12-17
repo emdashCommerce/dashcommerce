@@ -40,7 +40,7 @@ function line(id: string, vendorId?: string): CartLineItem {
 	const kes = (amount: number) => money("KES", amount);
 	return {
 		lineId: id,
-		productId: "prod_ticket",
+		productId: vendorId ? `prod_ticket:${vendorId}` : "prod_ticket",
 		quantity: 1,
 		title: "Matchday ticket",
 		isDigital: true,
@@ -168,7 +168,12 @@ describe("checkout hands a split-capable provider exact allocations", () => {
 
 		const res = await startCheckout(ctx, "sess_split_4", splitCart("sess_split_4"));
 		expect(res.status).toBe(409);
-		const body = (await res.json()) as { error?: string };
-		expect(body.error).toContain("has no flw payout account");
+		// Refused before the split is worked out, without naming the vendor.
+		const text = await res.text();
+		const body = JSON.parse(text) as { errors?: Array<{ lineId: string; reason: string }> };
+		expect(body.errors).toEqual([
+			{ lineId: "l1", productId: "prod_ticket:v1", reason: "seller unavailable" },
+		]);
+		expect(text).not.toContain("Vendor");
 	});
 });

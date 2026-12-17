@@ -10,8 +10,50 @@ import { orderItemFromStorage } from "../orders/order-item-storage";
  */
 
 import type { PluginContext, RouteContext, StorageCollection } from "emdash";
-import { randomId } from "../util/ids";
-import { add, money, sub, zero, type Money } from "../money";
+import { normalizeCurrencyList } from "../data/currencies";
+import { putLedgerEntry } from "../inventory/ledger";
+import {
+	availableOnHand,
+	getStockLevels,
+	isTrackedProduct,
+	loadTrackedBaseline,
+	observePublishedQuantity,
+	recordStamp,
+	setLiveOnHand,
+	stockLevelId,
+} from "../inventory/stock";
+import { type Money, add, money, sub, zero } from "../money";
+import { emitOrderCancelled, emitOrderRefundedStatus } from "../orders/integration-events";
+import { refundOrder } from "../orders/refund";
+import {
+	InvalidOrderTransitionError,
+	OrderNotFoundError,
+	OrderStockHoldError,
+	applyOrderStatusChange,
+} from "../orders/transition";
+import {
+	type PaymentProvider,
+	getPaymentProvider,
+	listPaymentProviders,
+	loadPaymentProviderCredentials,
+	providerCheckoutStyles,
+	providerCredentialSetting,
+} from "../payment-provider";
+import { normalizeProductFields } from "../products/normalize";
+import { recomputeSummary } from "../reviews/moderate";
+import { moderateReview } from "../reviews/moderate";
+import {
+	MASKED_SECRET_PREFIX,
+	SECRET_SETTINGS_KEYS,
+	SETTINGS_KEYS,
+	validateSettings,
+	validateSettingsKey,
+} from "../settings/schema";
+import { BUILTIN_SKIN_IDS, listUploadedSkins } from "../skins/store";
+import type { StripeClientOptions } from "../stripe/client";
+import { call as stripeCall } from "../stripe/client";
+import { listSubscriptionInvoiceRefunds } from "../subscriptions/invoice-refunds";
+import { cancel, pause, resume } from "../subscriptions/lifecycle";
 import type {
 	Coupon,
 	Customer,
@@ -30,49 +72,29 @@ import type {
 	VendorPayout,
 } from "../types";
 import { decrementForOrderItem, OversoldError } from "../inventory/decrement";
-import { putLedgerEntry } from "../inventory/ledger";
 import { restoreOrderItems } from "../inventory/restore";
-import {
-	availableOnHand,
-	getStockLevels,
-	isTrackedProduct,
-	loadTrackedBaseline,
-	observePublishedQuantity,
-	recordStamp,
-	setLiveOnHand,
-	stockLevelId,
-} from "../inventory/stock";
 import { issueGrantsForOrder } from "../downloads/grant";
-import { refundOrder } from "../orders/refund";
 import { sendReviewRequest } from "../emails";
-import { normalizeProductFields } from "../products/normalize";
-import { recomputeSummary } from "../reviews/moderate";
-import { moderateReview } from "../reviews/moderate";
-import { cancel, pause, resume } from "../subscriptions/lifecycle";
-import { listSubscriptionInvoiceRefunds } from "../subscriptions/invoice-refunds";
-import type { StripeClientOptions } from "../stripe/client";
-import { call as stripeCall } from "../stripe/client";
-import { startOnboarding } from "../vendors/onboarding";
+import {
+	createVendorRecord,
+	findVendorByEmail,
+	getVendor,
+	startOnboarding,
+} from "../vendors/onboarding";
+import { checkPayoutCountry } from "../vendors/payout-country";
+import { vendorSellBlock } from "../vendors/readiness";
+import {
+	applicationsStore,
+	approveApplication,
+	declineApplication,
+	getApplication,
+} from "../vendors/applications";
+import { sendSettingsLink } from "../vendors/settings-token";
+import { parseShippingRules, storeCurrencies } from "../vendors/shipping";
+import { randomId } from "../util/ids";
 import { syncPayoutsFromStripe } from "../vendors/payouts";
-import { assertTransition } from "../orders/status";
-import {
-	MASKED_SECRET_PREFIX,
-	SECRET_SETTINGS_KEYS,
-	SETTINGS_KEYS,
-	validateSettings,
-	validateSettingsKey,
-} from "../settings/schema";
-import { normalizeCurrencyList } from "../data/currencies";
-import {
-	type PaymentProvider,
-	getPaymentProvider,
-	listPaymentProviders,
-	loadPaymentProviderCredentials,
-	providerCheckoutStyles,
-	providerCredentialSetting,
-} from "../payment-provider";
 import { EDITOR_ROUTE_PERMISSION } from "./route-permissions";
-import { BUILTIN_SKIN_IDS, listUploadedSkins } from "../skins/store";
+import { adminVariantRoutes } from "./admin-variants";
 
 // ────────────────────────────────────────────────────────────────────────────
 // Helpers
@@ -119,6 +141,8 @@ function queryOrPath(
 	if (q && q.length > 0) return q;
 	return lastAfter(pathParts(req), pathToken, offset);
 }
+
+const STRIPE_SECRET_KEY = /^(sk|rk)_(test|live)_[A-Za-z0-9]+$/;
 
 async function loadStripeClient(ctx: PluginContext): Promise<StripeClientOptions | null> {
 	const secret = await ctx.kv.get<string>("settings:stripeSecretKey");
@@ -213,6 +237,8 @@ function isPaymentSetting(key: string): boolean {
 const VENDOR_PAYOUT_SETTINGS_KEYS: ReadonlySet<string> = new Set<string>([
 	"connectEnabled",
 	"connectPlatformFeePercent",
+	"stripeConnectWebhookSecret",
+	"vendorApplications",
 ]);
 
 /** Which skin the storefront wears, and who may preview others: admin-only. */
@@ -220,6 +246,14 @@ const SKIN_SETTINGS_KEYS: ReadonlySet<string> = new Set<string>([
 	"storefrontSkin",
 	"allowSkinPreview",
 ]);
+
+/**
+ * The storefront's wording, including checkout and order emails: admin-only,
+ * so an Editor cannot reword what shoppers are told about paying.
+ */
+const STOREFRONT_TEXT_SETTINGS_KEYS: ReadonlySet<string> = new Set<string>(["storefrontText"]);
+/** Shared secret for authorised extensions: admin-only. */
+const EXTENSION_SETTINGS_KEYS: ReadonlySet<string> = new Set<string>(["extensionSecret"]);
 
 /** Skin ids a `storefrontSkin` setting may name: built-in plus uploaded. */
 async function knownSkinIds(ctx: PluginContext): Promise<Set<string>> {
@@ -388,10 +422,10 @@ async function queryOrders(ctx: PluginContext, req: Request): Promise<Response> 
 		}
 		const minTotal = minTotalRaw ? Number.parseInt(minTotalRaw, 10) : null;
 		const maxTotal = maxTotalRaw ? Number.parseInt(maxTotalRaw, 10) : null;
-		if (Number.isFinite(minTotal ?? NaN)) {
+		if (Number.isFinite(minTotal ?? Number.NaN)) {
 			items = items.filter((o) => o.total.amount >= (minTotal ?? 0));
 		}
-		if (Number.isFinite(maxTotal ?? NaN)) {
+		if (Number.isFinite(maxTotal ?? Number.NaN)) {
 			items = items.filter((o) => o.total.amount <= (maxTotal ?? 0));
 		}
 		return json({ items, cursor: result.cursor, hasMore: result.hasMore });
@@ -496,118 +530,80 @@ async function postOrderStatus(
 	orderId: string,
 	routeCtx: RouteContext,
 ): Promise<Response> {
-	const body = (routeCtx.input ?? {}) as { status?: Order["status"] };
+	const body = (routeCtx.input ?? {}) as {
+		status?: Order["status"];
+		trackingNumber?: string;
+		trackingCarrier?: string;
+		trackingUrl?: string;
+		tracking?: Order["tracking"];
+	};
 	if (!body.status) return json({ error: "status required" }, 400);
 	// A refunded status should come from a real refund. Only an admin can
 	// set one by hand (for a refund made in the provider's dashboard).
 	if (REFUNDED_STATUSES.has(body.status) && !isAdmin(routeCtx)) {
 		return adminOnly("Only an admin can mark an order refunded.");
 	}
-	const order = await storeOf<Order>(ctx, "orders").get(orderId);
-	if (!order) return json({ error: "Order not found" }, 404);
+	const tracking = parseTrackingInput(body);
 	try {
-		assertTransition(order.status, body.status);
+		const { order, previous } = await applyOrderStatusChange(ctx, orderId, body.status, {
+			...(tracking ? { tracking } : {}),
+		});
+		if (previous.status !== "cancelled" && order.status === "cancelled") {
+			await emitOrderCancelled(ctx, order);
+		}
+		if (
+			previous.status !== order.status &&
+			REFUNDED_STATUSES.has(order.status) &&
+			!REFUNDED_STATUSES.has(previous.status)
+		) {
+			await emitOrderRefundedStatus(ctx, order);
+		}
+		return json({ order });
 	} catch (err) {
+		if (err instanceof OrderNotFoundError) {
+			return json({ error: "Order not found" }, 404);
+		}
+		if (err instanceof InvalidOrderTransitionError) {
+			return json({ error: err.message }, 400);
+		}
+		if (err instanceof OrderStockHoldError) {
+			return json({ error: err.message }, 409);
+		}
 		return json({ error: err instanceof Error ? err.message : "Invalid transition" }, 400);
 	}
-
-	let working = order;
-	if (order.status === "on-hold" && body.status === "processing" && order.metadata?.stockOversold) {
-		const items = await loadOrderItems(ctx, orderId);
-		let blocked: "oversold" | "uncertain" | null = null;
-		for (const item of items) {
-			try {
-				await decrementForOrderItem(ctx, item);
-			} catch (err) {
-				blocked = err instanceof OversoldError ? "oversold" : "uncertain";
-				ctx.log.warn("Staff retry could not debit remaining stock", {
-					orderId,
-					orderItemId: item.id,
-					productId: item.productId,
-					error: err instanceof Error ? err.message : String(err),
-				});
-			}
-		}
-		if (blocked === "oversold") {
-			return json({ error: "Stock is still insufficient. Replenish and try again." }, 409);
-		}
-		if (blocked === "uncertain") {
-			return json({ error: "Could not debit remaining stock. Leave the order on hold." }, 409);
-		}
-		const metadata = { ...order.metadata };
-		delete metadata.stockOversold;
-		working = { ...order, metadata };
-		try {
-			await issueGrantsForOrder(ctx, { ...working, status: "processing" }, items);
-		} catch (err) {
-			ctx.log.warn("Download grant issuance failed on stock-hold retry", {
-				orderId,
-				error: err instanceof Error ? err.message : String(err),
-			});
-		}
-	}
-
-	const updated: Order = {
-		...working,
-		status: body.status,
-		updatedAt: new Date().toISOString(),
-		...(body.status === "completed" ? { completedAt: new Date().toISOString() } : {}),
-		...(body.status === "cancelled" ? { cancelledAt: new Date().toISOString() } : {}),
-	};
-	await storeOf<Order>(ctx, "orders").put(orderId, updated);
-
-	const wasPaid =
-		Boolean(order.paidAt) ||
-		order.paymentStatus === "paid" ||
-		order.paymentStatus === "partially-refunded";
-	if (working.status !== "cancelled" && body.status === "cancelled" && wasPaid) {
-		try {
-			const items = await loadOrderItems(ctx, orderId);
-			await restoreOrderItems(ctx, items, "order_cancelled");
-		} catch (err) {
-			ctx.log.warn("Stock restore on cancel skipped", {
-				orderId,
-				error: err instanceof Error ? err.message : String(err),
-			});
-		}
-	}
-
-	// On fulfilment flip, queue a post-purchase review request. Best-effort
-	// and rate-limited inside `sendReviewRequest` via a KV marker, so a
-	// merchant flipping statuses back and forth won't cause duplicate sends.
-	if (working.status !== "completed" && body.status === "completed") {
-		try {
-			const items = await loadOrderItems(ctx, orderId);
-			// Best guess at product permalinks — the host site decides the
-			// actual URL shape. `/product/{slug}` is the starter default;
-			// merchants with a different scheme can override via settings
-			// later (out of scope for phase 15).
-			await sendReviewRequest(ctx, updated, items, (it) =>
-				ctx.url(`/product/${encodeURIComponent(it.productId)}`),
-			);
-		} catch (err) {
-			ctx.log.warn("review-request send skipped", {
-				orderId,
-				error: err instanceof Error ? err.message : String(err),
-			});
-		}
-	}
-
-	return json({ order: updated });
 }
 
-async function loadOrderItems(ctx: PluginContext, orderId: string): Promise<OrderItem[]> {
-	const res = await storeOf<OrderItem>(ctx, "order_items").query({
-		where: { orderId },
-		limit: 200,
-	});
-	return res.items.map((r) => orderItemFromStorage(r.id, r.data as OrderItem));
+function parseTrackingInput(body: {
+	trackingNumber?: string;
+	trackingCarrier?: string;
+	trackingUrl?: string;
+	tracking?: Order["tracking"];
+}): Order["tracking"] | undefined {
+	if (body.tracking && typeof body.tracking === "object") {
+		return {
+			...(typeof body.tracking.carrier === "string" ? { carrier: body.tracking.carrier } : {}),
+			...(typeof body.tracking.trackingNumber === "string"
+				? { trackingNumber: body.tracking.trackingNumber }
+				: {}),
+			...(typeof body.tracking.trackingUrl === "string"
+				? { trackingUrl: body.tracking.trackingUrl }
+				: {}),
+		};
+	}
+	const trackingNumber = typeof body.trackingNumber === "string" ? body.trackingNumber.trim() : "";
+	const carrier = typeof body.trackingCarrier === "string" ? body.trackingCarrier.trim() : "";
+	const trackingUrl = typeof body.trackingUrl === "string" ? body.trackingUrl.trim() : "";
+	if (!trackingNumber && !carrier && !trackingUrl) return undefined;
+	return {
+		...(carrier ? { carrier } : {}),
+		...(trackingNumber ? { trackingNumber } : {}),
+		...(trackingUrl ? { trackingUrl } : {}),
+	};
 }
 
 async function queryCustomers(ctx: PluginContext, req: Request): Promise<Response> {
 	const url = new URL(req.url);
 	const search = url.searchParams.get("search")?.trim().toLowerCase();
-	const guestFilter = url.searchParams.get("guest"); // "true" | "false" | null
 	const from = url.searchParams.get("from");
 	const to = url.searchParams.get("to");
 	const cursor = url.searchParams.get("cursor") ?? undefined;
@@ -647,8 +643,6 @@ async function queryCustomers(ctx: PluginContext, req: Request): Promise<Respons
 					(c.lastName ?? "").toLowerCase().includes(search),
 			);
 		}
-		if (guestFilter === "true") items = items.filter((c) => !c.userId);
-		if (guestFilter === "false") items = items.filter((c) => Boolean(c.userId));
 		return json({ items, cursor: result.cursor, hasMore: result.hasMore });
 	} catch (err) {
 		ctx.log.error("queryCustomers failed", {
@@ -706,7 +700,107 @@ async function listCoupons(ctx: PluginContext, req: Request): Promise<Response> 
 	});
 }
 
-async function upsertCoupon(
+/**
+ * The owner a coupon write leaves it with: a body with no `vendorId` keeps
+ * the owner, and an empty one makes the coupon the platform's.
+ */
+function couponOwner(input: Partial<Coupon>, existing: Coupon | null): string | undefined {
+	return input.vendorId === undefined ? existing?.vendorId : input.vendorId || undefined;
+}
+
+/**
+ * Why a coupon write is refused over its owner, or null. Only an Admin may
+ * give a coupon an owner or touch a coupon that has one, and the owner must
+ * be a vendor of this store.
+ */
+async function couponOwnerRefusal(
+	ctx: PluginContext,
+	routeCtx: RouteContext,
+	existing: Coupon | null,
+): Promise<Response | null> {
+	const owner = couponOwner((routeCtx.input ?? {}) as Partial<Coupon>, existing);
+	if ((owner || existing?.vendorId) && !isAdmin(routeCtx)) {
+		return adminOnly("Only an admin can set a coupon's owner or change a vendor's coupon.");
+	}
+	if (
+		owner &&
+		owner !== existing?.vendorId &&
+		(typeof owner !== "string" || !(await getVendor(ctx, owner)))
+	) {
+		return json({ error: "The coupon's owner is not a vendor of this store." }, 400);
+	}
+	return null;
+}
+
+const DISCOUNT_TYPES: readonly string[] = [
+	"percent_cart",
+	"fixed_cart",
+	"percent_product",
+	"fixed_product",
+	"free_shipping",
+];
+
+/**
+ * Why a new coupon's fields cannot be stored, or null. A field left out, or
+ * sent empty, takes the default `upsertCoupon` gives it.
+ */
+export function couponInputError(input: Record<string, unknown>): string | null {
+	const has = (key: string) => input[key] !== undefined && input[key] !== null && input[key] !== "";
+	const wholeNumber = (value: unknown) => Number.isSafeInteger(value) && (value as number) >= 0;
+	const amount = (value: unknown) =>
+		typeof value === "object" &&
+		value !== null &&
+		wholeNumber((value as Money).amount) &&
+		typeof (value as Money).currency === "string";
+
+	if (typeof input.code !== "string" || !input.code.trim()) return "code required";
+	for (const key of ["description", "currency"]) {
+		if (has(key) && typeof input[key] !== "string") return `${key} must be text`;
+	}
+	if (has("discountType") && !DISCOUNT_TYPES.includes(input.discountType as string)) {
+		return `discountType must be one of ${DISCOUNT_TYPES.join(", ")}`;
+	}
+	if (has("discountValue")) {
+		const value = input.discountValue;
+		const percent = !has("discountType") || String(input.discountType).startsWith("percent_");
+		if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+			return "discountValue must be a number, 0 or more";
+		}
+		if (percent ? value > 100 : !Number.isSafeInteger(value)) {
+			return percent
+				? "discountValue is a percentage, at most 100"
+				: "discountValue must be a whole number of minor units";
+		}
+	}
+	if (has("status") && input.status !== "active" && input.status !== "inactive") {
+		return "status must be active or inactive";
+	}
+	for (const key of ["startsAt", "endsAt"]) {
+		if (has(key) && (typeof input[key] !== "string" || Number.isNaN(Date.parse(input[key])))) {
+			return `${key} must be a date`;
+		}
+	}
+	for (const key of ["minAmount", "maxAmount"]) {
+		if (has(key) && !amount(input[key])) {
+			return `${key} must be an amount in minor units with its currency`;
+		}
+	}
+	for (const key of ["includedProductIds", "excludedProductIds"]) {
+		const ids = input[key];
+		if (has(key) && !(Array.isArray(ids) && ids.every((id) => typeof id === "string"))) {
+			return `${key} must be a list of product ids`;
+		}
+	}
+	for (const key of ["usageLimit", "usageLimitPerCustomer"]) {
+		if (has(key) && !wholeNumber(input[key])) return `${key} must be a whole number, 0 or more`;
+	}
+	for (const key of ["excludeSaleItems", "individualUse"]) {
+		if (has(key) && typeof input[key] !== "boolean") return `${key} must be true or false`;
+	}
+	return null;
+}
+
+export async function upsertCoupon(
 	ctx: PluginContext,
 	input: Partial<Coupon> & { code: string },
 	couponId?: string,
@@ -714,9 +808,11 @@ async function upsertCoupon(
 	const now = new Date().toISOString();
 	const id = couponId ?? randomId();
 	const existing = couponId ? await storeOf<Coupon>(ctx, "coupons").get(couponId) : null;
+	const vendorId = couponOwner(input, existing);
 	const record: Coupon = {
 		id,
 		code: input.code.toUpperCase(),
+		...(vendorId ? { vendorId } : {}),
 		...(input.description ? { description: input.description } : {}),
 		discountType: input.discountType ?? existing?.discountType ?? "percent_cart",
 		discountValue: input.discountValue ?? existing?.discountValue ?? 0,
@@ -1408,6 +1504,26 @@ async function postReviewModerate(
 	}
 }
 
+function applicationIdOf(routeCtx: RouteContext): string {
+	const { id } = (routeCtx.input ?? {}) as { id?: unknown };
+	return typeof id === "string" ? id : "";
+}
+
+/** One status at a time, newest first, with how many are waiting. */
+async function listVendorApplications(ctx: PluginContext, req: Request): Promise<Response> {
+	const asked = new URL(req.url).searchParams.get("status");
+	const status = asked === "approved" || asked === "declined" ? asked : "pending";
+	const store = applicationsStore(ctx);
+	const page = await store.query({
+		where: { status },
+		orderBy: { createdAt: "desc" },
+		limit: 100,
+	});
+	const items = page.items.map((r) => ({ ...r.data, id: r.id }));
+	// shortcut: lists the newest 100 of a status; page it when stores get more.
+	return json({ items, pending: await store.count({ status: "pending" }) });
+}
+
 async function listVendors(ctx: PluginContext, req: Request): Promise<Response> {
 	const url = new URL(req.url);
 	const q = (url.searchParams.get("q") ?? "").trim().toLowerCase();
@@ -1437,7 +1553,16 @@ async function listVendors(ctx: PluginContext, req: Request): Promise<Response> 
 				),
 		);
 	}
-	return json({ items, cursor: result.cursor, hasMore: result.hasMore });
+	// `sellBlock` is asked without a product, so it never says a vendor has no
+	// shipping rule; `shipsPhysical` does.
+	const withSellBlock = await Promise.all(
+		items.map(async (vendor) => ({
+			...vendor,
+			sellBlock: await vendorSellBlock(ctx, vendor),
+			shipsPhysical: Boolean(vendor.shippingRules?.length),
+		})),
+	);
+	return json({ items: withSellBlock, cursor: result.cursor, hasMore: result.hasMore });
 }
 
 async function patchVendor(
@@ -1453,8 +1578,22 @@ async function patchVendor(
 		platformFeePercent?: number;
 		paymentAccount?: PaymentAccountInput;
 		paymentAccounts?: PaymentAccountInput[];
+		payoutCountry?: string;
+		suspended?: boolean;
+		shippingRules?: unknown;
 	};
 	const patch: Partial<Vendor> = {};
+	if (input.shippingRules !== undefined) {
+		const parsed = parseShippingRules(input.shippingRules, await storeCurrencies(ctx));
+		if ("error" in parsed) return json({ error: parsed.error }, 400);
+		patch.shippingRules = parsed.rules;
+	}
+	if (input.suspended !== undefined) {
+		if (typeof input.suspended !== "boolean") {
+			return json({ error: "suspended must be true or false" }, 400);
+		}
+		patch.suspended = input.suspended;
+	}
 	if (typeof input.name === "string") {
 		const trimmed = input.name.trim();
 		if (!trimmed) return json({ error: "Name cannot be empty" }, 400);
@@ -1474,8 +1613,23 @@ async function patchVendor(
 		for (const raw of accountInputs) {
 			const parsed = parsePaymentAccount(raw);
 			if (!parsed.ok) return json({ error: parsed.error }, 400);
-			if (parsed.account) accounts[parsed.providerId] = parsed.account;
-			else delete accounts[parsed.providerId];
+			if (!parsed.account) {
+				delete accounts[parsed.providerId];
+				continue;
+			}
+			// Saving a vendor resends the accounts they already have; only a
+			// new or changed account has to settle the payout country.
+			if (accounts[parsed.providerId]?.accountReference !== parsed.account.accountReference) {
+				const payout = await checkManualPayoutCountry(
+					ctx,
+					parsed.providerId,
+					current,
+					input.payoutCountry,
+				);
+				if (!payout.ok) return json({ error: payout.error }, payout.status);
+				patch.payoutCountry = payout.country;
+			}
+			accounts[parsed.providerId] = parsed.account;
 		}
 		patch.paymentAccounts = Object.keys(accounts).length > 0 ? accounts : undefined;
 		if (!current.stripeAccountId) {
@@ -1483,6 +1637,22 @@ async function patchVendor(
 				? "active"
 				: "pending";
 		}
+	}
+	if (input.payoutCountry !== undefined && patch.payoutCountry === undefined) {
+		// Set on its own, for a vendor onboarded before it was recorded. The
+		// provider is asked when an account is attached.
+		if (current.stripeAccountId) {
+			return json(
+				{
+					error:
+						"This vendor's payout country comes from their Stripe account. Refresh the vendor to fill it in.",
+				},
+				400,
+			);
+		}
+		const payout = await checkPayoutCountry(ctx, null, null, current, input.payoutCountry);
+		if (!payout.ok) return json({ error: payout.error }, payout.status);
+		patch.payoutCountry = payout.country;
 	}
 	if (Object.keys(patch).length === 0) {
 		return json({ error: "No updatable fields provided" }, 400);
@@ -1571,6 +1741,7 @@ async function createVendor(ctx: PluginContext, routeCtx: RouteContext): Promise
 		email?: string;
 		platformFeePercent?: number;
 		paymentAccount?: PaymentAccountInput;
+		payoutCountry?: string;
 	};
 	const name = typeof input.name === "string" ? input.name.trim() : "";
 	if (!name) return json({ error: "name is required" }, 400);
@@ -1584,31 +1755,46 @@ async function createVendor(ctx: PluginContext, routeCtx: RouteContext): Promise
 	}
 
 	const accounts: Record<string, VendorPaymentAccount> = {};
+	let payoutCountry: string | undefined;
 	if (input.paymentAccount) {
 		const parsed = parsePaymentAccount(input.paymentAccount);
 		if (!parsed.ok) return json({ error: parsed.error }, 400);
-		if (parsed.account) accounts[parsed.providerId] = parsed.account;
+		if (parsed.account) {
+			const payout = await checkManualPayoutCountry(
+				ctx,
+				parsed.providerId,
+				null,
+				input.payoutCountry,
+			);
+			if (!payout.ok) return json({ error: payout.error }, payout.status);
+			payoutCountry = payout.country;
+			accounts[parsed.providerId] = parsed.account;
+		}
 	}
 
-	const id = randomId();
-	const now = new Date().toISOString();
-	const vendor: Vendor = {
-		id,
+	const vendor = await createVendorRecord(ctx, {
 		name,
 		email,
-		onboardingStatus: Object.values(accounts).some((a) => a.status === "active")
-			? "active"
-			: "pending",
+		payoutCountry,
 		platformFeePercent: fee,
-		detailsSubmitted: false,
-		chargesEnabled: false,
-		payoutsEnabled: false,
-		...(Object.keys(accounts).length > 0 ? { paymentAccounts: accounts } : {}),
-		createdAt: now,
-		updatedAt: now,
-	};
-	await storeOf<Vendor>(ctx, "vendors").put(id, vendor);
+		paymentAccounts: accounts,
+	});
 	return json({ vendor }, 201);
+}
+
+/** Settle a vendor's payout country with `providerId`, asking the provider when it is configured. */
+async function checkManualPayoutCountry(
+	ctx: PluginContext,
+	providerId: string,
+	vendor: Vendor | null,
+	requested: unknown,
+) {
+	const provider = getPaymentProvider(providerId);
+	if (!provider) {
+		return { ok: false as const, status: 400, error: `Unknown payment provider "${providerId}"` };
+	}
+	const credentials = await loadPaymentProviderCredentials(ctx.kv, providerId);
+	return checkPayoutCountry(ctx, provider, credentials, vendor, requested);
 }
 
 function maskAccountNumber(value: string): string {
@@ -1778,6 +1964,9 @@ async function createProviderPayoutAccount(
 		);
 	}
 
+	const payout = await checkPayoutCountry(ctx, provider, credentials, vendor, country);
+	if (!payout.ok) return json({ error: payout.error }, payout.status);
+
 	try {
 		const created = await provider.createPayoutAccount(
 			ctx,
@@ -1824,6 +2013,7 @@ async function createProviderPayoutAccount(
 		const accounts = { ...(vendor.paymentAccounts ?? {}), [providerId]: account };
 		const next: Vendor = {
 			...vendor,
+			payoutCountry: payout.country,
 			paymentAccounts: accounts,
 			...(vendor.stripeAccountId ? {} : { onboardingStatus: "active" }),
 			updatedAt: now,
@@ -1855,6 +2045,7 @@ async function refreshVendorFromStripe(ctx: PluginContext, vendorId: string): Pr
 			details_submitted?: boolean;
 			charges_enabled?: boolean;
 			payouts_enabled?: boolean;
+			country?: string;
 		}>(ctx, {
 			method: "GET",
 			path: `/accounts/${current.stripeAccountId}`,
@@ -1865,8 +2056,10 @@ async function refreshVendorFromStripe(ctx: PluginContext, vendorId: string): Pr
 			: account.details_submitted
 				? "restricted"
 				: "pending";
+		const payoutCountry = account.country?.toUpperCase() ?? current.payoutCountry;
 		const next: Vendor = {
 			...current,
+			...(payoutCountry ? { payoutCountry } : {}),
 			detailsSubmitted: !!account.details_submitted,
 			chargesEnabled: !!account.charges_enabled,
 			payoutsEnabled: !!account.payouts_enabled,
@@ -1898,11 +2091,22 @@ async function postVendorOnboardLink(
 	if (!body.email || !body.name || !body.refreshUrl || !body.returnUrl) {
 		return json({ error: "email, name, refreshUrl, returnUrl are required" }, 400);
 	}
+	// A vendor with a Stripe account is only being sent a fresh link. Anyone
+	// else is about to get an account, which is created in one country for good.
+	const existing = body.vendorId
+		? await getVendor(ctx, body.vendorId)
+		: await findVendorByEmail(ctx, body.email.toLowerCase());
+	let country: string | undefined;
+	if (!existing?.stripeAccountId) {
+		const payout = await checkManualPayoutCountry(ctx, "stripe", existing, body.country);
+		if (!payout.ok) return json({ error: payout.error }, payout.status);
+		country = payout.country;
+	}
 	const result = await startOnboarding(ctx, {
 		...(body.vendorId ? { vendorId: body.vendorId } : {}),
 		email: body.email,
 		name: body.name,
-		...(body.country ? { country: body.country } : {}),
+		...(country ? { country } : {}),
 		...(body.platformFeePercent !== undefined
 			? { platformFeePercent: body.platformFeePercent }
 			: {}),
@@ -1911,6 +2115,24 @@ async function postVendorOnboardLink(
 		client,
 	});
 	return json(result);
+}
+
+/**
+ * Send a vendor a new settings link. The new nonce ends every link sent
+ * before, so this is also how the operator cuts an old link off.
+ */
+async function postVendorSettingsLink(
+	ctx: PluginContext,
+	routeCtx: RouteContext,
+): Promise<Response> {
+	const { vendorId } = (routeCtx.input ?? {}) as { vendorId?: unknown };
+	if (typeof vendorId !== "string" || !vendorId) {
+		return json({ error: "vendorId is required" }, 400);
+	}
+	const sent = await sendSettingsLink(ctx, vendorId);
+	if (!sent) return json({ error: "Vendor not found" }, 404);
+	const { url, expiresAt, emailed } = sent;
+	return json({ url, expiresAt: new Date(expiresAt).toISOString(), emailed });
 }
 
 async function getVendorPayouts(
@@ -2099,7 +2321,7 @@ async function widgetRevenue(ctx: PluginContext): Promise<Response> {
 					seven[order.currency] = (seven[order.currency] ?? 0) + net;
 				}
 			}
-			cursor = page.hasMore ? page.cursor ?? undefined : undefined;
+			cursor = page.hasMore ? (page.cursor ?? undefined) : undefined;
 		} while (cursor);
 	}
 
@@ -2130,8 +2352,7 @@ async function widgetLowStock(ctx: PluginContext): Promise<Response> {
 			const belowThresholdAt = row?.belowThresholdAt ?? data.belowThresholdAt ?? null;
 			const threshold = data.lowStockThreshold;
 			const low =
-				(threshold != null && live != null && live < threshold) ||
-				belowThresholdAt != null;
+				(threshold != null && live != null && live < threshold) || belowThresholdAt != null;
 			if (!low) return null;
 			return {
 				productId: it.id,
@@ -2189,21 +2410,14 @@ async function widgetFailedSubscriptions(ctx: PluginContext): Promise<Response> 
  * this is how a merchant restocks back to the published baseline
  * (sold 3 of 10, restock to 10).
  */
-async function postSetStock(
-	ctx: PluginContext,
-	routeCtx: RouteContext,
-): Promise<Response> {
+async function postSetStock(ctx: PluginContext, routeCtx: RouteContext): Promise<Response> {
 	const body = (routeCtx.input ?? {}) as {
 		productId?: string;
 		variantId?: string;
 		quantity?: number;
 	};
 	if (!body.productId) return json({ error: "productId required" }, 400);
-	if (
-		typeof body.quantity !== "number" ||
-		!Number.isInteger(body.quantity) ||
-		body.quantity < 0
-	) {
+	if (typeof body.quantity !== "number" || !Number.isInteger(body.quantity) || body.quantity < 0) {
 		return json({ error: "quantity must be a non-negative integer" }, 400);
 	}
 
@@ -2244,10 +2458,7 @@ async function postSetStock(
 			delta: result.delta,
 		});
 	} catch (err) {
-		return json(
-			{ error: err instanceof Error ? err.message : "Could not set stock" },
-			400,
-		);
+		return json({ error: err instanceof Error ? err.message : "Could not set stock" }, 400);
 	}
 }
 
@@ -2256,6 +2467,8 @@ async function postSetStock(
 // ────────────────────────────────────────────────────────────────────────────
 
 export const adminApiRoutes = {
+	...adminVariantRoutes,
+
 	"admin/subscription-invoice/refunds": {
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const invoiceId = new URL(routeCtx.request.url).searchParams.get("invoiceId");
@@ -2324,8 +2537,11 @@ export const adminApiRoutes = {
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
 			if (routeCtx.request.method === "POST") {
-				const body = routeCtx.input as Partial<Coupon> & { code?: string };
-				if (!body.code) return json({ error: "code required" }, 400);
+				const body = (routeCtx.input ?? {}) as Partial<Coupon> & { code?: string };
+				const problem = couponInputError(body);
+				if (problem) return json({ error: problem }, 400);
+				const refusal = await couponOwnerRefusal(ctx, routeCtx, null);
+				if (refusal) return refusal;
 				const coupon = await upsertCoupon(ctx, body as Partial<Coupon> & { code: string });
 				return json({ coupon });
 			}
@@ -2338,6 +2554,12 @@ export const adminApiRoutes = {
 			const ctx = getCtx(routeCtx, _c);
 			const id = queryOrPath(routeCtx.request, "id", "coupons");
 			if (!id) return json({ error: "Missing coupon id" }, 400);
+			const refusal = await couponOwnerRefusal(
+				ctx,
+				routeCtx,
+				await storeOf<Coupon>(ctx, "coupons").get(id),
+			);
+			if (refusal) return refusal;
 			if (routeCtx.request.method === "DELETE") {
 				await storeOf<Coupon>(ctx, "coupons").delete(id);
 				return json({ ok: true });
@@ -2500,6 +2722,19 @@ export const adminApiRoutes = {
 			return postVendorOnboardLink(ctx, routeCtx);
 		},
 	},
+	"admin/vendors/settings-link": {
+		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
+			const ctx = getCtx(routeCtx, _c);
+			if (!isAdmin(routeCtx)) {
+				return adminOnly("Only an admin can send a vendor their settings link.");
+			}
+			if (!(await requireVendorRoutesEnabled(ctx))) return vendorRoutesOffResponse();
+			if (routeCtx.request.method !== "POST") {
+				return json({ error: "Method not allowed" }, 405);
+			}
+			return postVendorSettingsLink(ctx, routeCtx);
+		},
+	},
 	"admin/vendors/item": {
 		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
@@ -2566,6 +2801,50 @@ export const adminApiRoutes = {
 			const id = queryOrPath(routeCtx.request, "id", "vendors");
 			if (!id) return json({ error: "Missing vendor id" }, 400);
 			return getVendorPayouts(ctx, id, routeCtx.request);
+		},
+	},
+	"admin/vendor-applications": {
+		permission: EDITOR_ROUTE_PERMISSION,
+		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
+			const ctx = getCtx(routeCtx, _c);
+			if (!(await requireVendorRoutesEnabled(ctx))) return vendorRoutesOffResponse();
+			return listVendorApplications(ctx, routeCtx.request);
+		},
+	},
+	"admin/vendor-applications/approve": {
+		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
+			const ctx = getCtx(routeCtx, _c);
+			if (!isAdmin(routeCtx)) return adminOnly("Only an admin can approve a vendor.");
+			if (!(await requireVendorRoutesEnabled(ctx))) return vendorRoutesOffResponse();
+			if (routeCtx.request.method !== "POST") return json({ error: "Method not allowed" }, 405);
+			const result = await approveApplication(ctx, applicationIdOf(routeCtx));
+			if (!result.ok) return json({ error: result.error }, result.status);
+			const { vendor, url, expiresAt, emailed } = result;
+			return json({ vendor, url, expiresAt: new Date(expiresAt).toISOString(), emailed });
+		},
+	},
+	"admin/vendor-applications/decline": {
+		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
+			const ctx = getCtx(routeCtx, _c);
+			if (!isAdmin(routeCtx)) return adminOnly("Only an admin can decline a vendor.");
+			if (!(await requireVendorRoutesEnabled(ctx))) return vendorRoutesOffResponse();
+			if (routeCtx.request.method !== "POST") return json({ error: "Method not allowed" }, 405);
+			const result = await declineApplication(ctx, applicationIdOf(routeCtx));
+			return result.ok ? json({ ok: true }) : json({ error: result.error }, result.status);
+		},
+	},
+	"admin/vendor-applications/item": {
+		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
+			const ctx = getCtx(routeCtx, _c);
+			if (!isAdmin(routeCtx)) return adminOnly("Only an admin can delete an application.");
+			if (!(await requireVendorRoutesEnabled(ctx))) return vendorRoutesOffResponse();
+			if (routeCtx.request.method !== "DELETE") return json({ error: "Method not allowed" }, 405);
+			const id = queryOrPath(routeCtx.request, "id", "vendor-applications");
+			if (!id || !(await getApplication(ctx, id))) {
+				return json({ error: "Application not found" }, 404);
+			}
+			await applicationsStore(ctx).delete(id);
+			return json({ ok: true });
 		},
 	},
 
@@ -2647,6 +2926,15 @@ export const adminApiRoutes = {
 				if (!isAdmin(routeCtx) && Object.keys(body).some((k) => SKIN_SETTINGS_KEYS.has(k))) {
 					return adminOnly("Only an admin can change the store's skin settings.");
 				}
+				if (
+					!isAdmin(routeCtx) &&
+					Object.keys(body).some((k) => STOREFRONT_TEXT_SETTINGS_KEYS.has(k))
+				) {
+					return adminOnly("Only an admin can change storefront text.");
+				}
+				if (!isAdmin(routeCtx) && Object.keys(body).some((k) => EXTENSION_SETTINGS_KEYS.has(k))) {
+					return adminOnly("Only an admin can change the extension secret.");
+				}
 				const currentEnabled = await ctx.kv.get<string[]>("settings:enabledCurrencies");
 				const skinIds =
 					typeof body.storefrontSkin === "string" ? await knownSkinIds(ctx) : undefined;
@@ -2688,6 +2976,7 @@ export const adminApiRoutes = {
 				_secrets: secrets,
 				_providers: await providerSettingsRows(ctx),
 				_canManagePayments: isAdmin(routeCtx),
+				_emailConfigured: !!ctx.email,
 			});
 		},
 	},
@@ -2697,7 +2986,12 @@ export const adminApiRoutes = {
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			if (!isAdmin(routeCtx)) return adminOnly("Only an admin can check payment settings.");
 			const ctx = getCtx(routeCtx, _c);
-			const client = await loadStripeClient(ctx);
+			// A key typed on the Settings page is checked before it is saved; it is never stored.
+			const { secretKey: typed } = (routeCtx.input ?? {}) as { secretKey?: unknown };
+			if (typed !== undefined && (typeof typed !== "string" || !STRIPE_SECRET_KEY.test(typed))) {
+				return json({ ok: false, error: "That is not a Stripe secret key (sk_… or rk_…)." }, 400);
+			}
+			const client = typed ? { secretKey: typed } : await loadStripeClient(ctx);
 			if (!client) {
 				return json({ ok: false, error: "Stripe secret key not set" }, 400);
 			}
@@ -2714,7 +3008,8 @@ export const adminApiRoutes = {
 					payoutsEnabled: !!account.payouts_enabled,
 				});
 			} catch (err) {
-				return json({ ok: false, error: err instanceof Error ? err.message : "Ping failed" }, 502);
+				const error = err instanceof Error ? err.message : "Ping failed";
+				return json({ ok: false, error: error.split(client.secretKey).join("[redacted]") }, 502);
 			}
 		},
 	},

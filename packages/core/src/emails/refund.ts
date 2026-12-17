@@ -4,6 +4,7 @@
  */
 
 import type { PluginContext } from "emdash";
+import { loadStorefrontTextOverridesFromKv, t, type StorefrontTextMap } from "../astro/storefront-text";
 import type { Order, Refund } from "../types";
 import { formatMoney, greet } from "./format";
 import { escapeHtml, renderHtml } from "./layout";
@@ -13,21 +14,28 @@ export interface ComposeRefundInput {
 	order: Order;
 	refund: Refund;
 	siteName: string;
+	text?: StorefrontTextMap;
 }
 
 export function composeRefundReceipt(
 	input: ComposeRefundInput,
 ): ComposedEmail {
-	const { order, refund, siteName } = input;
-	const subject = `Refund for order ${order.orderNumber}`;
+	const { order, refund, siteName, text } = input;
+	const vars = {
+		orderNumber: order.orderNumber,
+		amount: formatMoney(refund.amount),
+		reason: refund.reason ?? "",
+		site: siteName,
+	};
+	const subject = t("email.refund.subject", text, vars);
 
-	const text = [
-		greet(order.billingAddress.firstName),
+	const textBody = [
+		greet(order.billingAddress.firstName, text),
 		"",
-		`We've issued a refund of ${formatMoney(refund.amount)} against order ${order.orderNumber}.`,
-		refund.reason ? `Reason: ${refund.reason}` : "",
+		t("email.refund.body", text, vars),
+		refund.reason ? t("email.refund.reason", text, vars) : "",
 		"",
-		"Depending on your bank, funds typically arrive within 5–10 business days.",
+		t("email.refund.timing", text),
 		"",
 		`— ${siteName}`,
 	]
@@ -35,20 +43,21 @@ export function composeRefundReceipt(
 		.join("\n");
 
 	const body = `
-	<h1>Refund processed</h1>
-	<p>${escapeHtml(greet(order.billingAddress.firstName))}</p>
-	<p>We've issued a refund of <strong>${escapeHtml(formatMoney(refund.amount))}</strong> against order <strong>${escapeHtml(order.orderNumber)}</strong>.</p>
-	${refund.reason ? `<p class="muted">Reason: ${escapeHtml(refund.reason)}</p>` : ""}
-	<p>Depending on your bank, funds typically arrive within <strong>5–10 business days</strong>.</p>
-	<p class="muted" style="margin-top:24px;">If you have questions about this refund, just reply to this email.</p>`;
+	<h1>${escapeHtml(t("email.refund.heading", text))}</h1>
+	<p>${escapeHtml(greet(order.billingAddress.firstName, text))}</p>
+	<p>${escapeHtml(t("email.refund.body", text, vars))}</p>
+	${refund.reason ? `<p class="muted">${escapeHtml(t("email.refund.reason", text, vars))}</p>` : ""}
+	<p>${escapeHtml(t("email.refund.timing", text))}</p>
+	<p class="muted" style="margin-top:24px;">${escapeHtml(t("email.refund.questions", text))}</p>`;
 
 	return {
 		subject,
-		text,
+		text: textBody,
 		html: renderHtml({
 			siteName,
-			preheader: `Refund ${formatMoney(refund.amount)} for ${order.orderNumber}`,
+			preheader: t("email.refund.preheader", text, vars),
 			body,
+			footer: escapeHtml(t("email.footer", text, { site: siteName })),
 		}),
 	};
 }
@@ -64,6 +73,7 @@ export async function sendRefundReceipt(
 			order,
 			refund,
 			siteName: ctx.site.name,
+			text: await loadStorefrontTextOverridesFromKv(ctx.kv),
 		});
 		await ctx.email.send({ to: order.customerEmail, subject, text, html });
 	} catch (err) {

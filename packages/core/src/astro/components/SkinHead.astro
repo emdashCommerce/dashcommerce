@@ -10,6 +10,8 @@
 //
 // The skin's CSS is always a separate stylesheet served by the plugin as
 // text/css with nosniff; it is never inlined into a <style> element.
+// Merchant colour overrides (a scheme or brand colours) are a tiny scoped
+// block after that link so they win; values are hex/rgb/hsl only.
 // Renders nothing when no skin is active.
 
 import type { ActiveSkin } from "../skins";
@@ -23,13 +25,17 @@ const { skin } = Astro.props;
 {skin && (
   <>
     <meta name="color-scheme" content={skin.colorScheme} />
-    {skin.fontsHref && (
+    {(skin.fontsHref || skin.brandFontsHref) && (
       <>
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-        <link rel="stylesheet" href={skin.fontsHref} />
       </>
     )}
+    {skin.fontsHref && <link rel="stylesheet" href={skin.fontsHref} />}
+    {skin.brandFontsHref && <link rel="stylesheet" href={skin.brandFontsHref} data-dc-brand-fonts={skin.id} />}
     <link rel="stylesheet" href={skin.cssHref} data-dc-skin={skin.id} />
+    {skin.colorsHref && (
+      <link rel="stylesheet" href={skin.colorsHref} data-dc-skin-colors={skin.id} />
+    )}
   </>
 )}

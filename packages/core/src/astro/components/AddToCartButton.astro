@@ -3,6 +3,7 @@
 // buttons where you don't need the full ProductDetails variant UX.
 
 import AddToCartIsland from "../islands/AddToCartIsland.tsx";
+import { loadStorefrontTextOverrides } from "../storefront-text-load";
 
 interface Props {
   productId: string;
@@ -11,10 +12,12 @@ interface Props {
 }
 
 const { productId, variantId, label } = Astro.props;
+const text = await loadStorefrontTextOverrides();
 ---
 <AddToCartIsland
   client:load
   productId={productId}
   variantId={variantId}
-  label={label ?? "Add to cart"}
+  label={label}
+  text={text}
 />

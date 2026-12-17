@@ -57,6 +57,10 @@ describe("getActiveSkin", () => {
 			colorScheme: "dark",
 			cssHref: `/_emdash/api/plugins/dashcommerce/skins/css?id=precision&v=${precision?.hash}`,
 			fontsHref: `https://fonts.googleapis.com/css2?${precision?.manifest.fonts}&display=swap`,
+			brandFontsHref: null,
+			colorCss: "",
+			colorCssHash: "0",
+			colorsHref: null,
 			preview: false,
 		});
 	});
@@ -143,6 +147,89 @@ describe("getActiveSkin", () => {
 		);
 		expect(skin).toBeNull();
 	});
+
+	it("emits colour override CSS for a non-default scheme on the active skin", async () => {
+		const skin = await getActiveSkin(
+			{ url: new URL("https://s.example/"), cookies: jar() },
+			settings({
+				storefrontSkin: "calm",
+				storefrontSkinColors: { skinId: "calm", schemeId: "linen-sage", overrides: {} },
+			}),
+		);
+		expect(skin?.colorCss).toContain('html[data-skin="calm"]{');
+		expect(skin?.colorCss).toContain("--brand:#7a9a4a");
+		expect(skin?.colorsHref).toContain(`v=${skin?.colorCssHash}`);
+	});
+
+	it("does not apply colour overrides to a different previewed skin", async () => {
+		const skin = await getActiveSkin(
+			{ url: new URL("https://s.example/?skin=bold"), cookies: jar(), locals: ADMIN_LOCALS },
+			settings({
+				storefrontSkin: "calm",
+				storefrontSkinColors: { skinId: "calm", schemeId: "linen-sage", overrides: {} },
+			}),
+		);
+		expect(skin?.id).toBe("bold");
+		expect(skin?.colorCss).toBe("");
+	});
+});
+
+describe("brand fonts on the storefront", () => {
+	it("links the brand fonts for the active skin only", async () => {
+		const stored = {
+			storefrontSkin: "calm",
+			storefrontSkinColors: {
+				skinId: "calm",
+				schemeId: "",
+				overrides: {},
+				fonts: { heading: "Lato" },
+			},
+		};
+		const calm = await getActiveSkin(
+			{ url: new URL("https://s.example/"), cookies: jar() },
+			settings(stored),
+		);
+		expect(calm?.brandFontsHref).toContain("family=Lato:wght@400;500;600;700;800;900");
+		expect(calm?.colorsHref).not.toBeNull();
+		const bold = await getActiveSkin(
+			{ url: new URL("https://s.example/?skin=bold"), cookies: jar(), locals: ADMIN_LOCALS },
+			settings(stored),
+		);
+		expect(bold?.id).toBe("bold");
+		expect(bold?.brandFontsHref).toBeNull();
+	});
+});
+
+describe("font preview on the storefront", () => {
+	it("?skin= with font params previews the fonts for admins, without touching the cookie", async () => {
+		const cookies = jar();
+		const skin = await getActiveSkin(
+			{
+				url: new URL("https://s.example/?skin=calm&skin_heading=Lato&skin_body="),
+				cookies,
+				locals: ADMIN_LOCALS,
+			},
+			settings({ storefrontSkin: "bold" }),
+		);
+		expect(skin?.id).toBe("calm");
+		expect(skin?.brandFontsHref).toContain("family=Lato:");
+		expect(skin?.colorsHref).toContain("heading=Lato");
+		expect(cookies.ops).toEqual([]);
+	});
+
+	it("an unlisted preview font is ignored, and anonymous visitors get no preview", async () => {
+		const admin = await getActiveSkin(
+			{ url: new URL("https://s.example/?skin=calm&skin_heading=Nope"), cookies: jar(), locals: ADMIN_LOCALS },
+			settings({}),
+		);
+		expect(admin?.brandFontsHref).toBeNull();
+		const anon = await getActiveSkin(
+			{ url: new URL("https://s.example/?skin=calm&skin_heading=Lato"), cookies: jar() },
+			settings({ storefrontSkin: "bold" }),
+		);
+		expect(anon?.id).toBe("bold");
+		expect(anon?.brandFontsHref).toBeNull();
+	});
 });
 
 describe("canonical helpers", () => {
@@ -154,5 +241,20 @@ describe("canonical helpers", () => {
 		expect(withoutSkinParam("https://s.example/a?b=1")).toBe("https://s.example/a?b=1");
 		expect(hasSkinPreviewParam(new URL("https://s.example/?skin=x"))).toBe(true);
 		expect(hasSkinPreviewParam(new URL("https://s.example/"))).toBe(false);
+	});
+});
+
+describe("SkinHead colours", () => {
+	it("links the colour stylesheet (Astro does not fill in expressions inside <style>)", async () => {
+		const { readFile } = await import("node:fs/promises");
+		const src = await readFile(
+			new URL("../src/astro/components/SkinHead.astro", import.meta.url),
+			"utf8",
+		);
+		expect(src).toContain('<link rel="stylesheet" href={skin.colorsHref}');
+		expect(src).not.toMatch(/<style[^>]*>\{skin\.colorCss\}/);
+		const brand = src.indexOf('<link rel="stylesheet" href={skin.brandFontsHref}');
+		expect(brand).toBeGreaterThan(src.indexOf("href={skin.fontsHref}"));
+		expect(src).toContain("(skin.fontsHref || skin.brandFontsHref)");
 	});
 });

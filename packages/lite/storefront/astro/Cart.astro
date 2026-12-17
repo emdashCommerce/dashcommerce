@@ -7,39 +7,52 @@
  *   <Cart askEmail={false} />      skip the email field (Stripe asks for it)
  *   <Cart coupons={false} />       hide the coupon field
  */
+import { loadStorefrontTextOverrides, t } from "@dashcommerce/core/astro";
+
 interface Props {
 	askEmail?: boolean;
 	coupons?: boolean;
 	emptyText?: string;
 }
-const { askEmail = true, coupons = true, emptyText = "Your cart is empty." } = Astro.props;
+const text = await loadStorefrontTextOverrides();
+const { askEmail = true, coupons = true, emptyText = t("cart.empty", text) } = Astro.props;
 ---
 
-<section class="dc-cart" data-dc-cart data-dc-empty-text={emptyText}>
-	<p class="dc-cart-loading">Loading cart...</p>
+<section
+	class="dc-cart"
+	data-dc-cart
+	data-dc-empty-text={emptyText}
+	data-dc-remove={t("cart.remove", text)}
+	data-dc-tax-later={t("cart.taxAtCheckout", text)}
+	data-dc-err-update={t("cart.updateFailedGeneric", text)}
+	data-dc-err-coupon={t("coupon.rejected", text)}
+	data-dc-err-remove={t("coupon.removeFailed", text)}
+	data-dc-err-checkout={t("checkout.couldNotStart", text)}
+>
+	<p class="dc-cart-loading">{t("cart.loading", text)}</p>
 	<ul class="dc-cart-lines" data-dc-lines></ul>
 	<dl class="dc-cart-totals" data-dc-totals hidden>
-		<dt>Subtotal</dt><dd data-dc-subtotal></dd>
-		<dt data-dc-discount-row hidden>Discount</dt><dd data-dc-discount hidden></dd>
-		<dt data-dc-shipping-row>Shipping</dt><dd data-dc-shipping></dd>
-		<dt data-dc-tax-row>Tax</dt><dd data-dc-tax></dd>
-		<dt>Total</dt><dd data-dc-total></dd>
+		<dt>{t("cart.subtotal", text)}</dt><dd data-dc-subtotal></dd>
+		<dt data-dc-discount-row hidden>{t("cart.discount", text)}</dt><dd data-dc-discount hidden></dd>
+		<dt data-dc-shipping-row>{t("cart.shipping", text)}</dt><dd data-dc-shipping></dd>
+		<dt data-dc-tax-row>{t("cart.tax", text)}</dt><dd data-dc-tax></dd>
+		<dt>{t("cart.total", text)}</dt><dd data-dc-total></dd>
 	</dl>
 	{coupons && (
 		<form class="dc-coupon" data-dc-coupon hidden>
-			<label>Coupon <input name="code" autocomplete="off" data-dc-coupon-input /></label>
-			<button type="submit" data-dc-coupon-apply>Apply</button>
+			<label>{t("coupon.heading", text)} <input name="code" autocomplete="off" data-dc-coupon-input /></label>
+			<button type="submit" data-dc-coupon-apply>{t("coupon.apply", text)}</button>
 			<p class="dc-coupon-current" data-dc-coupon-current hidden>
 				<span data-dc-coupon-label></span>
-				<button type="button" data-dc-coupon-remove>Remove</button>
+				<button type="button" data-dc-coupon-remove>{t("coupon.remove", text)}</button>
 			</p>
 		</form>
 	)}
 	<form class="dc-checkout" data-dc-checkout hidden>
 		{askEmail && (
-			<label>Email <input type="email" name="email" autocomplete="email" /></label>
+			<label>{t("checkout.email", text)} <input type="email" name="email" autocomplete="email" /></label>
 		)}
-		<button type="submit">Checkout</button>
+		<button type="submit">{t("cart.checkout", text)}</button>
 		<p class="dc-message" data-dc-message role="status" aria-live="polite"></p>
 	</form>
 </section>
@@ -84,7 +97,7 @@ const { askEmail = true, coupons = true, emptyText = "Your cart is empty." } = A
 			price.textContent = formatMoney(item.lineSubtotal);
 			const remove = document.createElement("button");
 			remove.type = "button";
-			remove.textContent = "Remove";
+			remove.textContent = root.dataset.dcRemove ?? "Remove";
 			remove.addEventListener("click", () => update(item.lineId, 0));
 			li.append(title, qty, price, remove);
 			lines.append(li);
@@ -117,7 +130,7 @@ const { askEmail = true, coupons = true, emptyText = "Your cart is empty." } = A
 			}
 		}
 		text("[data-dc-shipping]", formatMoney(cart.shippingTotal));
-		text("[data-dc-tax]", cart.taxAtCheckout ? "Calculated at checkout" : formatMoney(cart.taxTotal));
+		text("[data-dc-tax]", cart.taxAtCheckout ? (root.dataset.dcTaxLater ?? "Calculated at checkout") : formatMoney(cart.taxTotal));
 		text("[data-dc-total]", formatMoney(cart.total));
 	}
 
@@ -125,7 +138,7 @@ const { askEmail = true, coupons = true, emptyText = "Your cart is empty." } = A
 		try {
 			await shop.updateItem(lineId, quantity);
 		} catch (err) {
-			text("[data-dc-message]", err instanceof Error ? err.message : "Could not update the cart");
+			text("[data-dc-message]", err instanceof Error ? err.message : (root.dataset.dcErrUpdate ?? "Could not update the cart"));
 			render(await shop.getCart());
 		}
 	}
@@ -143,14 +156,14 @@ const { askEmail = true, coupons = true, emptyText = "Your cart is empty." } = A
 			if (input) input.value = "";
 			text("[data-dc-message]", "");
 		} catch (err) {
-			text("[data-dc-message]", err instanceof Error ? err.message : "Could not apply the coupon");
+			text("[data-dc-message]", err instanceof Error ? err.message : (root?.dataset.dcErrCoupon ?? "Could not apply the coupon"));
 		}
 	});
 	couponForm?.querySelector("[data-dc-coupon-remove]")?.addEventListener("click", async () => {
 		try {
 			await shop.removeCoupon();
 		} catch (err) {
-			text("[data-dc-message]", err instanceof Error ? err.message : "Could not remove the coupon");
+			text("[data-dc-message]", err instanceof Error ? err.message : (root?.dataset.dcErrRemove ?? "Could not remove the coupon"));
 		}
 	});
 
@@ -163,7 +176,7 @@ const { askEmail = true, coupons = true, emptyText = "Your cart is empty." } = A
 		try {
 			await shop.redirectToCheckout(typeof email === "string" && email ? { email } : {});
 		} catch (err) {
-			text("[data-dc-message]", err instanceof Error ? err.message : "Could not start checkout");
+			text("[data-dc-message]", err instanceof Error ? err.message : (root?.dataset.dcErrCheckout ?? "Could not start checkout"));
 			if (button) button.disabled = false;
 		}
 	});

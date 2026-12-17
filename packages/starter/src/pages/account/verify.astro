@@ -1,0 +1,54 @@
+---
+import Shop from "../../layouts/Shop.astro";
+import { SANDBOXED } from "../../lib/edition";
+import {
+	ACCOUNT_COOKIE,
+	accountCookieOptions,
+	accountsEnabledForPage,
+	isOwnOriginPost,
+	storeOrigin,
+	verifySignIn,
+} from "@dashcommerce/core/astro";
+import AccountPanel from "@dashcommerce/core/astro/components/AccountPanel.astro";
+
+// Core-only feature: not available in the sandboxed edition.
+if (SANDBOXED || !(await accountsEnabledForPage())) return new Response("Not found", { status: 404 });
+
+// Opening the emailed link only shows a button. Email scanners open links
+// too; signing in on GET would use the one-time link up before the buyer clicks.
+let token = Astro.url.searchParams.get("token") ?? "";
+let failure: string | null = null;
+if (Astro.request.method === "POST") {
+	const origin = await storeOrigin(Astro.locals, Astro.site, Astro.url);
+	// A form posted from another site could sign this browser in to someone else's account.
+	if (!isOwnOriginPost(Astro.request, origin)) return new Response("Forbidden", { status: 403 });
+	const form = await Astro.request.formData();
+	token = String(form.get("token") ?? "");
+	const result = await verifySignIn(origin, token);
+	// `in`, not `result.ok`: this project's non-strict TS settings don't narrow on a boolean field.
+	if ("message" in result) {
+		failure = result.message;
+	} else {
+		Astro.cookies.set(ACCOUNT_COOKIE, result.sessionToken, accountCookieOptions(origin, result.expiresAt));
+		return Astro.redirect("/account", 303);
+	}
+}
+---
+<Shop title="Sign in">
+	<div class="container-narrow acc-wrap">
+		<h1>Sign in</h1>
+		{failure ? (
+			<AccountPanel me={null} notice={failure} />
+		) : token ? (
+			<section class="lookup">
+				<p>Continue to your account.</p>
+				<form method="post">
+					<input type="hidden" name="token" value={token} />
+					<button type="submit" class="acc-cta acc-cta--primary">Sign in</button>
+				</form>
+			</section>
+		) : (
+			<AccountPanel me={null} notice="This sign-in link is incomplete. Ask for a new one." />
+		)}
+	</div>
+</Shop>

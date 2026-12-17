@@ -12,6 +12,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { CheckoutMode, TaxMode, VendorApplicationMode } from "../../settings/schema";
 import {
 	Alert,
 	Button,
@@ -29,8 +30,9 @@ import {
 	toast,
 	usePluginAPI,
 } from "../kit";
-import type { CheckoutMode, TaxMode } from "../../settings/schema";
 import { T } from "../theme";
+import { TabBar } from "../ui/Tabs";
+import { APPLICATION_MODE_LABELS } from "../vendor-applications";
 import { ProviderCards } from "./ProviderCards";
 
 type Group =
@@ -39,8 +41,11 @@ type Group =
 	| "reviews"
 	| "downloads"
 	| "marketing"
+	| "accounts"
 	| "connect"
-	| "stripe";
+	| "vendors"
+	| "stripe"
+	| "extensions";
 
 interface GroupSpec {
 	id: Group;
@@ -77,6 +82,11 @@ const GROUPS: GroupSpec[] = [
 			"Controls how long signed download URLs stay valid and how many times each link can be used.",
 	},
 	{
+		id: "accounts",
+		title: "Customer accounts",
+		description: "Buyers sign in with a link sent to their email. No passwords.",
+	},
+	{
 		id: "marketing",
 		title: "Marketing",
 		description: "Abandoned-cart cadence and recovery token lifetime.",
@@ -87,7 +97,89 @@ const GROUPS: GroupSpec[] = [
 		description:
 			"Enable to onboard vendors and split payouts on each sale. Disable to run as a single seller.",
 	},
+	{
+		id: "vendors",
+		title: "New vendors",
+		description: "How sellers join from the Sell with us page.",
+	},
+	{
+		id: "extensions",
+		title: "Extensions",
+		description:
+			"Shared secret for sibling plugins such as print-on-demand. They send it as X-DashCommerce-Extension-Secret. EmDash plugins cannot call each other in-process.",
+	},
 ];
+
+export type SettingsTab =
+	| "general"
+	| "payments"
+	| "connect"
+	| "reviews"
+	| "downloads"
+	| "marketing";
+
+/** Tabs in order, each holding one or more of the groups above. */
+export const TABS: Array<{ id: SettingsTab; label: string; groups: Group[] }> = [
+	{ id: "general", label: "General", groups: ["store", "accounts"] },
+	{ id: "payments", label: "Payments", groups: ["provider", "stripe", "extensions"] },
+	{ id: "connect", label: "Multi-vendor", groups: ["connect", "vendors"] },
+	{ id: "reviews", label: "Reviews", groups: ["reviews"] },
+	{ id: "downloads", label: "Downloads", groups: ["downloads"] },
+	{ id: "marketing", label: "Marketing", groups: ["marketing"] },
+];
+
+const GENERAL_KEYS = new Set([
+	"storeCountry",
+	"enabledCurrencies",
+	"defaultCurrency",
+	"customerAccountsEnabled",
+]);
+
+/**
+ * The tab a setting key is edited on. Stripe and provider credential keys
+ * (`<providerId>SecretKey`, …) are dynamic, so they fall through to Payments.
+ */
+export function tabForKey(key: string): SettingsTab {
+	if (GENERAL_KEYS.has(key)) return "general";
+	if (
+		key.startsWith("connect") ||
+		key.startsWith("stripeConnect") ||
+		key === "vendorApplications"
+	) {
+		return "connect";
+	}
+	if (key.startsWith("reviews")) return "reviews";
+	if (key.startsWith("download")) return "downloads";
+	if (key.startsWith("abandonedCart")) return "marketing";
+	return "payments";
+}
+
+/**
+ * Whether the store takes vendor applications, so the "New vendors" setting
+ * matters: the same rule as `isMarketplace` in vendors/readiness.ts.
+ */
+export function vendorSignupShown(activeProviderId: string, connectEnabled: boolean): boolean {
+	return activeProviderId !== "stripe" || connectEnabled;
+}
+
+export interface TabMark {
+	unsaved: number;
+	errors: number;
+}
+
+/** Unsaved changes and errors per tab, so nothing on a hidden tab goes unseen. */
+export function tabMarks(
+	dirtyKeys: readonly string[],
+	errorKeys: readonly string[],
+): Record<SettingsTab, TabMark> {
+	const marks = Object.fromEntries(TABS.map((t) => [t.id, { unsaved: 0, errors: 0 }])) as Record<
+		SettingsTab,
+		TabMark
+	>;
+	for (const key of dirtyKeys) marks[tabForKey(key)].unsaved++;
+	for (const key of errorKeys) marks[tabForKey(key)].errors++;
+	return marks;
+}
 
 interface SettingsShape {
 	defaultCurrency: string | null;
@@ -98,6 +190,7 @@ interface SettingsShape {
 	taxAppliesToShipping: boolean | null;
 	reviewsRequireApproval: boolean | null;
 	reviewsRequirePurchase: boolean | null;
+	customerAccountsEnabled: boolean | null;
 	downloadTokenTtlHours: number | null;
 	downloadMaxUses: number | null;
 	downloadGrantExpiryDays: number | null;
@@ -105,11 +198,14 @@ interface SettingsShape {
 	abandonedCartTokenTtlDays: number | null;
 	connectEnabled: boolean | null;
 	connectPlatformFeePercent: number | null;
+	vendorApplications: VendorApplicationMode | null;
 	// Secrets are never sent down (server omits them), but the draft
 	// accepts strings when the operator types a new value to commit.
 	stripeSecretKey: string | null;
 	stripePublishableKey: string | null;
 	stripeWebhookSecret: string | null;
+	stripeConnectWebhookSecret: string | null;
+	extensionSecret: string | null;
 	checkoutMode: CheckoutMode | null;
 	paymentProvider: string | null;
 	_secrets: Record<string, SecretMeta>;
@@ -117,6 +213,8 @@ interface SettingsShape {
 	_providers?: ProviderRow[];
 	/** False for non-admins. Absent from older servers: treat as allowed. */
 	_canManagePayments?: boolean;
+	/** Whether EmDash has an email provider. Absent from older servers. */
+	_emailConfigured?: boolean;
 }
 
 interface SecretMeta {
@@ -185,6 +283,7 @@ export function SettingsPage() {
 	const [loadError, setLoadError] = useState<string | null>(null);
 	const [errors, setErrors] = useState<Record<string, string>>({});
 	const touched = useRef(new Set<keyof Draft>());
+	const [tab, setTab] = useState<SettingsTab>("general");
 
 	const reload = useCallback(async () => {
 		setLoadError(null);
@@ -252,10 +351,11 @@ export function SettingsPage() {
 					| undefined;
 				if (body?.errors) {
 					setErrors(body.errors);
-					toast.error(
-						"Some fields need attention",
-						"Review the highlighted inputs.",
-					);
+					// Show the first tab with an error unless the open one has one.
+					const errorTabs = Object.keys(body.errors).map(tabForKey);
+					const [firstErrorTab] = errorTabs;
+					if (firstErrorTab && !errorTabs.includes(tab)) setTab(firstErrorTab);
+					toast.error("Some fields need attention", "Review the highlighted inputs.");
 					return;
 				}
 				if (body?.error) {
@@ -263,10 +363,7 @@ export function SettingsPage() {
 					return;
 				}
 			}
-			toast.error(
-				"Save failed",
-				err instanceof Error ? err.message : "Unknown error",
-			);
+			toast.error("Save failed", err instanceof Error ? err.message : "Unknown error");
 		} finally {
 			setSaving(false);
 		}
@@ -293,8 +390,7 @@ export function SettingsPage() {
 	if (!saved) return <Loading />;
 
 	const connectEnabled = !!effective("connectEnabled");
-	const enabledCurrencies =
-		(effective("enabledCurrencies") as string[] | null | undefined) ?? [];
+	const enabledCurrencies = (effective("enabledCurrencies") as string[] | null | undefined) ?? [];
 
 	const showProviderPicker = (saved._providers?.length ?? 0) > 1;
 	// With a choice of providers, a new store starts with none selected;
@@ -303,8 +399,7 @@ export function SettingsPage() {
 	const selectedProviderId = selectedProvider(saved, draft, showProviderPicker);
 	const activeProviderId = selectedProviderId ?? "stripe";
 	const activeProvider = saved._providers?.find((p) => p.id === activeProviderId);
-	const needsStripeKey =
-		selectedProviderId === "stripe" && !saved._secrets?.stripeSecretKey?.isSet;
+	const needsStripeKey = selectedProviderId === "stripe" && !saved._secrets?.stripeSecretKey?.isSet;
 	const needsProviderKey =
 		selectedProviderId !== null &&
 		selectedProviderId !== "stripe" &&
@@ -321,9 +416,15 @@ export function SettingsPage() {
 	 */
 	function groupView(group: GroupSpec): GroupSpec | null {
 		if (group.id === "provider") return showProviderPicker ? group : null;
+		if (group.id === "vendors") {
+			return vendorSignupShown(activeProviderId, connectEnabled) ? group : null;
+		}
 		if (stripeActive) return group;
 		// Nothing chosen yet: no provider-specific cards until the merchant picks.
-		if (needsProviderChoice && (group.id === "stripe" || (group.id === "connect" && !connectEnabled))) {
+		if (
+			needsProviderChoice &&
+			(group.id === "stripe" || (group.id === "connect" && !connectEnabled))
+		) {
 			return null;
 		}
 		if (group.id === "stripe") {
@@ -340,85 +441,113 @@ export function SettingsPage() {
 		return group;
 	}
 	const visibleGroups = GROUPS.map(groupView).filter((g): g is GroupSpec => g !== null);
+	const visibleTabs = TABS.filter((t) => visibleGroups.some((g) => t.groups.includes(g.id)));
+	// A tab can disappear (say, Multi-vendor when another provider is picked).
+	const activeTab = visibleTabs.some((t) => t.id === tab) ? tab : "general";
+	const marks = tabMarks(dirtyKeys as string[], Object.keys(errors));
+	const goToPayments = (
+		<>
+			{" "}
+			{activeTab !== "payments" && (
+				<Button variant="secondary" onClick={() => setTab("payments")}>
+					Go to Payments
+				</Button>
+			)}
+		</>
+	);
 
 	return (
-		<div
-			style={{ display: "flex", flexDirection: "column", gap: 16, paddingBottom: 80 }}
-		>
+		<div style={{ display: "flex", flexDirection: "column", gap: 16, paddingBottom: 80 }}>
 			{needsStripeKey && (
 				<Alert type="warning" title="Finish setup">
-					Add a Stripe secret key below to start accepting payments. Test keys
-					start with <code>sk_test_</code>. Grab them at{" "}
-					<a
-						href="https://dashboard.stripe.com/test/apikeys"
-						target="_blank"
-						rel="noreferrer"
-					>
+					Add a Stripe secret key under Payments to start accepting payments. Test keys start with{" "}
+					<code>sk_test_</code>. Grab them at{" "}
+					<a href="https://dashboard.stripe.com/test/apikeys" target="_blank" rel="noreferrer">
 						dashboard.stripe.com/test/apikeys
 					</a>
-					.
+					.{goToPayments}
 				</Alert>
 			)}
 
 			{needsProviderChoice && (
 				<Alert type="warning" title="Payments aren't set up yet">
-					Choose a payment provider under Payments. Customers can't check out until one
-					is set up.
+					Choose a payment provider under Payments. Customers can't check out until one is set up.
+					{goToPayments}
 				</Alert>
 			)}
 
 			{needsProviderKey && activeProvider && (
 				<Alert type="warning" title="Finish setup">
-					Add your {activeProvider.label} secret key under Payment provider to start
-					accepting payments.
+					Add your {activeProvider.label} secret key under Payments to start accepting payments.
+					{goToPayments}
 				</Alert>
 			)}
 
-			<Alert type="info" title="Tax settings live in Tax">
-				Tax mode and rates are configured on the dedicated Tax page to keep
-				flat-rate, table, and Stripe Tax controls in one place.
-			</Alert>
+			<SettingsTabBar tabs={visibleTabs} active={activeTab} marks={marks} onSelect={setTab} />
 
-			{visibleGroups.map((group) => (
-				<Card key={group.id} title={group.title}>
-					{group.description && (
-						<p
-							style={{
-								color: T.textMuted,
-								margin: "0 0 0.75rem",
-								fontSize: "0.9em",
-							}}
-						>
-							{group.description}
-						</p>
-					)}
-					{isPaymentGroup(group.id) && saved._canManagePayments === false && (
-						<Alert type="info" title="Admins only">
-							Only an admin can change payment settings.
-						</Alert>
-					)}
-					{group.id === "connect" && saved._canManagePayments === false && (
-						<Alert type="info" title="Admins only">
-							Only an admin can change vendor payout settings.
-						</Alert>
-					)}
-					<GroupBody
-						group={group.id}
-						saved={saved}
-						draft={draft}
-						errors={errors}
-						enabledCurrencies={enabledCurrencies}
-						connectEnabled={connectEnabled}
-						stripeActive={stripeActive}
-						setField={setField}
-						disabled={
-							saving ||
-							((isPaymentGroup(group.id) || group.id === "connect") &&
-								saved._canManagePayments === false)
-						}
-					/>
-				</Card>
-			))}
+			<div
+				role="tabpanel"
+				id={`dc-settings-panel-${activeTab}`}
+				aria-labelledby={`dc-settings-tab-${activeTab}`}
+				style={{ display: "flex", flexDirection: "column", gap: 16 }}
+			>
+				{activeTab === "general" && (
+					<Alert type="info" title="Tax settings live in Tax">
+						Tax mode and rates are configured on the dedicated Tax page to keep flat-rate, table,
+						and Stripe Tax controls in one place.
+					</Alert>
+				)}
+
+				{visibleGroups
+					.filter((group) => TABS.find((t) => t.id === activeTab)?.groups.includes(group.id))
+					.map((group) => (
+						<Card key={group.id} title={group.title}>
+							{group.description && (
+								<p
+									style={{
+										color: T.textMuted,
+										margin: "0 0 0.75rem",
+										fontSize: "0.9em",
+									}}
+								>
+									{group.description}
+								</p>
+							)}
+							{isPaymentGroup(group.id) && saved._canManagePayments === false && (
+								<Alert type="info" title="Admins only">
+									Only an admin can change payment settings.
+								</Alert>
+							)}
+							{group.id === "connect" && saved._canManagePayments === false && (
+								<Alert type="info" title="Admins only">
+									Only an admin can change vendor payout settings.
+								</Alert>
+							)}
+							{group.id === "extensions" && saved._canManagePayments === false && (
+								<Alert type="info" title="Admins only">
+									Only an admin can change the extension secret.
+								</Alert>
+							)}
+							<GroupBody
+								group={group.id}
+								saved={saved}
+								draft={draft}
+								errors={errors}
+								enabledCurrencies={enabledCurrencies}
+								connectEnabled={connectEnabled}
+								stripeActive={stripeActive}
+								setField={setField}
+								disabled={
+									saving ||
+									((isPaymentGroup(group.id) ||
+										group.id === "connect" ||
+										group.id === "extensions") &&
+										saved._canManagePayments === false)
+								}
+							/>
+						</Card>
+					))}
+			</div>
 
 			<StickyBar
 				isDirty={isDirty}
@@ -469,7 +598,7 @@ function eff<K extends keyof Draft>(
 	return savedValue(saved, key) as Draft[K] | undefined;
 }
 
-function GroupBody({
+export function GroupBody({
 	group,
 	saved,
 	draft,
@@ -584,24 +713,23 @@ function GroupBody({
 							</FormField>
 						) : (
 							<p style={{ color: T.textMuted, margin: "0 0 0.75rem", fontSize: "0.9em" }}>
-								Customers pay on {selected.label}'s hosted page and come back to your
-								store.
+								Customers pay on {selected.label}'s hosted page and come back to your store.
 							</p>
 						)}
 						{!selected.checkoutStyles?.includes("on_page") &&
 							eff("checkoutMode", saved, draft) === "embedded" && (
-							<Alert type="warning" title="Checkout is set to embedded">
-								{selected.label} doesn't offer on-page checkout, so checkout will
-								refuse payments until it is set to hosted.{" "}
-								<Button
-									variant="secondary"
-									onClick={() => setField("checkoutMode", "hosted")}
-									disabled={disabled}
-								>
-									Switch to hosted
-								</Button>
-							</Alert>
-						)}
+								<Alert type="warning" title="Checkout is set to embedded">
+									{selected.label} doesn't offer on-page checkout, so checkout will refuse payments
+									until it is set to hosted.{" "}
+									<Button
+										variant="secondary"
+										onClick={() => setField("checkoutMode", "hosted")}
+										disabled={disabled}
+									>
+										Switch to hosted
+									</Button>
+								</Alert>
+							)}
 						<SecretField
 							keyName={`${selected.id}SecretKey`}
 							label={selected.credentialFields?.secretKey?.label ?? `${selected.label} secret key`}
@@ -630,9 +758,7 @@ function GroupBody({
 						{selected.credentialFields?.publicKey && (
 							<SecretField
 								keyName={`${selected.id}PublicKey`}
-								label={
-									selected.credentialFields.publicKey.label ?? `${selected.label} public key`
-								}
+								label={selected.credentialFields.publicKey.label ?? `${selected.label} public key`}
 								description={credentialDescription(selected.credentialFields.publicKey)}
 								meta={selected.secrets?.publicKey}
 								saved={saved}
@@ -658,23 +784,21 @@ function GroupBody({
 		return (
 			<>
 				{stripeActive && (
-				<FormField
-					label="Checkout flow"
-					description="Hosted redirects the customer to a Stripe-hosted page (less PCI scope, mobile-friendly, minimal UI to maintain). Embedded keeps the payment form on your storefront using Stripe Elements."
-					error={errors.checkoutMode}
-				>
-					<Select
-						value={checkoutModeValue}
-						options={[
-							{ value: "hosted", label: "Hosted by Stripe (recommended)" },
-							{ value: "embedded", label: "Embedded (Stripe Elements on-site)" },
-						]}
-						onChange={(e) =>
-							setField("checkoutMode", e.currentTarget.value as CheckoutMode)
-						}
-						disabled={disabled}
-					/>
-				</FormField>
+					<FormField
+						label="Checkout flow"
+						description="Hosted redirects the customer to a Stripe-hosted page (less PCI scope, mobile-friendly, minimal UI to maintain). Embedded keeps the payment form on your storefront using Stripe Elements."
+						error={errors.checkoutMode}
+					>
+						<Select
+							value={checkoutModeValue}
+							options={[
+								{ value: "hosted", label: "Hosted by Stripe (recommended)" },
+								{ value: "embedded", label: "Embedded (Stripe Elements on-site)" },
+							]}
+							onChange={(e) => setField("checkoutMode", e.currentTarget.value as CheckoutMode)}
+							disabled={disabled}
+						/>
+					</FormField>
 				)}
 				<SecretField
 					keyName="stripeSecretKey"
@@ -709,7 +833,7 @@ function GroupBody({
 					setField={setField}
 					disabled={disabled}
 				/>
-				<StripePing />
+				<StripePing typedKey={(draft.stripeSecretKey as string | undefined)?.trim() || undefined} />
 			</>
 		);
 	}
@@ -796,6 +920,30 @@ function GroupBody({
 		);
 	}
 
+	if (group === "accounts") {
+		const enabled = !!eff("customerAccountsEnabled", saved, draft);
+		return (
+			<>
+				<FormField
+					description="Let buyers sign in with an emailed link to see their orders, downloads and addresses."
+					error={errors.customerAccountsEnabled}
+				>
+					<Toggle
+						label="Customer accounts"
+						checked={enabled}
+						onChange={(v) => setField("customerAccountsEnabled", v)}
+						disabled={disabled}
+					/>
+				</FormField>
+				{enabled && saved._emailConfigured === false && (
+					<Alert type="warning">
+						Sign-in links need an email provider. Set one up under EmDash → Settings → Email.
+					</Alert>
+				)}
+			</>
+		);
+	}
+
 	if (group === "marketing") {
 		return (
 			<>
@@ -829,6 +977,77 @@ function GroupBody({
 						{...(errors.abandonedCartTokenTtlDays ? { invalid: true } : {})}
 					/>
 				</FormField>
+			</>
+		);
+	}
+
+	if (group === "vendors") {
+		return (
+			<FormField
+				label="Applications"
+				description="Approve: you approve each application on the Vendors page. Anyone: the settings link is emailed as soon as they apply."
+				error={errors.vendorApplications}
+			>
+				<Select
+					value={(eff("vendorApplications", saved, draft) as string | null) ?? "approve"}
+					options={Object.entries(APPLICATION_MODE_LABELS).map(([value, label]) => ({
+						value,
+						label,
+					}))}
+					onChange={(e) =>
+						setField("vendorApplications", e.currentTarget.value as VendorApplicationMode)
+					}
+					disabled={disabled}
+				/>
+			</FormField>
+		);
+	}
+
+	if (group === "extensions") {
+		const generated = typeof draft.extensionSecret === "string" ? draft.extensionSecret : "";
+		return (
+			<>
+				{generated ? (
+					<FormField
+						label="Extension shared secret"
+						description="Copy this now, then save. It is masked after save. Sibling plugins send it as X-DashCommerce-Extension-Secret."
+						error={errors.extensionSecret}
+					>
+						<Input
+							value={generated}
+							onChange={(e) => {
+								const raw = e.currentTarget.value;
+								setField("extensionSecret", raw === "" ? undefined : raw);
+							}}
+							autoComplete="off"
+							disabled={disabled}
+						/>
+					</FormField>
+				) : (
+					<SecretField
+						keyName="extensionSecret"
+						label="Extension shared secret"
+						description="At least 16 characters. Sibling plugins send this as X-DashCommerce-Extension-Secret (or Authorization: Bearer). Generate one, copy it, then save."
+						saved={saved}
+						draft={draft}
+						errors={errors}
+						setField={setField}
+						disabled={disabled}
+					/>
+				)}
+				<Button
+					variant="secondary"
+					disabled={disabled}
+					onClick={() => {
+						const bytes = new Uint8Array(32);
+						crypto.getRandomValues(bytes);
+						let hex = "";
+						for (const b of bytes) hex += b.toString(16).padStart(2, "0");
+						setField("extensionSecret", hex);
+					}}
+				>
+					Generate a secret
+				</Button>
 			</>
 		);
 	}
@@ -867,6 +1086,18 @@ function GroupBody({
 						{...(errors.connectPlatformFeePercent ? { invalid: true } : {})}
 					/>
 				</FormField>
+				{connectEnabled && (
+					<SecretField
+						keyName="stripeConnectWebhookSecret"
+						label="Connected accounts webhook secret"
+						description="whsec_… from a Stripe “Connected accounts” destination sending account.updated and payout.* to the same webhook URL."
+						saved={saved}
+						draft={draft}
+						errors={errors}
+						setField={setField}
+						disabled={disabled}
+					/>
+				)}
 			</>
 		);
 	}
@@ -911,9 +1142,7 @@ function SecretField({
 		<FormField
 			label={label}
 			description={
-				meta?.isSet
-					? `Leave blank to keep current (${meta.hint ?? "set"}).`
-					: description
+				meta?.isSet ? `Leave blank to keep current (${meta.hint ?? "set"}).` : description
 			}
 			error={errors[keyName]}
 		>
@@ -932,7 +1161,8 @@ function SecretField({
 	);
 }
 
-function StripePing() {
+/** Checks the secret key typed above when there is one, otherwise the saved key. */
+function StripePing({ typedKey }: { typedKey?: string }) {
 	const api = usePluginAPI();
 	const [pending, setPending] = useState(false);
 	const [result, setResult] = useState<
@@ -948,7 +1178,7 @@ function StripePing() {
 			const res = await api.post<
 				| { ok: true; accountId: string; chargesEnabled: boolean; payoutsEnabled: boolean }
 				| { ok: false; error: string }
-			>("admin/stripe/ping");
+			>("admin/stripe/ping", typedKey ? { secretKey: typedKey } : {});
 			setResult(res);
 			if (res.ok) toast.success("Stripe connection verified");
 			else toast.error("Stripe check failed", res.error);
@@ -1028,6 +1258,76 @@ function ProviderConnectionCheck({ providerId, label }: { providerId: string; la
 	);
 }
 
+const srOnly: React.CSSProperties = {
+	position: "absolute",
+	width: 1,
+	height: 1,
+	overflow: "hidden",
+	clip: "rect(0 0 0 0)",
+	whiteSpace: "nowrap",
+};
+
+/** The admin tab bar, with a count on tabs holding errors or unsaved changes. */
+export function SettingsTabBar({
+	tabs,
+	active,
+	marks,
+	onSelect,
+}: {
+	tabs: Array<{ id: SettingsTab; label: string }>;
+	active: SettingsTab;
+	marks: Record<SettingsTab, TabMark>;
+	onSelect: (tab: SettingsTab) => void;
+}) {
+	return (
+		<TabBar
+			idPrefix="dc-settings"
+			label="Settings"
+			active={active}
+			onSelect={onSelect}
+			tabs={tabs.map((t) => {
+				const { errors, unsaved } = marks[t.id];
+				return {
+					id: t.id,
+					label: (
+						<>
+							{t.label}
+							{(errors > 0 || unsaved > 0) && (
+								<span
+									data-mark={errors > 0 ? "error" : "unsaved"}
+									aria-hidden="true"
+									style={{
+										marginLeft: 6,
+										display: "inline-block",
+										minWidth: 18,
+										padding: "0 5px",
+										borderRadius: 9,
+										fontSize: "0.75em",
+										lineHeight: "18px",
+										fontWeight: 600,
+										color: T.onFill,
+										background: errors > 0 ? T.dangerBg : T.warning,
+									}}
+								>
+									{errors > 0 ? errors : unsaved}
+								</span>
+							)}
+							{errors > 0 && (
+								<span style={srOnly}>{` (${errors} error${errors === 1 ? "" : "s"})`}</span>
+							)}
+							{errors === 0 && unsaved > 0 && (
+								<span style={srOnly}>
+									{` (${unsaved} unsaved change${unsaved === 1 ? "" : "s"})`}
+								</span>
+							)}
+						</>
+					),
+				};
+			})}
+		/>
+	);
+}
+
 function StickyBar({
 	isDirty,
 	dirtyCount,
@@ -1068,18 +1368,10 @@ function StickyBar({
 						: "All changes saved"}
 			</span>
 			<div style={{ display: "flex", gap: 8 }}>
-				<Button
-					variant="secondary"
-					onClick={onDiscard}
-					disabled={!isDirty || saving}
-				>
+				<Button variant="secondary" onClick={onDiscard} disabled={!isDirty || saving}>
 					Discard
 				</Button>
-				<Button
-					variant="primary"
-					onClick={onSave}
-					disabled={!isDirty || saving}
-				>
+				<Button variant="primary" onClick={onSave} disabled={!isDirty || saving}>
 					{saving ? "Saving…" : "Save all"}
 				</Button>
 			</div>

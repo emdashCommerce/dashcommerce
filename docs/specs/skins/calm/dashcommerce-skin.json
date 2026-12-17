@@ -7,9 +7,185 @@
 	"tokenContract": 1,
 	"colorScheme": "light",
 	"fonts": "family=Inter:wght@400;500;600;700&family=Nunito+Sans:opsz,wght@6..12,300;6..12,400;6..12,600",
-	"swatch": ["#f3f2ed", "#121218", "#ffb020"],
+	"swatch": [
+		"#f3f2ed",
+		"#121218",
+		"#ffb020"
+	],
 	"css": "skin.css",
 	"description": "Light, warm grey shelves, quiet type.",
 	"author": "DashCommerce",
-	"license": "MIT"
+	"license": "MIT",
+	"colors": [
+		{
+			"token": "--brand",
+			"label": "Brand",
+			"default": "#ffb020"
+		},
+		{
+			"token": "--brand-text",
+			"label": "Brand text",
+			"default": "#8a5200"
+		},
+		{
+			"token": "--accent",
+			"label": "Primary",
+			"default": "#121218"
+		},
+		{
+			"token": "--accent-on",
+			"label": "On primary",
+			"default": "#ffffff"
+		},
+		{
+			"token": "--bg",
+			"label": "Background",
+			"default": "#ffffff"
+		},
+		{
+			"token": "--bg-2",
+			"label": "Background alt",
+			"default": "#f3f2ed"
+		},
+		{
+			"token": "--surface",
+			"label": "Surface",
+			"default": "#ffffff"
+		},
+		{
+			"token": "--surface-2",
+			"label": "Surface alt",
+			"default": "#ecebe4"
+		},
+		{
+			"token": "--text",
+			"label": "Text",
+			"default": "#121218"
+		},
+		{
+			"token": "--text-muted",
+			"label": "Muted text",
+			"default": "#55555f"
+		},
+		{
+			"token": "--border-strong",
+			"label": "Border",
+			"default": "#c5c4bc"
+		},
+		{
+			"token": "--button-bg",
+			"label": "Button background",
+			"default": "#121218"
+		},
+		{
+			"token": "--button-text",
+			"label": "Button text",
+			"default": "#ffffff"
+		},
+		{
+			"token": "--focus",
+			"label": "Focus ring",
+			"default": "#8a5200"
+		},
+		{
+			"token": "--ember",
+			"label": "Danger",
+			"default": "#b42318"
+		},
+		{
+			"token": "--success",
+			"label": "Success",
+			"default": "#1f7a45"
+		}
+	],
+	"schemes": [
+		{
+			"id": "default",
+			"name": "Calm shelf",
+			"values": {
+				"--brand": "#ffb020",
+				"--brand-text": "#8a5200",
+				"--accent": "#121218",
+				"--accent-on": "#ffffff",
+				"--bg": "#ffffff",
+				"--bg-2": "#f3f2ed",
+				"--surface": "#ffffff",
+				"--surface-2": "#ecebe4",
+				"--text": "#121218",
+				"--text-muted": "#55555f",
+				"--border-strong": "#c5c4bc",
+				"--button-bg": "#121218",
+				"--button-text": "#ffffff",
+				"--focus": "#8a5200",
+				"--ember": "#b42318",
+				"--success": "#1f7a45"
+			}
+		},
+		{
+			"id": "linen-sage",
+			"name": "Linen sage",
+			"values": {
+				"--brand": "#7a9a4a",
+				"--brand-text": "#3d5a1f",
+				"--accent": "#1c2416",
+				"--accent-on": "#f7f4ea",
+				"--bg": "#f7f4ea",
+				"--bg-2": "#eee8d8",
+				"--surface": "#f7f4ea",
+				"--surface-2": "#e4ddcc",
+				"--text": "#1c2416",
+				"--text-muted": "#5a6350",
+				"--border-strong": "#c9c2b0",
+				"--button-bg": "#1c2416",
+				"--button-text": "#f7f4ea",
+				"--focus": "#3d5a1f",
+				"--ember": "#a33a2c",
+				"--success": "#2f6b3a"
+			}
+		},
+		{
+			"id": "paper-ocean",
+			"name": "Paper ocean",
+			"values": {
+				"--brand": "#3d7ab5",
+				"--brand-text": "#1d4e7a",
+				"--accent": "#152033",
+				"--accent-on": "#f4f6f8",
+				"--bg": "#f4f6f8",
+				"--bg-2": "#e6edf3",
+				"--surface": "#ffffff",
+				"--surface-2": "#dce6ee",
+				"--text": "#152033",
+				"--text-muted": "#54657a",
+				"--border-strong": "#b7c4d0",
+				"--button-bg": "#152033",
+				"--button-text": "#f4f6f8",
+				"--focus": "#1d4e7a",
+				"--ember": "#b42318",
+				"--success": "#1f7a45"
+			}
+		},
+		{
+			"id": "dusk-clay",
+			"name": "Dusk clay",
+			"values": {
+				"--brand": "#c47a4a",
+				"--brand-text": "#7a3d1c",
+				"--accent": "#2a1c18",
+				"--accent-on": "#f6efe8",
+				"--bg": "#f6efe8",
+				"--bg-2": "#eadfd4",
+				"--surface": "#f6efe8",
+				"--surface-2": "#e0d0c4",
+				"--text": "#2a1c18",
+				"--text-muted": "#6b5348",
+				"--border-strong": "#cbb6a8",
+				"--button-bg": "#2a1c18",
+				"--button-text": "#f6efe8",
+				"--focus": "#7a3d1c",
+				"--ember": "#b42318",
+				"--success": "#2f6b3a"
+			}
+		}
+	]
 }

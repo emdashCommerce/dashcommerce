@@ -45,13 +45,18 @@ import { adminApiRoutes } from "./routes/admin-api";
 import { cartRoutes } from "./routes/cart";
 import { checkoutRoutes } from "./routes/checkout";
 import { configCheckRoutes } from "./routes/config-check";
+import { accountRoutes } from "./routes/account";
 import { customerPortalRoutes } from "./routes/customer-portal";
 import { downloadsRoutes } from "./routes/downloads";
+import { extensionApiRoutes } from "./routes/extension-api";
 import { ordersPublicRoutes } from "./routes/orders-public";
+import { productsPublicRoutes } from "./routes/products-public";
 import { reviewsPublicRoutes } from "./routes/reviews-public";
 import { skinsRoutes } from "./routes/skins";
-import { subscriptionsPublicRoutes } from "./routes/subscriptions-public";
 import { stockRoutes } from "./routes/stock";
+import { vendorApplyRoutes } from "./routes/vendor-apply";
+import { vendorSettingsRoutes } from "./routes/vendor-settings";
+import { subscriptionsPublicRoutes } from "./routes/subscriptions-public";
 import { webhookRoutes } from "./routes/webhook";
 import { DASHCOMMERCE_STORAGE } from "./storage-collections";
 import { validateEmDashCompatibility } from "./version-check";
@@ -105,12 +110,17 @@ export const ROUTES = {
 	...cartRoutes,
 	...checkoutRoutes,
 	...configCheckRoutes,
+	...accountRoutes,
 	...customerPortalRoutes,
 	...downloadsRoutes,
+	...extensionApiRoutes,
 	...ordersPublicRoutes,
+	...productsPublicRoutes,
 	...reviewsPublicRoutes,
 	...subscriptionsPublicRoutes,
 	...stockRoutes,
+	...vendorSettingsRoutes,
+	...vendorApplyRoutes,
 	...webhookRoutes,
 	...skinsRoutes,
 	...adminApiRoutes,
@@ -189,6 +199,7 @@ const ADMIN_PAGES: PluginAdminPage[] = [
 	{ path: "/menus", label: "Menus", icon: "list" },
 	{ path: "/reports", label: "Reports", icon: "bar-chart" },
 	{ path: "/appearance", label: "Appearance", icon: "palette" },
+	{ path: "/storefront-text", label: "Storefront text", icon: "type" },
 	{ path: "/settings", label: "Settings", icon: "settings" },
 ];
 

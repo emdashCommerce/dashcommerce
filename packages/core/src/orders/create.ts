@@ -14,6 +14,7 @@
  *   6. Increment coupon usage counts.
  *   7. Release stock lock.
  *   8. Send receipt email (swallow errors).
+ *   9. Email each vendor their part of the order (swallow errors).
  *
  * Subscription + download-grant flows from phases 7/8 are hook points —
  * their absence does not block the order path.
@@ -22,7 +23,7 @@
 import type { PluginContext, StorageCollection } from "emdash";
 import { releaseLock } from "../cart/lock";
 import { type IssuedGrant, issueGrantsForOrder } from "../downloads/grant";
-import { decrementForOrderItem, OversoldError } from "../inventory/decrement";
+import { OversoldError, decrementForOrderItem } from "../inventory/decrement";
 import { money, zero } from "../money";
 import type { StripePaymentIntent } from "../stripe/payment-intents";
 import type {
@@ -37,7 +38,9 @@ import type {
 } from "../types";
 import { randomId } from "../util/ids";
 import { isUniqueViolation } from "../util/storage";
+import { emitOrderPaid } from "./integration-events";
 import { orderItemFromStorage, orderItemToStorage } from "./order-item-storage";
+import { sendVendorOrders } from "../emails";
 import { sendOrderReceipt } from "./receipt";
 import { reconcilePaymentAmount } from "./reconcile";
 
@@ -48,7 +51,7 @@ type CouponsStore = StorageCollection<Coupon>;
 type CouponUsageStore = StorageCollection<CouponUsage>;
 type RefundsStore = StorageCollection<Refund>;
 
-function ordersStore(ctx: PluginContext): OrdersStore {
+export function ordersStore(ctx: PluginContext): OrdersStore {
 	return (ctx.storage as unknown as { orders: OrdersStore }).orders;
 }
 function orderItemsStore(ctx: PluginContext): OrderItemsStore {
@@ -280,6 +283,7 @@ export async function createOrderFromPaymentIntent(
 			orderId: existing.id,
 			paymentIntentId: pi.id,
 		});
+		await emitOrderPaid(ctx, existing);
 		return { order: existing, duplicate: true };
 	}
 
@@ -368,6 +372,8 @@ export async function createOrderFromPaymentIntent(
 		shippingAddress: cart.shippingAddress,
 		...(cart.shippingMethod ? { shippingMethodId: cart.shippingMethod.id } : {}),
 		...(cart.shippingMethod ? { shippingMethodLabel: cart.shippingMethod.label } : {}),
+		...(cart.vendorShipping?.length ? { vendorShipping: cart.vendorShipping } : {}),
+		...(cart.sellerSplits ? { sellerSplits: cart.sellerSplits } : {}),
 		subtotal: cart.subtotal,
 		discountTotal: cart.discountTotal,
 		shippingTotal: cart.shippingTotal,
@@ -509,10 +515,22 @@ export async function createOrderFromPaymentIntent(
 	}
 
 	// (9) Receipt email (swallows its own errors).
-	await sendOrderReceipt(ctx, order, items, undefined, issued.map(({ grant, url }) => ({
-		name: grant.fileName,
-		url,
-	})));
+	await sendOrderReceipt(
+		ctx,
+		order,
+		items,
+		undefined,
+		issued.map(({ grant, url }) => ({
+			name: grant.fileName,
+			url,
+		})),
+	);
+
+	await emitOrderPaid(ctx, order);
+
+	// (10) Each vendor's part of the order (swallows its own errors). Like
+	// the receipt, a repeated webhook returns at (1) and never gets here.
+	await sendVendorOrders(ctx, order, items);
 
 	return { order, duplicate: false };
 }

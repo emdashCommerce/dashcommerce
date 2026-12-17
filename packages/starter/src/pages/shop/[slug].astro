@@ -8,17 +8,18 @@ import ProductDetails, { type ProductDetailsProduct } from "@dashcommerce/core/a
 import SandboxedProductInfo from "../../components/SandboxedProductInfo.astro";
 import { SANDBOXED } from "../../lib/edition";
 import { formatPrice } from "../../lib/price";
-import { shopperCurrency } from "@dashcommerce/core/astro";
+import { loadStorefrontTextOverrides, scriptJson, shopperCurrency, t } from "@dashcommerce/core/astro";
 
 export const prerender = false;
 
+const text = await loadStorefrontTextOverrides();
 const { slug } = Astro.params;
-if (!slug) return new Response("Product not found", { status: 404 });
+if (!slug) return new Response(t("product.notFound", text), { status: 404 });
 
 const { entries: products } = await getEmDashCollection("products");
 const record = products.find((p) => p.data.slug === slug || p.id === slug);
 
-if (!record) return new Response("Product not found", { status: 404 });
+if (!record) return new Response(t("product.notFound", text), { status: 404 });
 
 // Canonical redirect: ULID → slug
 if (record.data.slug && slug !== record.data.slug) {
@@ -140,8 +141,38 @@ function blocksToPlain(blocks: PortableTextBlock[]): string {
 const descBlocks = toBlocks(d.description);
 const descPlain = blocksToPlain(descBlocks);
 
+// Active variants for the picker. The island also fetches this route if
+// the list is empty (older storefronts that have not been ported).
+type StorefrontVariant = {
+  id: string;
+  sku: string;
+  prices: Record<string, { amount: number; compareAtAmount?: number }>;
+  stockQuantity: number | null;
+  attributes: Record<string, string>;
+  imageMediaId?: string;
+  imageUrl?: string;
+};
+let variants: StorefrontVariant[] = [];
+if (d.type === "variable") {
+  try {
+    const variantsUrl = new URL(
+      "/_emdash/api/plugins/dashcommerce/products/variants",
+      Astro.url,
+    );
+    variantsUrl.searchParams.set("productId", productDbId);
+    const variantsRes = await fetch(variantsUrl);
+    if (variantsRes.ok) {
+      const body = (await variantsRes.json()) as { items?: StorefrontVariant[] };
+      if (Array.isArray(body.items)) variants = body.items;
+    }
+  } catch {
+    // Island fetch is the fallback.
+  }
+}
+
 // JSON-LD
-const jsonLd = JSON.stringify({
+// scriptJson: a product title must not close the JSON-LD script tag.
+const jsonLd = scriptJson({
   "@context": "https://schema.org/",
   "@type": "Product",
   name: d.title,
@@ -176,10 +207,10 @@ const metaDescription = descPlain.length > 0
   jsonLd={jsonLd}
 >
   <!-- Breadcrumb -->
-  <nav class="breadcrumb container" aria-label="Breadcrumb">
-    <a href="/">Home</a>
+  <nav class="breadcrumb container" aria-label={t("header.breadcrumbAria", text)}>
+    <a href="/">{t("nav.home", text)}</a>
     <span aria-hidden="true">›</span>
-    <a href="/shop">Shop</a>
+    <a href="/shop">{t("nav.shop", text)}</a>
     <span aria-hidden="true">›</span>
     <span aria-current="page">{d.title}</span>
   </nav>
@@ -191,6 +222,7 @@ const metaDescription = descPlain.length > 0
       {hasGallery ? (
         <>
           <div class="pdp-main-img pdp-main-img-real" data-pdp-main>
+            <img class="pdp-variant-img" data-pdp-variant-img hidden alt="" />
             {galleryImages.map((img, i) => (
               <div class="pdp-main-slot" data-pdp-slot={i} data-active={i === 0 ? "true" : "false"}>
                 <Image image={img} alt={`${d.title ?? "Product"} image ${i + 1}`} />
@@ -198,14 +230,14 @@ const metaDescription = descPlain.length > 0
             ))}
           </div>
           {galleryImages.length > 1 && (
-            <div class="pdp-thumbs" role="tablist" aria-label="Product images">
+            <div class="pdp-thumbs" role="tablist" aria-label={t("product.imagesAria", text)}>
               {galleryImages.map((img, i) => (
                 <button
                   type="button"
                   class="pdp-thumb"
                   role="tab"
                   aria-selected={i === 0 ? "true" : "false"}
-                  aria-label={`Show image ${i + 1}`}
+                  aria-label={t("product.showImage", text, { n: i + 1 })}
                   data-pdp-thumb={i}
                 >
                   <Image image={img} alt="" />
@@ -219,6 +251,7 @@ const metaDescription = descPlain.length > 0
           <ProductArt type={String(d.type ?? "simple")} title={String(d.title ?? "")} />
           <div class="pdp-img-deco pdp-img-deco-1"></div>
           <div class="pdp-img-deco pdp-img-deco-2"></div>
+          <img class="pdp-variant-img" data-pdp-variant-img hidden alt="" />
         </div>
       )}
 
@@ -231,7 +264,7 @@ const metaDescription = descPlain.length > 0
       {/* SKU */}
       {d.sku && (
         <p class="pdp-sku">
-          <span class="pdp-sku-label">SKU</span>
+          <span class="pdp-sku-label">{t("product.skuShort", text)}</span>
           <span class="pdp-sku-val">{d.sku}</span>
         </p>
       )}
@@ -243,7 +276,7 @@ const metaDescription = descPlain.length > 0
         <div class="pdp-taxonomies">
           {productCategories.length > 0 && (
             <div class="pdp-tax-row">
-              <span class="pdp-tax-label">In</span>
+              <span class="pdp-tax-label">{t("product.in", text)}</span>
               {productCategories.map((c) => (
                 <a href={`/category/${c.slug}`} class="pdp-chip pdp-chip-cat">
                   {c.label}
@@ -253,10 +286,10 @@ const metaDescription = descPlain.length > 0
           )}
           {productTags.length > 0 && (
             <div class="pdp-tax-row">
-              <span class="pdp-tax-label">Tagged</span>
-              {productTags.map((t) => (
-                <a href={`/tag/${t.slug}`} class="pdp-chip pdp-chip-tag">
-                  <span class="pdp-chip-hash">#</span>{t.label}
+              <span class="pdp-tax-label">{t("product.tagged", text)}</span>
+              {productTags.map((tag) => (
+                <a href={`/tag/${tag.slug}`} class="pdp-chip pdp-chip-tag">
+                  <span class="pdp-chip-hash">#</span>{tag.label}
                 </a>
               ))}
             </div>
@@ -270,7 +303,11 @@ const metaDescription = descPlain.length > 0
       {SANDBOXED ? (
         <SandboxedProductInfo id={productDbId} data={d as unknown as Record<string, unknown>} />
       ) : (
-        <ProductDetails product={record as unknown as ProductDetailsProduct} currency={currency}>
+        <ProductDetails
+          product={record as unknown as ProductDetailsProduct}
+          currency={currency}
+          variants={variants}
+        >
           {descBlocks.length > 0 && (
             <div slot="description" class="pdp-description">
               {/* Spread drops the non-enumerable EMDASH_EDIT symbol so the
@@ -286,7 +323,7 @@ const metaDescription = descPlain.length > 0
   <!-- Related products -->
   {related.length > 0 && (
     <section class="container related-section">
-      <h2 class="related-title">More like this</h2>
+      <h2 class="related-title">{t("product.moreLikeThis", text)}</h2>
       <div class="related-grid">
         {relatedCards.map((c) => (
           <a href={c.href} class="related-card">
@@ -358,6 +395,12 @@ const metaDescription = descPlain.length > 0
   .pdp-main-slot :global(img) {
     width: 100%; height: 100%; object-fit: cover; display: block;
   }
+  .pdp-variant-img {
+    position: absolute; inset: 0; z-index: 2;
+    width: 100%; height: 100%; object-fit: cover;
+    display: none;
+  }
+  .pdp-variant-img:not([hidden]) { display: block; }
 
   /* Thumbnail strip */
   .pdp-thumbs {
@@ -554,8 +597,7 @@ const metaDescription = descPlain.length > 0
      Zero-dep, vanilla DOM — no hydration cost. */
   (() => {
     const root = document.querySelector<HTMLElement>("[data-pdp-main]");
-    if (!root) return;
-    const slots = root.querySelectorAll<HTMLElement>("[data-pdp-slot]");
+    const slots = root?.querySelectorAll<HTMLElement>("[data-pdp-slot]") ?? [];
     const thumbs = document.querySelectorAll<HTMLButtonElement>("[data-pdp-thumb]");
     function activate(i: number) {
       slots.forEach((s) => {
@@ -570,5 +612,18 @@ const metaDescription = descPlain.length > 0
     thumbs.forEach((t) => {
       t.addEventListener("click", () => activate(Number(t.dataset.pdpThumb)));
     });
+
+    const variantImg = document.querySelector<HTMLImageElement>("[data-pdp-variant-img]");
+    window.addEventListener("dashcommerce:variant-selected", ((event: CustomEvent<{ imageUrl?: string | null }>) => {
+      const url = event.detail?.imageUrl;
+      if (!variantImg) return;
+      if (url) {
+        variantImg.src = url;
+        variantImg.hidden = false;
+      } else {
+        variantImg.removeAttribute("src");
+        variantImg.hidden = true;
+      }
+    }) as EventListener);
   })();
 </script>

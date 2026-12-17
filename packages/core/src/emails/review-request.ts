@@ -11,6 +11,7 @@
  */
 
 import type { PluginContext } from "emdash";
+import { loadStorefrontTextOverridesFromKv, t, type StorefrontTextMap } from "../astro/storefront-text";
 import type { Order, OrderItem } from "../types";
 import { greet } from "./format";
 import { escapeHtml, renderHtml } from "./layout";
@@ -22,28 +23,30 @@ export interface ComposeReviewRequestInput {
 	siteName: string;
 	/** URL to the first/primary product; the CTA button points here. */
 	reviewCtaUrl?: string;
+	text?: StorefrontTextMap;
 }
 
 export function composeReviewRequest(
 	input: ComposeReviewRequestInput,
 ): ComposedEmail {
-	const { order, items, siteName, reviewCtaUrl } = input;
+	const { order, items, siteName, reviewCtaUrl, text } = input;
 
 	const physicalItems = items.filter((it) => !it.isDigital);
 	const names = physicalItems.map((it) => it.name);
+	const vars = { site: siteName, url: reviewCtaUrl ?? "" };
 
-	const subject = `How was your order from ${siteName}?`;
+	const subject = t("email.review.subject", text, vars);
 
-	const text = [
-		greet(order.billingAddress.firstName),
+	const textBody = [
+		greet(order.billingAddress.firstName, text),
 		"",
-		"Thanks again for your recent order. If you have a minute, we'd love to hear what you thought.",
+		t("email.review.body", text),
 		"",
 		...names.map((n) => `  • ${n}`),
 		"",
-		reviewCtaUrl ? `Leave a review: ${reviewCtaUrl}` : "",
+		reviewCtaUrl ? t("email.review.ctaText", text, vars) : "",
 		"",
-		"Every review helps other shoppers decide with confidence.",
+		t("email.review.footer", text),
 		"",
 		`— ${siteName}`,
 	]
@@ -55,20 +58,21 @@ export function composeReviewRequest(
 		.join("");
 
 	const body = `
-	<h1>How did we do?</h1>
-	<p>${escapeHtml(greet(order.billingAddress.firstName))}</p>
-	<p>Thanks again for your recent order. If you have a minute, we'd love to hear your thoughts.</p>
+	<h1>${escapeHtml(t("email.review.heading", text))}</h1>
+	<p>${escapeHtml(greet(order.billingAddress.firstName, text))}</p>
+	<p>${escapeHtml(t("email.review.bodyHtml", text))}</p>
 	<ul style="margin:12px 0 18px 20px; padding:0; color:#3f3f46; font-size:14px; line-height:1.6;">${listHtml}</ul>
-	${reviewCtaUrl ? `<p><a class="btn" href="${escapeHtml(reviewCtaUrl)}">Leave a review</a></p>` : ""}
-	<p class="muted" style="margin-top:16px;">Every review helps other shoppers decide with confidence.</p>`;
+	${reviewCtaUrl ? `<p><a class="btn" href="${escapeHtml(reviewCtaUrl)}">${escapeHtml(t("email.review.cta", text))}</a></p>` : ""}
+	<p class="muted" style="margin-top:16px;">${escapeHtml(t("email.review.footer", text))}</p>`;
 
 	return {
 		subject,
-		text,
+		text: textBody,
 		html: renderHtml({
 			siteName,
-			preheader: `Share your experience with ${siteName}`,
+			preheader: t("email.review.preheader", text, vars),
 			body,
+			footer: escapeHtml(t("email.footer", text, { site: siteName })),
 		}),
 	};
 }
@@ -103,6 +107,7 @@ export async function sendReviewRequest(
 			items: physical,
 			siteName: ctx.site.name,
 			...(reviewCtaUrl ? { reviewCtaUrl } : {}),
+			text: await loadStorefrontTextOverridesFromKv(ctx.kv),
 		});
 		await ctx.email.send({ to: order.customerEmail, subject, text, html });
 		await ctx.kv.set(SENT_KEY(order.id), new Date().toISOString());

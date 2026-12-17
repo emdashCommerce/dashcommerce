@@ -112,6 +112,7 @@ export function dashcommerce(options: DashCommerceOptions = {}): PluginDescripto
 			{ path: "/orders", label: "Orders", icon: "shopping-bag" },
 			{ path: "/customers", label: "Customers", icon: "users" },
 			{ path: "/coupons", label: "Coupons", icon: "tag" },
+			{ path: "/variants", label: "Variants", icon: "layers" },
 			{ path: "/shipping", label: "Shipping", icon: "truck" },
 			{ path: "/tax", label: "Tax", icon: "percent" },
 			{ path: "/subscriptions", label: "Subscriptions", icon: "repeat" },
@@ -120,6 +121,7 @@ export function dashcommerce(options: DashCommerceOptions = {}): PluginDescripto
 			{ path: "/menus", label: "Menus", icon: "list" },
 			{ path: "/reports", label: "Reports", icon: "bar-chart" },
 			{ path: "/appearance", label: "Appearance", icon: "palette" },
+			{ path: "/storefront-text", label: "Storefront text", icon: "type" },
 			{ path: "/settings", label: "Settings", icon: "settings" },
 		],
 		adminWidgets: [
@@ -261,6 +263,7 @@ export type {
 	Review,
 	ReviewStatus,
 	ReviewSummary,
+	SellerSplit,
 	ShippingClass,
 	ShippingMethod,
 	ShippingMethodConfig,

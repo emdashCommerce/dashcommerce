@@ -8,7 +8,7 @@ The three storefront designs from the DashCommerce demo store, ported to the ski
 | Bold blocks | `bold/` | 32 KB | light |
 | Dark precision | `precision/` | 28 KB | dark |
 
-Each folder has `dashcommerce-skin.json` (validates against `../schemas/dashcommerce-skin.schema.json`) and `skin.css`.
+Each folder has `dashcommerce-skin.json` (validates against `../schemas/dashcommerce-skin.schema.json`) and `skin.css`. Manifests declare `colors` (the tokens a merchant may change) and four `schemes`; the first scheme is the look in `skin.css`, so existing stores do not shift when they upgrade.
 
 ## How they were made
 

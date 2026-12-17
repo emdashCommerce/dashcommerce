@@ -7,6 +7,8 @@ import {
   SkinHead,
   getActiveSkin,
   hasSkinPreviewParam,
+  loadStorefrontTextOverrides,
+  t,
   withoutSkinParam,
 } from "@dashcommerce/core/astro";
 
@@ -68,6 +70,7 @@ const ogImage = image ?? "/og-default.png";
 // a `?skin=<id>` preview for admins (or anyone, when the store allows skin
 // previews). Without one the template's default look applies unchanged.
 const skin = await getActiveSkin(Astro);
+const sfText = await loadStorefrontTextOverrides();
 // A preview parameter never reaches the canonical URL, and preview pages
 // are not indexed.
 const canonical = withoutSkinParam(canonicalProp);
@@ -121,7 +124,7 @@ if (isSkinPreview || skin?.preview) {
     <SkinHead skin={skin} />
   </head>
   <body>
-    <a class="skip-link" href="#main">Skip to content</a>
+    <a class="skip-link" href="#main">{t("header.skipToContent", sfText)}</a>
     {!noHeader && <Header />}
     <main id="main">
       <slot />

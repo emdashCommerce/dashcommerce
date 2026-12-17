@@ -376,6 +376,12 @@ export interface PaymentProviderCapabilities {
 	 * the merchant to use the provider's dashboard.
 	 */
 	splitRefunds?: boolean;
+	/**
+	 * True when one checkout can pay several sellers: more than one vendor, or
+	 * a vendor and the platform's own lines. Missing means the same as
+	 * `splits`. Where it is false a marketplace cart holds one seller's lines.
+	 */
+	multiSellerCheckout?: boolean;
 }
 
 /** How the admin settings form shows and validates one credential. */
@@ -617,6 +623,18 @@ export interface PaymentProvider {
 		country: string,
 		credentials: PaymentProviderCredentials,
 	): Promise<PaymentProviderBank[]>;
+
+	/**
+	 * ISO 3166-1 alpha-2 countries this store's account can pay vendors in.
+	 * Core lets a vendor choose only from these. Return `null` when the
+	 * provider cannot tell for this account; core then accepts any country
+	 * and leaves the refusal to the provider. A provider that omits the
+	 * method is treated the same way.
+	 */
+	listPayoutCountries?(
+		ctx: PaymentProviderRuntimeContext,
+		credentials: PaymentProviderCredentials,
+	): Promise<readonly string[] | null>;
 
 	/**
 	 * ISO 3166-1 alpha-2 countries where `resolvePayoutAccount` can confirm

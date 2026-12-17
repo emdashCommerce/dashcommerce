@@ -1,85 +1,106 @@
 ---
 import Shop from "../../layouts/Shop.astro";
 import { SANDBOXED } from "../../lib/edition";
+import {
+	ACCOUNT_COOKIE,
+	accountsEnabledForPage,
+	fetchAccountMe,
+	loadStorefrontTextOverrides,
+	storeOrigin,
+	t,
+} from "@dashcommerce/core/astro";
+import AccountPanel from "@dashcommerce/core/astro/components/AccountPanel.astro";
+
+const text = await loadStorefrontTextOverrides();
 
 // Core-only feature: not available in the sandboxed edition.
 if (SANDBOXED) return new Response("Not found", { status: 404 });
+
+// With customer accounts on, the page is the buyer's account (or the
+// sign-in form). Off, it stays the email-gated explainer below.
+const accounts = await accountsEnabledForPage();
+const me = accounts
+	? await fetchAccountMe(
+			await storeOrigin(Astro.locals, Astro.site, Astro.url),
+			Astro.cookies.get(ACCOUNT_COOKIE)?.value,
+		)
+	: null;
 ---
-<Shop title="Account">
+<Shop title={t("account.title", text)}>
 	<div class="container-narrow acc-wrap">
-		<h1>Your account</h1>
-		<p class="lead">
-			We use <strong>email-gated accounts</strong>. There's nothing to sign
-			up for — the email you enter at checkout <em>is</em> your account.
-		</p>
+		<h1>{t("account.title", text)}</h1>
+		{accounts ? (
+			<AccountPanel me={me} />
+		) : (
+		<>
+		<p class="lead">{t("account.lead", text)}</p>
 
 		<section class="explainer">
-			<h2>How it works</h2>
+			<h2>{t("account.howItWorks", text)}</h2>
 			<ul>
 				<li>
-					<strong>Receipts &amp; magic links.</strong> Every order, refund, and
-					subscription self-service link is emailed to you. No passwords, no
-					shared devices to worry about.
+					<strong>{t("account.receiptsTitle", text)}</strong> {t("account.receiptsBody", text)}
 				</li>
 				<li>
-					<strong>Abandoned-cart reminders.</strong> If you enter your email on
-					the checkout page and don't finish, we'll email you a one-click link
-					back to your cart.
+					<strong>{t("account.abandonedTitle", text)}</strong> {t("account.abandonedBody", text)}
 				</li>
 				<li>
-					<strong>Repeat shopping.</strong> On this device, your details are
-					remembered locally so you don't have to retype them. Nothing about
-					your address is stored on our servers until you place an order.
+					<strong>{t("account.repeatTitle", text)}</strong> {t("account.repeatBody", text)}
 				</li>
 			</ul>
 		</section>
 
 		<section class="lookup">
-			<h2>Find a past order</h2>
-			<p>
-				Lost your receipt? Enter the order ID from your confirmation email and
-				we'll pull it up.
-			</p>
+			<h2>{t("account.findOrderTitle", text)}</h2>
+			<p>{t("account.findOrderBody", text)}</p>
 			<a class="acc-cta acc-cta--primary" href="/orders/lookup">
-				Look up an order <span aria-hidden="true">→</span>
+				{t("account.findOrderCta", text)}
 			</a>
 		</section>
 
 		<section class="lookup">
-			<h2>Manage billing &amp; subscriptions</h2>
-			<p>
-				Update your card, download invoices, or manage any active
-				subscriptions in Stripe's secure billing portal. Enter your email and
-				we'll send you a one-time link.
-			</p>
+			<h2>{t("account.billingTitle", text)}</h2>
+			<p>{t("account.billingBody", text)}</p>
 			<form id="portal-form" class="portal-form" novalidate>
 				<label class="portal-label">
-					<span>Email</span>
+					<span>{t("checkout.email", text)}</span>
 					<input
 						required
 						type="email"
 						name="email"
 						id="portal-email"
 						autocomplete="email"
-						placeholder="you@example.com"
+						placeholder={t("checkout.emailPlaceholder", text)}
 					/>
 				</label>
-				<button type="submit" class="acc-cta acc-cta--primary" id="portal-submit">
-					Email me a portal link <span aria-hidden="true">→</span>
+				<button
+					type="submit"
+					class="acc-cta acc-cta--primary"
+					id="portal-submit"
+					data-label-send={t("account.sendLink", text)}
+					data-label-sending={t("account.sending", text)}
+					data-msg-email={t("account.portalEmail", text)}
+					data-msg-sent={t("account.portalSent", text)}
+					data-msg-error={t("account.somethingWrong", text)}
+					data-msg-network={t("account.networkRetry", text)}
+				>
+					{t("account.sendLink", text)}
 				</button>
 				<p class="portal-status" id="portal-status" role="status"></p>
 			</form>
 		</section>
+		</>
+		)}
 
-		<nav class="acc-cards" aria-label="Shortcuts">
+		<nav class="acc-cards" aria-label={t("account.shortcutsAria", text)}>
 			<a class="acc-card" href="/shop">
-				<h3>Keep shopping</h3>
-				<p>Browse the full catalog.</p>
+				<h3>{t("account.keepShopping", text)}</h3>
+				<p>{t("account.keepShoppingBody", text)}</p>
 				<span class="acc-card-arrow" aria-hidden="true">→</span>
 			</a>
 			<a class="acc-card" href="/cart">
-				<h3>Your cart</h3>
-				<p>Pick up where you left off.</p>
+				<h3>{t("account.yourCart", text)}</h3>
+				<p>{t("account.yourCartBody", text)}</p>
 				<span class="acc-card-arrow" aria-hidden="true">→</span>
 			</a>
 		</nav>
@@ -235,6 +256,18 @@ if (SANDBOXED) return new Response("Not found", { status: 404 });
 	}
 	.acc-wrap .portal-status.is-error { color: var(--ember); }
 	.acc-wrap .portal-status.is-success { color: var(--text); }
+
+	.acc-wrap .acc-actions { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; margin-top: 1rem; }
+	.acc-wrap .acc-list { margin: 0 0 1rem; padding-left: 1.25rem; display: grid; gap: .5rem; color: var(--text-mid); }
+	.acc-wrap .acc-list strong { color: var(--text); }
+	.acc-wrap .acc-link {
+		background: none; border: 0; padding: 0 0 0 .5rem;
+		color: var(--gold); font: inherit; font-size: .85rem; cursor: pointer; text-decoration: underline;
+	}
+	.acc-wrap .portal-label select {
+		padding: .7rem .9rem; background: var(--bg-3); color: var(--text);
+		border: 1px solid var(--border-mid); border-radius: var(--radius); font: inherit;
+	}
 </style>
 
 <script>
@@ -256,10 +289,10 @@ if (SANDBOXED) return new Response("Not found", { status: 404 });
 		ev.preventDefault();
 		const email = (input?.value ?? "").trim();
 		if (!email) {
-			setStatus("Enter the email you used at checkout.", "error");
+			setStatus(submit?.dataset.msgEmail ?? "Enter the email you used at checkout.", "error");
 			return;
 		}
-		if (submit) { submit.disabled = true; submit.textContent = "Sending…"; }
+		if (submit) { submit.disabled = true; submit.textContent = submit.dataset.labelSending ?? "Sending…"; }
 		setStatus("");
 		try {
 			const res = await fetch(`${API}/customer/portal-link`, {
@@ -271,22 +304,22 @@ if (SANDBOXED) return new Response("Not found", { status: 404 });
 			const body = await res.json().catch(() => ({}));
 			if (!res.ok) {
 				setStatus(
-					(body as { error?: string }).error ?? `Something went wrong (${res.status}).`,
+					(body as { error?: string }).error ?? (submit?.dataset.msgError?.replace("{status}", String(res.status)) ?? `Something went wrong (${res.status}).`),
 					"error",
 				);
 				return;
 			}
 			setStatus(
-				"If we have a billing account on file for that email, a portal link is on the way. Check your inbox.",
+				submit?.dataset.msgSent ?? "If we have a billing account on file for that email, a portal link is on the way. Check your inbox.",
 				"success",
 			);
 			if (input) input.value = "";
 		} catch {
-			setStatus("Network error. Please try again.", "error");
+			setStatus(submit?.dataset.msgNetwork ?? "Network error. Please try again.", "error");
 		} finally {
 			if (submit) {
 				submit.disabled = false;
-				submit.innerHTML = 'Email me a portal link <span aria-hidden="true">→</span>';
+				submit.textContent = submit.dataset.labelSend ?? "Email me a portal link →";
 			}
 		}
 	});

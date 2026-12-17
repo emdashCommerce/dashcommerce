@@ -23,6 +23,10 @@
 			"import": "./dist/payment-provider/index.js",
 			"types": "./dist/payment-provider/index.d.ts"
 		},
+		"./shipping-rate-provider": {
+			"import": "./dist/shipping-rate-provider/index.js",
+			"types": "./dist/shipping-rate-provider/index.d.ts"
+		},
 		"./astro": "./src/astro/index.ts",
 		"./astro/components/*": "./src/astro/components/*",
 		"./astro/islands/*": "./src/astro/islands/*"

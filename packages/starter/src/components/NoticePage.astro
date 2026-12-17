@@ -1,0 +1,55 @@
+---
+/**
+ * A short message page in the store's layout, so it carries the active skin:
+ * the 404 page and the pages Stripe sends a vendor back to after onboarding.
+ */
+import Shop from "../layouts/Shop.astro";
+
+interface Props {
+  /** Small label above the heading, e.g. "404". */
+  eyebrow?: string;
+  title: string;
+  description: string;
+}
+
+const { eyebrow, title, description } = Astro.props;
+---
+
+<Shop title={title} description={description}>
+  <section class="notice container">
+    {eyebrow && <p class="notice-eyebrow">{eyebrow}</p>}
+    <h1 class="notice-title">{title}</h1>
+    <div class="notice-body"><slot /></div>
+    <div class="notice-actions"><slot name="actions" /></div>
+  </section>
+</Shop>
+
+<style>
+  .notice {
+    max-width: 40rem;
+    padding-block: clamp(4rem, 12vh, 8rem);
+    text-align: center;
+  }
+  .notice-eyebrow {
+    margin: 0 0 0.75rem;
+    font-size: 0.8rem;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+  .notice-title {
+    margin: 0 0 1rem;
+    font-size: clamp(2rem, 5vw, 3rem);
+  }
+  .notice-body {
+    color: var(--text-mid);
+    line-height: 1.6;
+  }
+  .notice-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.75rem;
+    margin-top: 2rem;
+  }
+</style>
