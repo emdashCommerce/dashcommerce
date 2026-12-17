@@ -1,13 +1,26 @@
 ---
 import Shop from "../../layouts/Shop.astro";
 import { SANDBOXED } from "../../lib/edition";
+import { ACCOUNT_COOKIE, accountsEnabledForPage, fetchAccountMe } from "@dashcommerce/core/astro";
+import AccountIsland from "@dashcommerce/core/astro/islands/AccountIsland";
 
 // Core-only feature: not available in the sandboxed edition.
 if (SANDBOXED) return new Response("Not found", { status: 404 });
+
+// With customer accounts on, the page is the buyer's account (or the
+// sign-in form). Off, it stays the email-gated explainer below.
+const accounts = await accountsEnabledForPage();
+const me = accounts
+	? await fetchAccountMe((Astro.site ?? Astro.url).origin, Astro.cookies.get(ACCOUNT_COOKIE)?.value)
+	: null;
 ---
 <Shop title="Account">
 	<div class="container-narrow acc-wrap">
 		<h1>Your account</h1>
+		{accounts ? (
+			<AccountIsland client:load me={me} />
+		) : (
+		<>
 		<p class="lead">
 			We use <strong>email-gated accounts</strong>. There's nothing to sign
 			up for — the email you enter at checkout <em>is</em> your account.
@@ -70,6 +83,8 @@ if (SANDBOXED) return new Response("Not found", { status: 404 });
 				<p class="portal-status" id="portal-status" role="status"></p>
 			</form>
 		</section>
+		</>
+		)}
 
 		<nav class="acc-cards" aria-label="Shortcuts">
 			<a class="acc-card" href="/shop">
@@ -235,6 +250,18 @@ if (SANDBOXED) return new Response("Not found", { status: 404 });
 	}
 	.acc-wrap .portal-status.is-error { color: var(--ember); }
 	.acc-wrap .portal-status.is-success { color: var(--text); }
+
+	.acc-wrap .acc-actions { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; margin-top: 1rem; }
+	.acc-wrap .acc-list { margin: 0 0 1rem; padding-left: 1.25rem; display: grid; gap: .5rem; color: var(--text-mid); }
+	.acc-wrap .acc-list strong { color: var(--text); }
+	.acc-wrap .acc-link {
+		background: none; border: 0; padding: 0 0 0 .5rem;
+		color: var(--gold); font: inherit; font-size: .85rem; cursor: pointer; text-decoration: underline;
+	}
+	.acc-wrap .portal-label select {
+		padding: .7rem .9rem; background: var(--bg-3); color: var(--text);
+		border: 1px solid var(--border-mid); border-radius: var(--radius); font: inherit;
+	}
 </style>
 
 <script>

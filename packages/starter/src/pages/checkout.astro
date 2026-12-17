@@ -480,6 +480,22 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
     if (el) el.value = urlEmail;
   }
 
+  // A signed-in buyer: fill what is still empty from their account. Local
+  // details and ?email= above win, because setVal never overwrites.
+  fetch("/_emdash/api/plugins/dashcommerce/account/me", { credentials: "include" })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((me: { email?: string; addresses?: Array<Record<string, string>>; defaultShippingAddressId?: string | null } | null) => {
+      if (!me) return;
+      setVal("email", me.email);
+      const a = me.addresses?.find((x) => x.id === me.defaultShippingAddressId);
+      if (!a) return;
+      setVal("firstName", a.firstName); setVal("lastName", a.lastName);
+      setVal("line1", a.line1);         setVal("city", a.city);
+      setVal("region", a.region);       setVal("postalCode", a.postalCode);
+      setVal("country", a.country);
+    })
+    .catch(() => { /* not signed in, or accounts off */ });
+
   // Toggle billing fields + their `required` status in lockstep with the
   // checkbox. When billing ≠ shipping, the billing inputs must be required
   // on the client so the browser catches empty submissions; when they're

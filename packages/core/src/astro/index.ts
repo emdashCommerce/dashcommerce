@@ -17,6 +17,16 @@ export {
 	shopperCurrency,
 	storefrontCurrency,
 } from "./currency";
+export {
+	ACCOUNT_COOKIE,
+	type AccountAddress,
+	type AccountMe,
+	accountCookieOptions,
+	accountsEnabledForPage,
+	fetchAccountMe,
+	signOutSession,
+	verifySignIn,
+} from "./account";
 export { COUNTRY_TABLE, type CountryInfo } from "./countries";
 export {
 	type ActiveSkin,

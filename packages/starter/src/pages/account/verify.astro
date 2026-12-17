@@ -1,0 +1,48 @@
+---
+import Shop from "../../layouts/Shop.astro";
+import { SANDBOXED } from "../../lib/edition";
+import {
+	ACCOUNT_COOKIE,
+	accountCookieOptions,
+	accountsEnabledForPage,
+	verifySignIn,
+} from "@dashcommerce/core/astro";
+import AccountIsland from "@dashcommerce/core/astro/islands/AccountIsland";
+
+// Core-only feature: not available in the sandboxed edition.
+if (SANDBOXED || !(await accountsEnabledForPage())) return new Response("Not found", { status: 404 });
+
+// Opening the emailed link only shows a button. Email scanners open links
+// too; signing in on GET would use the one-time link up before the buyer clicks.
+let token = Astro.url.searchParams.get("token") ?? "";
+let failure: string | null = null;
+if (Astro.request.method === "POST") {
+	const form = await Astro.request.formData();
+	token = String(form.get("token") ?? "");
+	const origin = (Astro.site ?? Astro.url).origin;
+	const result = await verifySignIn(origin, token);
+	if (result.ok) {
+		Astro.cookies.set(ACCOUNT_COOKIE, result.sessionToken, accountCookieOptions(Astro.url, result.expiresAt));
+		return Astro.redirect("/account", 303);
+	}
+	failure = result.message;
+}
+---
+<Shop title="Sign in">
+	<div class="container-narrow acc-wrap">
+		<h1>Sign in</h1>
+		{failure ? (
+			<AccountIsland client:load me={null} notice={failure} />
+		) : token ? (
+			<section class="lookup">
+				<p>Continue to your account.</p>
+				<form method="post">
+					<input type="hidden" name="token" value={token} />
+					<button type="submit" class="acc-cta acc-cta--primary">Sign in</button>
+				</form>
+			</section>
+		) : (
+			<AccountIsland client:load me={null} notice="This sign-in link is incomplete. Ask for a new one." />
+		)}
+	</div>
+</Shop>

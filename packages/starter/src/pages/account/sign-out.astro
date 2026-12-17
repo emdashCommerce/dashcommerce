@@ -1,0 +1,9 @@
+---
+import { ACCOUNT_COOKIE, signOutSession } from "@dashcommerce/core/astro";
+
+if (Astro.request.method === "POST") {
+	await signOutSession((Astro.site ?? Astro.url).origin, Astro.cookies.get(ACCOUNT_COOKIE)?.value);
+	Astro.cookies.delete(ACCOUNT_COOKIE, { path: "/" });
+}
+return Astro.redirect("/account", 303);
+---
