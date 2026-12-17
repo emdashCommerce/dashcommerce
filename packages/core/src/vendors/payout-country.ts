@@ -4,6 +4,12 @@
  * can pay.
  */
 
+import type { PluginContext } from "emdash";
+import {
+	DEFAULT_PAYMENT_PROVIDER_ID,
+	getPaymentProvider,
+	loadPaymentProviderCredentials,
+} from "../payment-provider";
 import type {
 	PaymentProvider,
 	PaymentProviderCredentials,
@@ -73,4 +79,30 @@ export async function checkPayoutCountry(
 		};
 	}
 	return { ok: true, country };
+}
+
+/** The store's payment provider, with its saved credentials. */
+export async function activeProvider(ctx: PluginContext) {
+	const id = (await ctx.kv.get<string>("settings:paymentProvider")) ?? DEFAULT_PAYMENT_PROVIDER_ID;
+	return {
+		id,
+		provider: getPaymentProvider(id) ?? null,
+		credentials: await loadPaymentProviderCredentials(ctx.kv, id),
+	};
+}
+
+/**
+ * Where the active provider can pay vendors. Null: it cannot say, so any
+ * country goes. Empty: it could not be asked just now.
+ */
+export async function listActivePayoutCountries(
+	ctx: PluginContext,
+): Promise<readonly string[] | null> {
+	const { provider, credentials } = await activeProvider(ctx);
+	if (!provider?.listPayoutCountries || !credentials) return null;
+	try {
+		return await provider.listPayoutCountries(ctx, credentials);
+	} catch {
+		return [];
+	}
 }

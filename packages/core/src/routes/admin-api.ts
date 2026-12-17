@@ -44,7 +44,7 @@ import {
 } from "../inventory/stock";
 import { issueGrantsForOrder } from "../downloads/grant";
 import { refundOrder } from "../orders/refund";
-import { sendReviewRequest, sendVendorSettingsLink } from "../emails";
+import { sendReviewRequest } from "../emails";
 import { normalizeProductFields } from "../products/normalize";
 import { recomputeSummary } from "../reviews/moderate";
 import { moderateReview } from "../reviews/moderate";
@@ -52,10 +52,15 @@ import { cancel, pause, resume } from "../subscriptions/lifecycle";
 import { listSubscriptionInvoiceRefunds } from "../subscriptions/invoice-refunds";
 import type { StripeClientOptions } from "../stripe/client";
 import { call as stripeCall } from "../stripe/client";
-import { findVendorByEmail, getVendor, startOnboarding, updateVendor } from "../vendors/onboarding";
+import {
+	createVendorRecord,
+	findVendorByEmail,
+	getVendor,
+	startOnboarding,
+} from "../vendors/onboarding";
 import { checkPayoutCountry } from "../vendors/payout-country";
 import { vendorSellBlock } from "../vendors/readiness";
-import { issueVendorSettingsToken } from "../vendors/settings-token";
+import { sendSettingsLink } from "../vendors/settings-token";
 import { parseShippingRules, storeCurrencies } from "../vendors/shipping";
 import { syncPayoutsFromStripe } from "../vendors/payouts";
 import { assertTransition } from "../orders/status";
@@ -77,7 +82,6 @@ import {
 } from "../payment-provider";
 import { EDITOR_ROUTE_PERMISSION } from "./route-permissions";
 import { BUILTIN_SKIN_IDS, listUploadedSkins } from "../skins/store";
-import { getPublicSiteUrl } from "../util/site-url";
 
 // ────────────────────────────────────────────────────────────────────────────
 // Helpers
@@ -219,6 +223,7 @@ const VENDOR_PAYOUT_SETTINGS_KEYS: ReadonlySet<string> = new Set<string>([
 	"connectEnabled",
 	"connectPlatformFeePercent",
 	"stripeConnectWebhookSecret",
+	"vendorApplications",
 ]);
 
 /** Which skin the storefront wears, and who may preview others: admin-only. */
@@ -1764,25 +1769,13 @@ async function createVendor(ctx: PluginContext, routeCtx: RouteContext): Promise
 		}
 	}
 
-	const id = randomId();
-	const now = new Date().toISOString();
-	const vendor: Vendor = {
-		id,
+	const vendor = await createVendorRecord(ctx, {
 		name,
 		email,
-		onboardingStatus: Object.values(accounts).some((a) => a.status === "active")
-			? "active"
-			: "pending",
-		...(payoutCountry ? { payoutCountry } : {}),
+		payoutCountry,
 		platformFeePercent: fee,
-		detailsSubmitted: false,
-		chargesEnabled: false,
-		payoutsEnabled: false,
-		...(Object.keys(accounts).length > 0 ? { paymentAccounts: accounts } : {}),
-		createdAt: now,
-		updatedAt: now,
-	};
-	await storeOf<Vendor>(ctx, "vendors").put(id, vendor);
+		paymentAccounts: accounts,
+	});
 	return json({ vendor }, 201);
 }
 
@@ -2133,17 +2126,9 @@ async function postVendorSettingsLink(
 	if (typeof vendorId !== "string" || !vendorId) {
 		return json({ error: "vendorId is required" }, 400);
 	}
-	const siteUrl = getPublicSiteUrl(ctx);
-	const nonce = randomId();
-	const vendor = await updateVendor(ctx, vendorId, (current) => ({
-		...current,
-		settingsLinkNonce: nonce,
-	}));
-	if (!vendor) return json({ error: "Vendor not found" }, 404);
-	const { token, expiresAt } = await issueVendorSettingsToken(ctx, vendor.id, nonce);
-	// In the fragment, which browsers keep out of requests, logs and referrers.
-	const url = `${siteUrl}/vendor/settings#token=${encodeURIComponent(token)}`;
-	const emailed = await sendVendorSettingsLink(ctx, vendor, url, expiresAt);
+	const sent = await sendSettingsLink(ctx, vendorId);
+	if (!sent) return json({ error: "Vendor not found" }, 404);
+	const { url, expiresAt, emailed } = sent;
 	return json({ url, expiresAt: new Date(expiresAt).toISOString(), emailed });
 }
 

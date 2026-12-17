@@ -8,9 +8,9 @@
  * need to understand the internal coercion rules — they only check `ok`.
  */
 
+import { DEFAULT_SKIN_VALUE, SKIN_ID_PATTERN } from "../astro/skin-contract";
 import { isValidCountryCode } from "../data/countries";
 import { isValidCurrencyCode, normalizeCurrencyList } from "../data/currencies";
-import { DEFAULT_SKIN_VALUE, SKIN_ID_PATTERN } from "../astro/skin-contract";
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -79,6 +79,7 @@ export const SETTINGS_KEYS = [
 	"stripePublishableKey",
 	"stripeWebhookSecret",
 	"stripeConnectWebhookSecret",
+	"vendorApplications",
 	"checkoutMode",
 	"paymentProvider",
 	"storefrontSkin",
@@ -109,6 +110,14 @@ export type TaxMode = (typeof TAX_MODES)[number];
  * better mobile UX. Merchants who need the embedded flow for custom
  * branding reasons can opt in.
  */
+/**
+ * How sellers join a marketplace: `approve` (the operator approves each
+ * application), `open` (anyone who applies is sent their settings link) or
+ * `closed` (no applications).
+ */
+export const VENDOR_APPLICATION_MODES = ["approve", "open", "closed"] as const;
+export type VendorApplicationMode = (typeof VENDOR_APPLICATION_MODES)[number];
+
 export const CHECKOUT_MODES = ["hosted", "embedded"] as const;
 export type CheckoutMode = (typeof CHECKOUT_MODES)[number];
 export const DEFAULT_CHECKOUT_MODE: CheckoutMode = "hosted";
@@ -186,6 +195,15 @@ export function validateSettingsKey(
 		case "stripeWebhookSecret":
 		case "stripeConnectWebhookSecret":
 			return asStringWithPrefix(value, key, ["whsec_"]);
+		case "vendorApplications": {
+			if (
+				typeof value !== "string" ||
+				!VENDOR_APPLICATION_MODES.includes(value as VendorApplicationMode)
+			) {
+				return bad(`vendorApplications must be one of: ${VENDOR_APPLICATION_MODES.join(", ")}`);
+			}
+			return ok(value);
+		}
 		case "checkoutMode": {
 			if (typeof value !== "string" || !CHECKOUT_MODES.includes(value as CheckoutMode)) {
 				return bad(`checkoutMode must be one of: ${CHECKOUT_MODES.join(", ")}`);

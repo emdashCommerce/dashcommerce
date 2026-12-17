@@ -747,6 +747,30 @@ export interface Vendor {
 	updatedAt: IsoDateTime;
 }
 
+/**
+ * Someone asking to sell on the marketplace. Kept apart from vendors: an
+ * application becomes a vendor only when it is approved.
+ */
+export interface VendorApplication {
+	id: string;
+	shopName: string;
+	/** Trimmed and lowercased. */
+	email: string;
+	/** ISO-2. Unset when the provider could not be asked where it pays. */
+	payoutCountry?: string;
+	/** What they sell, in their words. */
+	sells: string;
+	/** An http(s) link to their work: a site or a social page. */
+	website: string;
+	status: "pending" | "approved" | "declined";
+	/** The vendor approval created. */
+	vendorId?: string;
+	/** Whether the approval email reached the mail transport. */
+	linkEmailed?: boolean;
+	createdAt: IsoDateTime;
+	updatedAt: IsoDateTime;
+}
+
 export interface VendorPayout {
 	id: string;
 	vendorId: string;
