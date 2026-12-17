@@ -607,7 +607,6 @@ async function loadOrderItems(ctx: PluginContext, orderId: string): Promise<Orde
 async function queryCustomers(ctx: PluginContext, req: Request): Promise<Response> {
 	const url = new URL(req.url);
 	const search = url.searchParams.get("search")?.trim().toLowerCase();
-	const guestFilter = url.searchParams.get("guest"); // "true" | "false" | null
 	const from = url.searchParams.get("from");
 	const to = url.searchParams.get("to");
 	const cursor = url.searchParams.get("cursor") ?? undefined;
@@ -647,8 +646,6 @@ async function queryCustomers(ctx: PluginContext, req: Request): Promise<Respons
 					(c.lastName ?? "").toLowerCase().includes(search),
 			);
 		}
-		if (guestFilter === "true") items = items.filter((c) => !c.userId);
-		if (guestFilter === "false") items = items.filter((c) => Boolean(c.userId));
 		return json({ items, cursor: result.cursor, hasMore: result.hasMore });
 	} catch (err) {
 		ctx.log.error("queryCustomers failed", {

@@ -6,7 +6,9 @@ import { liveStockLines } from "../src/admin/panels/LiveStockPanel";
 // apart from it. The editor panel shows the live count.
 describe("live stock panel", () => {
 	it("shows the live count for a tracked product", () => {
-		expect(liveStockLines({ productId: "p1", tracked: true, onHand: 19 })).toEqual(["19 in stock now"]);
+		expect(liveStockLines({ productId: "p1", tracked: true, onHand: 19 })).toEqual([
+			"19 in stock now",
+		]);
 	});
 
 	it("lists each variant's live count", () => {

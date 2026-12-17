@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { priceToInput, inputToPrice } from "../src/admin/fields/PriceMapInput";
+import { inputToPrice, priceToInput } from "../src/admin/fields/PriceMapInput";
 
 // The price box shows a currency symbol, so it takes a normal price (24.99)
 // and the field still stores minor units (2499).

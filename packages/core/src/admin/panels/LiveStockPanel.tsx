@@ -18,7 +18,8 @@ export interface LiveStockItem {
 export function liveStockLines(item: LiveStockItem): string[] {
 	if (!item.tracked && !item.variants?.length) return ["Stock is not tracked for this product."];
 	const lines = item.onHand === null ? [] : [`${item.onHand} in stock now`];
-	for (const v of item.variants ?? []) lines.push(`${v.sku || v.variantId}: ${v.onHand} in stock now`);
+	for (const v of item.variants ?? [])
+		lines.push(`${v.sku || v.variantId}: ${v.onHand} in stock now`);
 	return lines.length ? lines : ["No stock count set yet."];
 }
 
