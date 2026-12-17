@@ -398,6 +398,7 @@ The plugin sends these transactional emails via `ctx.email.send` (HTML + plain t
 | Vendor activated | `emails/vendor-onboarding` | Webhook `account.updated` when `chargesEnabled` flips true |
 | Vendor payout | `emails/vendor-payout` | Webhook `payout.paid` |
 | Vendor settings link | `emails/vendor-settings-link` | `POST /admin/vendors/settings-link` |
+| Vendor new order | `emails/vendor-order` | Order creation, beside the receipt: one per vendor with lines on the order |
 
 All senders are idempotent via `ctx.kv` de-dup keys.
 
