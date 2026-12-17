@@ -9,23 +9,21 @@ import type { VendorApplication } from "../types";
 import { escapeHtml, renderHtml } from "./layout";
 import type { ComposedEmail } from "./receipt";
 
-export function composeApplicationReceived(input: {
-	shopName: string;
-	siteName: string;
-}): ComposedEmail {
-	const { shopName, siteName } = input;
+// Sent to an address nobody has verified, so it carries none of the applicant's own words.
+export function composeApplicationReceived(input: { siteName: string }): ComposedEmail {
+	const { siteName } = input;
 	const subject = `We got your application to sell on ${siteName}`;
 	const text = [
 		"Hi,",
 		"",
-		`Thanks for applying to sell ${shopName} on ${siteName}. We'll look at your`,
-		"application and email you when we've decided.",
+		`Thanks for applying to sell on ${siteName}. We'll look at your application`,
+		"and email you when we've decided.",
 		"",
 		`— ${siteName}`,
 	].join("\n");
 	const body = `
 	<h1>We got your application</h1>
-	<p>Thanks for applying to sell <strong>${escapeHtml(shopName)}</strong> on <strong>${escapeHtml(siteName)}</strong>.</p>
+	<p>Thanks for applying to sell on <strong>${escapeHtml(siteName)}</strong>.</p>
 	<p>We'll look at your application and email you when we've decided.</p>`;
 	return {
 		subject,
@@ -41,10 +39,7 @@ export async function sendApplicationReceived(
 ): Promise<boolean> {
 	if (!ctx.email) return false;
 	try {
-		const { subject, text, html } = composeApplicationReceived({
-			shopName: application.shopName,
-			siteName: ctx.site.name,
-		});
+		const { subject, text, html } = composeApplicationReceived({ siteName: ctx.site.name });
 		await ctx.email.send({ to: application.email, subject, text, html });
 		return true;
 	} catch (err) {
