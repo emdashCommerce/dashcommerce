@@ -76,6 +76,7 @@ export async function verifyVendorSettingsToken(
 export async function sendSettingsLink(
 	ctx: PluginContext,
 	vendorId: string,
+	variant: "settings" | "approved" = "settings",
 ): Promise<{ vendor: Vendor; url: string; expiresAt: number; emailed: boolean } | null> {
 	const nonce = randomId();
 	const vendor = await updateVendor(ctx, vendorId, (current) => ({
@@ -86,6 +87,6 @@ export async function sendSettingsLink(
 	const { token, expiresAt } = await issueVendorSettingsToken(ctx, vendor.id, nonce);
 	// In the fragment, which browsers keep out of requests, logs and referrers.
 	const url = `${getPublicSiteUrl(ctx)}/vendor/settings#token=${encodeURIComponent(token)}`;
-	const emailed = await sendVendorSettingsLink(ctx, vendor, url, expiresAt);
+	const emailed = await sendVendorSettingsLink(ctx, vendor, url, expiresAt, variant);
 	return { vendor, url, expiresAt, emailed };
 }

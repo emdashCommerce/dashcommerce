@@ -5,6 +5,7 @@ import {
 	registerPaymentProvider,
 	resetPaymentProviders,
 } from "../src/payment-provider";
+import { composeApplicationReceived, composeVendorSettingsLink } from "../src/emails";
 import { adminApiRoutes } from "../src/routes/admin-api";
 import { validateSettingsKey } from "../src/settings/schema";
 import type { Vendor } from "../src/types";
@@ -97,5 +98,36 @@ describe("the vendorApplications setting", () => {
 			"settings:vendorApplications": "open",
 		});
 		expect(await vendorApplicationMode(s.ctx)).toBe("closed");
+	});
+});
+
+describe("vendor application emails", () => {
+	const vendor = { name: "Ada <b>Crafts</b>", email: "ada@example.com" } as Vendor;
+	const url = "https://shop.example/vendor/settings#token=abc";
+	const expiresAt = Date.UTC(2026, 11, 24);
+
+	it("tells an applicant their application arrived", () => {
+		const mail = composeApplicationReceived({ shopName: "Ada Crafts", siteName: "Shop" });
+		expect(mail.subject).toBe("We got your application to sell on Shop");
+		expect(mail.text).toContain("Ada Crafts");
+	});
+
+	it("welcomes an approved vendor with their settings link", () => {
+		const mail = composeVendorSettingsLink({
+			vendor,
+			url,
+			expiresAt,
+			siteName: "Shop",
+			variant: "approved",
+		});
+		expect(mail.subject).toBe("You can start selling on Shop");
+		expect(mail.html.split(url).length - 1).toBe(1);
+		expect(mail.html).toContain("Ada &lt;b&gt;Crafts&lt;/b&gt;");
+		expect(mail.text).toContain("do not forward it");
+	});
+
+	it("keeps the plain settings link email as it was", () => {
+		const mail = composeVendorSettingsLink({ vendor, url, expiresAt, siteName: "Shop" });
+		expect(mail.subject).toBe("Your seller settings on Shop");
 	});
 });
