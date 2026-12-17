@@ -870,6 +870,24 @@ describe("POST vendor/settings/onboarding-link", () => {
 		};
 	}
 
+	it("gives a fresh link to a vendor whose Stripe account exists but whose country was never recorded", async () => {
+		const sent: Sent[] = [];
+		const s = store(CONNECT, {
+			fetchImpl: stripe(sent),
+			vendors: [newcomer("v1", { stripeAccountId: "acct_old" })],
+		});
+		const token = await s.link("v1");
+
+		const res = await s.as(token, "vendor/settings/onboarding-link", {});
+
+		expect(res.status).toBe(200);
+		// The existing account is reused: none is created.
+		expect(sent.some((call) => call.method === "POST" && call.path === "/accounts")).toBe(false);
+		expect(sent.find((call) => call.path === "/account_links")?.form.get("account")).toBe(
+			"acct_old",
+		);
+	});
+
 	it("creates the Stripe account in the vendor's payout country and links back to this store", async () => {
 		const sent: Sent[] = [];
 		const s = store(CONNECT, {

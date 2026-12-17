@@ -230,8 +230,10 @@ const postOnboardingLink: Handler = async (ctx, vendor) => {
 			409,
 		);
 	}
-	if (!vendor.payoutCountry) return json({ error: "Choose your payout country first." }, 400);
+	// A vendor whose account already exists only needs a fresh link: the
+	// account has its country, whether or not it was ever recorded here.
 	if (!vendor.stripeAccountId) {
+		if (!vendor.payoutCountry) return json({ error: "Choose your payout country first." }, 400);
 		// The account is about to be created, in one country for good.
 		const payout = await checkPayoutCountry(ctx, provider, credentials, vendor, undefined);
 		if (!payout.ok) return payoutRefused(payout);
@@ -243,7 +245,7 @@ const postOnboardingLink: Handler = async (ctx, vendor) => {
 			vendorId: vendor.id,
 			email: vendor.email,
 			name: vendor.name,
-			country: vendor.payoutCountry,
+			...(vendor.payoutCountry ? { country: vendor.payoutCountry } : {}),
 			refreshUrl: settingsPage,
 			returnUrl: settingsPage,
 			client: { secretKey: credentials.secretKey },
