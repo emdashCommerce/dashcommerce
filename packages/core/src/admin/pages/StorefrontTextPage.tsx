@@ -32,6 +32,7 @@ export function StorefrontTextPage() {
 	const [saving, setSaving] = useState(false);
 	const [loadError, setLoadError] = useState<string | null>(null);
 	const [openTab, setOpenTab] = useState<string>(TABS[0]?.id ?? "");
+	const [openSection, setOpenSection] = useState(0);
 
 	const reload = useCallback(async () => {
 		setLoadError(null);
@@ -110,6 +111,9 @@ export function StorefrontTextPage() {
 	}
 	if (!saved) return <Loading />;
 
+	const changedCount = (entries: readonly { key: string }[]) =>
+		entries.filter((e) => Object.prototype.hasOwnProperty.call(draft, e.key)).length;
+
 	const overrideCount = Object.keys(draft).length;
 	const canSave = saved._canManagePayments === true;
 
@@ -142,48 +146,51 @@ export function StorefrontTextPage() {
 			</Card>
 
 			<nav aria-label="Text tabs" style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-				{TABS.map((tab) => {
-					const active = tab.id === openTab;
-					const changed = tab.sections.reduce(
-						(n, s) =>
-							n +
-							s.entries.filter((e) => Object.prototype.hasOwnProperty.call(draft, e.key)).length,
-						0,
-					);
-					return (
-						<button
-							key={tab.id}
-							type="button"
-							aria-pressed={active}
-							onClick={() => setOpenTab(tab.id)}
-							style={{
-								border: `1px solid ${active ? T.accent : T.border}`,
-								background: active ? T.accentSoft : T.surface,
-								color: T.text,
-								borderRadius: 999,
-								padding: "6px 12px",
-								fontSize: "0.85em",
-								fontWeight: active ? 600 : 500,
-								cursor: "pointer",
-							}}
-						>
-							{tab.title}
-							{changed > 0 && (
-								<span style={{ marginLeft: 6, color: T.accent }} title={`${changed} changed`}>
-									· {changed}
-								</span>
-							)}
-						</button>
-					);
-				})}
+				{TABS.map((tab) =>
+					pill({
+						key: tab.id,
+						label: tab.title,
+						active: tab.id === openTab,
+						changed: changedCount(tab.sections.flatMap((s) => s.entries)),
+						onClick: () => {
+							setOpenTab(tab.id);
+							setOpenSection(0);
+						},
+					}),
+				)}
 			</nav>
 
-			{TABS.filter((tab) => tab.id === openTab).map((tab) => (
-				<div key={tab.id} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-					<p style={{ margin: 0, color: T.textMuted, fontSize: "0.88em", lineHeight: 1.5 }}>
-						{tab.description}
-					</p>
-					{tab.sections.map((section) => (
+			{TABS.filter((tab) => tab.id === openTab).map((tab) => {
+				const section = tab.sections[openSection] ?? tab.sections[0];
+				if (!section) return null;
+				return (
+					<div key={tab.id} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+						<p style={{ margin: 0, color: T.textMuted, fontSize: "0.88em", lineHeight: 1.5 }}>
+							{tab.description}
+						</p>
+						{tab.sections.length > 1 && (
+							<nav
+								aria-label={`${tab.title} sections`}
+								style={{
+									display: "flex",
+									flexWrap: "wrap",
+									gap: 4,
+									paddingBottom: 10,
+									borderBottom: `1px solid ${T.border}`,
+								}}
+							>
+								{tab.sections.map((s, i) =>
+									pill({
+										key: s.title,
+										label: s.title,
+										active: s === section,
+										changed: changedCount(s.entries),
+										onClick: () => setOpenSection(i),
+										small: true,
+									}),
+								)}
+							</nav>
+						)}
 						<Card key={section.title} title={section.title}>
 							{section.description && (
 								<p
@@ -254,9 +261,45 @@ export function StorefrontTextPage() {
 								);
 							})}
 						</Card>
-					))}
-				</div>
-			))}
+					</div>
+				);
+			})}
 		</div>
+	);
+}
+
+/** A tab or sub-tab button; shows how many of its fields are changed. */
+function pill(p: {
+	key: string;
+	label: string;
+	active: boolean;
+	changed: number;
+	onClick: () => void;
+	small?: boolean;
+}) {
+	return (
+		<button
+			key={p.key}
+			type="button"
+			aria-pressed={p.active}
+			onClick={p.onClick}
+			style={{
+				border: `1px solid ${p.active ? T.accent : p.small ? "transparent" : T.border}`,
+				background: p.active ? T.accentSoft : p.small ? "transparent" : T.surface,
+				color: T.text,
+				borderRadius: 999,
+				padding: p.small ? "4px 10px" : "6px 12px",
+				fontSize: p.small ? "0.8em" : "0.85em",
+				fontWeight: p.active ? 600 : 500,
+				cursor: "pointer",
+			}}
+		>
+			{p.label}
+			{p.changed > 0 && (
+				<span style={{ marginLeft: 6, color: T.accent }} title={`${p.changed} changed`}>
+					· {p.changed}
+				</span>
+			)}
+		</button>
 	);
 }
