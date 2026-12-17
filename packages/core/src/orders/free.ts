@@ -7,9 +7,14 @@ import { updateKv } from "../util/versioned-kv";
 import { clientAddress } from "../vendors/applications";
 import { createOrderFromPaymentIntent } from "./create";
 
-/** Free orders one network can place in an hour: each one sends an email. */
+// Each free order sends an email, so free orders are limited per network,
+// per recipient and per store.
 export const FREE_ORDERS_PER_HOUR = 10;
+export const FREE_ORDERS_PER_EMAIL_PER_HOUR = 3;
+export const FREE_ORDERS_PER_DAY = 1000;
 const HOUR_MS = 3_600_000;
+// A claim older than this belongs to a request that died; the cart can try again.
+const CLAIM_MS = 300_000;
 const LIMIT_SECRET_KEY = "state:freeOrderSecret";
 
 function refuse(status: number, error: string, code: string, extra: Record<string, unknown> = {}) {
@@ -53,21 +58,52 @@ export async function placeFreeOrder(
 		);
 	}
 
-	const secret = await getOrCreateSigningSecret(ctx, LIMIT_SECRET_KEY);
-	const key = `state:freeOrder:ip:${await hmacHex(secret, clientAddress(request) ?? "unknown")}`;
 	const now = Date.now();
-	const allowed = await updateKv<number[]>(ctx, key, (list) => {
-		const recent = (list ?? []).filter((t) => t > now - HOUR_MS);
-		return recent.length >= FREE_ORDERS_PER_HOUR ? null : [...recent, now];
-	});
-	if (!allowed) {
-		return refuse(
-			429,
-			"Too many free orders from your network. Please try again in an hour.",
-			"free_order_limit",
-		);
+	// One cart, one order: a second submission while the first is running is refused.
+	const claimKey = `state:freeOrder:claim:${cart.sessionId}`;
+	const claimed = await updateKv<number>(ctx, claimKey, (at) =>
+		at !== null && at > now - CLAIM_MS ? null : now,
+	);
+	if (!claimed) {
+		return refuse(409, "This order is already being placed.", "free_order_in_progress");
 	}
+	try {
+		const secret = await getOrCreateSigningSecret(ctx, LIMIT_SECRET_KEY);
+		const hourly = (list: number[] | null, limit: number) => {
+			const recent = (list ?? []).filter((t) => t > now - HOUR_MS);
+			return recent.length >= limit ? null : [...recent, now];
+		};
+		const network = `state:freeOrder:ip:${await hmacHex(secret, clientAddress(request) ?? "unknown")}`;
+		const recipient = `state:freeOrder:email:${await hmacHex(secret, email.toLowerCase())}`;
+		const day = `state:freeOrder:day:${new Date(now).toISOString().slice(0, 10)}`;
+		const allowed =
+			(await updateKv<number[]>(ctx, network, (l) => hourly(l, FREE_ORDERS_PER_HOUR))) &&
+			(await updateKv<number[]>(ctx, recipient, (l) =>
+				hourly(l, FREE_ORDERS_PER_EMAIL_PER_HOUR),
+			)) &&
+			(await updateKv<number>(ctx, day, (n) =>
+				(n ?? 0) >= FREE_ORDERS_PER_DAY ? null : (n ?? 0) + 1,
+			));
+		if (!allowed) {
+			return refuse(
+				429,
+				"Too many free orders right now. Please try again in an hour.",
+				"free_order_limit",
+			);
+		}
+		return await createFreeOrder(ctx, cart, email, shippingAddress, siteUrl);
+	} finally {
+		await ctx.kv.delete(claimKey);
+	}
+}
 
+async function createFreeOrder(
+	ctx: PluginContext,
+	cart: CartState,
+	email: string,
+	shippingAddress: CartState["shippingAddress"],
+	siteUrl: string,
+): Promise<Response> {
 	const orderDraftId = randomId();
 	const { order } = await createOrderFromPaymentIntent(ctx, {
 		paymentIntent: {

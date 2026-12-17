@@ -107,11 +107,32 @@ describe("free checkout", () => {
 		const harness = makeRouteContext(settings);
 		const statuses: number[] = [];
 		for (let i = 0; i < 12; i++) {
-			statuses.push((await checkout(harness, freeCart(`sess_rate_${i}`))).status);
+			const cart = freeCart(`sess_rate_${i}`, { customerEmail: `fan${i}@example.com` });
+			statuses.push((await checkout(harness, cart)).status);
 		}
 		expect(statuses.filter((s) => s === 200)).toHaveLength(10);
 		expect(statuses.slice(10)).toEqual([429, 429]);
-		expect((await checkout(harness, freeCart("sess_other"), "198.51.100.2")).status).toBe(200);
+		const other = freeCart("sess_other", { customerEmail: "other@example.com" });
+		expect((await checkout(harness, other, "198.51.100.2")).status).toBe(200);
+	});
+
+	it("sends one email address at most 3 free orders an hour, whatever the network", async () => {
+		const harness = makeRouteContext(settings);
+		const statuses: number[] = [];
+		for (let i = 0; i < 4; i++) {
+			statuses.push(
+				(await checkout(harness, freeCart(`sess_mail_${i}`), `198.51.100.${i}`)).status,
+			);
+		}
+		expect(statuses).toEqual([200, 200, 200, 429]);
+	});
+
+	it("turns one cart into one order when it is submitted twice at once", async () => {
+		const harness = makeRouteContext(settings);
+		const cart = freeCart("sess_twice");
+		const [a, b] = await Promise.all([checkout(harness, cart), checkout(harness, cart)]);
+		expect([a.status, b.status].sort()).toEqual([200, 409]);
+		expect(harness.getCol("orders").size).toBe(1);
 	});
 
 	it("still charges a cart that costs something", async () => {
