@@ -7,6 +7,7 @@
 import type { PluginContext, StorageCollection } from "emdash";
 import type { Customer, CustomerSession } from "../types";
 import { randomId } from "../util/ids";
+import { versionedKv } from "../util/versioned-kv";
 import { ACCOUNT_COOKIE, SESSION_TTL_MS, hashToken, newToken, normalizeEmail } from "./tokens";
 
 type Stores = {
@@ -24,11 +25,12 @@ export async function consumeSignInToken(
 	const key = `state:signIn:${await hashToken(token)}`;
 	type Entry = { email: string; expiresAt: string };
 	let entry: Entry | null;
-	if (typeof ctx.kv.getVersioned === "function" && typeof ctx.kv.compareAndDelete === "function") {
-		const versioned = await ctx.kv.getVersioned<Entry>(key);
+	const kv = versionedKv(ctx.kv);
+	if (typeof kv.getVersioned === "function" && typeof kv.compareAndDelete === "function") {
+		const versioned = await kv.getVersioned<Entry>(key);
 		if (!versioned) return null;
 		// Only the caller whose delete applies may use it, so two clicks make one session.
-		if (!(await ctx.kv.compareAndDelete(key, versioned.revision)).applied) return null;
+		if (!(await kv.compareAndDelete(key, versioned.revision)).applied) return null;
 		entry = versioned.value;
 	} else {
 		// shortcut: EmDash before getVersioned has no conditional delete; two simultaneous clicks could both pass.

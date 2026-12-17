@@ -58,7 +58,23 @@ export async function storeOrigin(
 	} catch {
 		// Older EmDash without plugin-utils: fall through.
 	}
-	return (site ?? url).origin;
+	// EmDash before 1.8 has no getConfiguredSiteOrigin, so read the same sources it does.
+	const env = typeof process !== "undefined" ? process.env : {};
+	return configuredOrigin(locals, env) ?? (site ?? url).origin;
+}
+
+/** The operator-set origin, as EmDash 1.8 finds it: `config.siteUrl`, then `EMDASH_SITE_URL` or `SITE_URL`. */
+export function configuredOrigin(
+	locals: unknown,
+	env: Record<string, string | undefined>,
+): string | undefined {
+	const config = (locals as { emdash?: { config?: { siteUrl?: unknown } } } | null)?.emdash?.config;
+	for (const value of [config?.siteUrl, env.EMDASH_SITE_URL, env.SITE_URL]) {
+		if (typeof value !== "string" || !URL.canParse(value)) continue;
+		const parsed = new URL(value);
+		if (parsed.protocol === "http:" || parsed.protocol === "https:") return parsed.origin;
+	}
+	return undefined;
 }
 
 /**

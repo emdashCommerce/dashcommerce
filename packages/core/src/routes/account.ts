@@ -8,6 +8,7 @@
  */
 
 import type { PluginContext, RouteContext, StorageCollection } from "emdash";
+import { versionedKv } from "../util/versioned-kv";
 import {
 	accountsEnabled,
 	hashToken,
@@ -90,7 +91,8 @@ async function reserve(
 	retries = 5,
 ): Promise<boolean> {
 	const kv = ctx.kv;
-	if (typeof kv.getVersioned !== "function" || typeof kv.compareAndSet !== "function") {
+	const cas = versionedKv(kv);
+	if (typeof cas.getVersioned !== "function" || typeof cas.compareAndSet !== "function") {
 		// shortcut: hosts without conditional KV writes (pre-1.x EmDash) read then write; a burst can overshoot.
 		const nextValue = allow(await kv.get<unknown>(key));
 		if (nextValue === null) return false;
@@ -100,10 +102,10 @@ async function reserve(
 	// A lost race re-reads and tries again, so a busy counter never refuses
 	// someone who is under the limit. `retries: 0` makes losing the race a refusal.
 	for (let attempt = 0; attempt <= retries; attempt++) {
-		const current = await kv.getVersioned<unknown>(key);
+		const current = await cas.getVersioned<unknown>(key);
 		const nextValue = allow(current?.value ?? null);
 		if (nextValue === null) return false;
-		if ((await kv.compareAndSet(key, current?.revision ?? null, nextValue)).applied) return true;
+		if ((await cas.compareAndSet(key, current?.revision ?? null, nextValue)).applied) return true;
 	}
 	return false;
 }

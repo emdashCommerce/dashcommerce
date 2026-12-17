@@ -15,6 +15,7 @@
  */
 
 import type { PluginContext } from "emdash";
+import { versionedKv } from "../util/versioned-kv";
 
 const SECRET_KEY = "state:downloadSigningSecret";
 const DEFAULT_TTL_HOURS = 24;
@@ -60,8 +61,14 @@ export async function getOrCreateSigningSecret(
 	crypto.getRandomValues(bytes);
 	let hex = "";
 	for (const b of bytes) hex += b.toString(16).padStart(2, "0");
+	const kv = versionedKv(ctx.kv);
+	if (typeof kv.compareAndSet !== "function") {
+		// shortcut: EmDash 0.37 has no create-if-absent; two first requests at once could each store a secret.
+		await ctx.kv.set(key, hex);
+		return hex;
+	}
 	// Create only if absent: requests arriving together all keep the one that won.
-	if ((await ctx.kv.compareAndSet(key, null, hex)).applied) return hex;
+	if ((await kv.compareAndSet(key, null, hex)).applied) return hex;
 	const winner = await ctx.kv.get<string>(key);
 	if (!winner) throw new Error(`Could not create the signing secret ${key}`);
 	return winner;

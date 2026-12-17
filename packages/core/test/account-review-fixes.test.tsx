@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import {
 	accountCookieOptions,
 	isOwnOriginPost,
+	configuredOrigin,
 	storeOrigin,
 	verifySignIn,
 } from "../src/astro/account";
@@ -151,5 +152,20 @@ describe("hosted checkout email case", () => {
 		const linked = await linkStripeCustomer(ctx, "Bob@Example.com", "cus_1");
 		expect(linked.id).toBe("cust_bob");
 		expect(getCol("customers").size).toBe(1);
+	});
+});
+
+describe("behind a proxy, on EmDash before 1.8", () => {
+	// Older EmDash has no getConfiguredSiteOrigin; core reads the same sources itself.
+	it("reads config.siteUrl, then EMDASH_SITE_URL or SITE_URL", () => {
+		expect(
+			configuredOrigin({ emdash: { config: { siteUrl: "https://run.example/shop" } } }, {}),
+		).toBe("https://run.example");
+		expect(configuredOrigin({}, { EMDASH_SITE_URL: "https://env.example/x" })).toBe(
+			"https://env.example",
+		);
+		expect(configuredOrigin({}, { SITE_URL: "https://site.example" })).toBe("https://site.example");
+		expect(configuredOrigin({}, {})).toBeUndefined();
+		expect(configuredOrigin({ emdash: { config: { siteUrl: "ftp://nope" } } }, {})).toBeUndefined();
 	});
 });

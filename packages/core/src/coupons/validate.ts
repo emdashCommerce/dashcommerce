@@ -22,9 +22,8 @@
  * and what that takes off each line.
  */
 
-import { money, percent as pct, type Money, zero, CurrencyMismatchError } from "../money";
+import { money, percent as pct, type Money, zero, CurrencyMismatchError, divide } from "../money";
 import type { AppliedCoupon, CartLineItem, CartState, Coupon, DiscountType } from "../types";
-import { divide } from "../vendors/seller-splits";
 
 export interface CouponValidationContext {
 	cart: CartState;
@@ -39,9 +38,7 @@ export interface CouponValidationContext {
 	usageByCustomer?: number;
 }
 
-export type ValidationResult =
-	| { ok: true }
-	| { ok: false; reason: string };
+export type ValidationResult = { ok: true } | { ok: false; reason: string };
 
 /**
  * The cart as a coupon sees it on a marketplace: its owner's lines and their
@@ -55,10 +52,7 @@ function ownersCart(coupon: Coupon, cart: CartState): CartState {
 	return { ...cart, items, subtotal: money(cart.currency, subtotal) };
 }
 
-export function validateCoupon(
-	coupon: Coupon,
-	ctx: CouponValidationContext,
-): ValidationResult {
+export function validateCoupon(coupon: Coupon, ctx: CouponValidationContext): ValidationResult {
 	// A vendor's coupon is theirs to give only where they sell for themselves.
 	// Without a marketplace the platform would bear it, on every line.
 	if (coupon.vendorId && !ctx.marketplace) {
@@ -218,10 +212,7 @@ export function resolveDiscount(
 			discountAmount = pct(eligibleSubtotal, coupon.discountValue);
 			break;
 		case "fixed_product":
-			discountAmount = money(
-				cc,
-				Math.min(coupon.discountValue, eligibleSubtotal.amount),
-			);
+			discountAmount = money(cc, Math.min(coupon.discountValue, eligibleSubtotal.amount));
 			break;
 		case "free_shipping":
 			discountAmount = zero(cc);

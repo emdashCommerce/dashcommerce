@@ -4,6 +4,7 @@
  */
 
 import type { PluginContext, StorageCollection } from "emdash";
+import { versionedKv } from "../util/versioned-kv";
 import { getOrCreateSigningSecret, hmacHex } from "../downloads/tokens";
 import { VENDOR_APPLICATION_MODES, type VendorApplicationMode } from "../settings/schema";
 import type { Vendor, VendorApplication } from "../types";
@@ -245,11 +246,19 @@ async function updateKv<T>(
 	next: (current: T | null) => T | null,
 	attempts = 20,
 ): Promise<boolean> {
+	const kv = versionedKv(ctx.kv);
+	if (typeof kv.getVersioned !== "function" || typeof kv.compareAndSet !== "function") {
+		// shortcut: EmDash 0.37 has no conditional writes, so read then write; a burst can overshoot a limit.
+		const value = next(await ctx.kv.get<T>(key));
+		if (value === null) return false;
+		await ctx.kv.set(key, value);
+		return true;
+	}
 	for (let attempt = 0; attempt < attempts; attempt++) {
-		const current = await ctx.kv.getVersioned<T>(key);
+		const current = await kv.getVersioned<T>(key);
 		const value = next(current?.value ?? null);
 		if (value === null) return false;
-		if ((await ctx.kv.compareAndSet(key, current?.revision ?? null, value)).applied) return true;
+		if ((await kv.compareAndSet(key, current?.revision ?? null, value)).applied) return true;
 	}
 	return false;
 }

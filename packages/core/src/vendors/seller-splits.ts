@@ -9,35 +9,12 @@
  */
 
 import type { PluginContext } from "emdash";
-import { money, percent as pct } from "../money";
+import { divide, money, percent as pct } from "../money";
 import type { CartState, SellerSplit } from "../types";
 import { getVendor } from "./onboarding";
 
-/**
- * Divide `amount` in proportion to `weights` by largest remainder: whole
- * parts that add up to `amount` exactly, the odd units going to the largest
- * fractions and then to the earliest part.
- */
-export function divide(amount: number, weights: number[], what: string): number[] {
-	if (amount === 0) return weights.map(() => 0);
-	const total = weights.reduce((sum, weight) => sum + weight, 0);
-	if (total <= 0 || ![amount, total, ...weights].every((n) => Number.isSafeInteger(n) && n >= 0)) {
-		throw new Error(`The cart's ${what} cannot be divided between its sellers`);
-	}
-	// BigInt: amount × weight passes 2^53 on an ordinary cart in a currency with small units.
-	const shares = weights.map((weight) => BigInt(amount) * BigInt(weight));
-	const parts = shares.map((share) => Number(share / BigInt(total)));
-	const byRemainder = shares
-		.map((share, index) => ({ index, remainder: Number(share % BigInt(total)) }))
-		.sort((a, b) => b.remainder - a.remainder || a.index - b.index);
-	let left = amount - parts.reduce((sum, part) => sum + part, 0);
-	for (const { index } of byRemainder) {
-		if (left <= 0) break;
-		parts[index] = (parts[index] ?? 0) + 1;
-		left -= 1;
-	}
-	return parts;
-}
+// Lives in money.ts so the Lite plugin can share coupon code without bundling vendor code.
+export { divide };
 
 /**
  * The per-seller table for `cart`, one row per seller in the order their

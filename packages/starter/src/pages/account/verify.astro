@@ -25,11 +25,13 @@ if (Astro.request.method === "POST") {
 	const form = await Astro.request.formData();
 	token = String(form.get("token") ?? "");
 	const result = await verifySignIn(origin, token);
-	if (result.ok) {
+	// `in`, not `result.ok`: this project's non-strict TS settings don't narrow on a boolean field.
+	if ("message" in result) {
+		failure = result.message;
+	} else {
 		Astro.cookies.set(ACCOUNT_COOKIE, result.sessionToken, accountCookieOptions(origin, result.expiresAt));
 		return Astro.redirect("/account", 303);
 	}
-	failure = result.message;
 }
 ---
 <Shop title="Sign in">
