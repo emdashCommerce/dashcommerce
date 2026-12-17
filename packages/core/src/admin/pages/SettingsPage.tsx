@@ -155,6 +155,7 @@ interface SettingsShape {
 	stripeSecretKey: string | null;
 	stripePublishableKey: string | null;
 	stripeWebhookSecret: string | null;
+	stripeConnectWebhookSecret: string | null;
 	checkoutMode: CheckoutMode | null;
 	paymentProvider: string | null;
 	_secrets: Record<string, SecretMeta>;
@@ -535,7 +536,7 @@ function eff<K extends keyof Draft>(
 	return savedValue(saved, key) as Draft[K] | undefined;
 }
 
-function GroupBody({
+export function GroupBody({
 	group,
 	saved,
 	draft,
@@ -928,6 +929,18 @@ function GroupBody({
 						{...(errors.connectPlatformFeePercent ? { invalid: true } : {})}
 					/>
 				</FormField>
+				{connectEnabled && (
+					<SecretField
+						keyName="stripeConnectWebhookSecret"
+						label="Connected accounts webhook secret"
+						description="whsec_… from a Stripe “Connected accounts” destination sending account.updated and payout.* to the same webhook URL."
+						saved={saved}
+						draft={draft}
+						errors={errors}
+						setField={setField}
+						disabled={disabled}
+					/>
+				)}
 			</>
 		);
 	}

@@ -52,12 +52,7 @@ import { cancel, pause, resume } from "../subscriptions/lifecycle";
 import { listSubscriptionInvoiceRefunds } from "../subscriptions/invoice-refunds";
 import type { StripeClientOptions } from "../stripe/client";
 import { call as stripeCall } from "../stripe/client";
-import {
-	findVendorByEmail,
-	getVendor,
-	startOnboarding,
-	updateVendor,
-} from "../vendors/onboarding";
+import { findVendorByEmail, getVendor, startOnboarding, updateVendor } from "../vendors/onboarding";
 import { checkPayoutCountry } from "../vendors/payout-country";
 import { vendorSellBlock } from "../vendors/readiness";
 import { issueVendorSettingsToken } from "../vendors/settings-token";
@@ -223,6 +218,7 @@ function isPaymentSetting(key: string): boolean {
 const VENDOR_PAYOUT_SETTINGS_KEYS: ReadonlySet<string> = new Set<string>([
 	"connectEnabled",
 	"connectPlatformFeePercent",
+	"stripeConnectWebhookSecret",
 ]);
 
 /** Which skin the storefront wears, and who may preview others: admin-only. */
@@ -1756,7 +1752,12 @@ async function createVendor(ctx: PluginContext, routeCtx: RouteContext): Promise
 		const parsed = parsePaymentAccount(input.paymentAccount);
 		if (!parsed.ok) return json({ error: parsed.error }, 400);
 		if (parsed.account) {
-			const payout = await checkManualPayoutCountry(ctx, parsed.providerId, null, input.payoutCountry);
+			const payout = await checkManualPayoutCountry(
+				ctx,
+				parsed.providerId,
+				null,
+				input.payoutCountry,
+			);
 			if (!payout.ok) return json({ error: payout.error }, payout.status);
 			payoutCountry = payout.country;
 			accounts[parsed.providerId] = parsed.account;
@@ -2332,7 +2333,7 @@ async function widgetRevenue(ctx: PluginContext): Promise<Response> {
 					seven[order.currency] = (seven[order.currency] ?? 0) + net;
 				}
 			}
-			cursor = page.hasMore ? page.cursor ?? undefined : undefined;
+			cursor = page.hasMore ? (page.cursor ?? undefined) : undefined;
 		} while (cursor);
 	}
 
@@ -2363,8 +2364,7 @@ async function widgetLowStock(ctx: PluginContext): Promise<Response> {
 			const belowThresholdAt = row?.belowThresholdAt ?? data.belowThresholdAt ?? null;
 			const threshold = data.lowStockThreshold;
 			const low =
-				(threshold != null && live != null && live < threshold) ||
-				belowThresholdAt != null;
+				(threshold != null && live != null && live < threshold) || belowThresholdAt != null;
 			if (!low) return null;
 			return {
 				productId: it.id,
@@ -2422,21 +2422,14 @@ async function widgetFailedSubscriptions(ctx: PluginContext): Promise<Response> 
  * this is how a merchant restocks back to the published baseline
  * (sold 3 of 10, restock to 10).
  */
-async function postSetStock(
-	ctx: PluginContext,
-	routeCtx: RouteContext,
-): Promise<Response> {
+async function postSetStock(ctx: PluginContext, routeCtx: RouteContext): Promise<Response> {
 	const body = (routeCtx.input ?? {}) as {
 		productId?: string;
 		variantId?: string;
 		quantity?: number;
 	};
 	if (!body.productId) return json({ error: "productId required" }, 400);
-	if (
-		typeof body.quantity !== "number" ||
-		!Number.isInteger(body.quantity) ||
-		body.quantity < 0
-	) {
+	if (typeof body.quantity !== "number" || !Number.isInteger(body.quantity) || body.quantity < 0) {
 		return json({ error: "quantity must be a non-negative integer" }, 400);
 	}
 
@@ -2477,10 +2470,7 @@ async function postSetStock(
 			delta: result.delta,
 		});
 	} catch (err) {
-		return json(
-			{ error: err instanceof Error ? err.message : "Could not set stock" },
-			400,
-		);
+		return json({ error: err instanceof Error ? err.message : "Could not set stock" }, 400);
 	}
 }
 

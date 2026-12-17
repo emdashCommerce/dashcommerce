@@ -177,6 +177,10 @@ Put it inside your own layout, and keep the path: the link and the way back from
 
 An Admin sends the link from the Vendors page (**Settings link** on the vendor's row), which shows the link to copy, when it expires and whether it was emailed.
 
+### Stripe Connect webhooks
+
+Stripe sends events about a vendor's connected account (`account.updated` when they finish onboarding, `payout.*` for their payout emails) only to a **Connected accounts** destination, which has its own signing secret. In the Stripe dashboard, under Developers → Webhooks, add a destination with **Events from: Connected accounts**, the events `account.updated`, `payout.paid`, `payout.failed`, `payout.canceled` and `payout.updated`, and the same URL as your main destination (`/_emdash/api/plugins/dashcommerce/checkout/webhook`). Paste its `whsec_…` into Settings → Multi-vendor → **Connected accounts webhook secret** (shown while the marketplace is on). The webhook accepts an event that either secret verifies. Without it, a vendor's status changes only when an Admin presses **Refresh** on their row on the Vendors page, and the Vendors page says so.
+
 ### Native checkout with precalculated tax
 
 A trusted integration that has already calculated tax can import
@@ -337,7 +341,7 @@ EmDash refuses a private plugin route to anyone without the route's `permission`
 
 - `POST /admin/orders/refund` — 403 "Only an admin can issue refunds."
 - `POST /admin/settings` with the payment provider, checkout mode, Stripe keys or a provider's keys — 403 "Only an admin can change payment settings." Other settings save as before.
-- `POST /admin/settings` with the marketplace switch (`connectEnabled`) or the platform fee (`connectPlatformFeePercent`) — 403 "Only an admin can change vendor payout settings."
+- `POST /admin/settings` with the marketplace switch (`connectEnabled`), the platform fee (`connectPlatformFeePercent`) or the Connected accounts webhook secret (`stripeConnectWebhookSecret`) — 403 "Only an admin can change vendor payout settings."
 - `POST /admin/orders/status` to Refunded or Partially refunded — 403 "Only an admin can mark an order refunded." A refunded status should come from a real refund; an admin can still set one by hand for a refund made in the provider's dashboard. The order page hides those two statuses from non-admins.
 - `POST /admin/stripe/ping` and `POST /admin/payments/check-connection` — admin-only, since only an admin can set the keys they test.
 - `POST /admin/subscriptions/action` (cancel, resume) — 403 "Only an admin can change a subscription."

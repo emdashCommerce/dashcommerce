@@ -78,6 +78,8 @@ const COUNTRY_BY_CURRENCY: Record<string, string> = {
 
 interface SettingsGateState {
 	connectEnabled: boolean;
+	/** A Connected accounts webhook secret is saved, so Stripe tells us when a vendor is ready. */
+	connectWebhookSecretSet: boolean;
 	defaultFeePercent: number;
 	defaultCurrency: string | null;
 	/** The currencies a shipping rule may carry a fee in: the store's enabled ones. */
@@ -160,8 +162,12 @@ export function VendorsPage() {
 				const enabledCurrencies = Array.isArray(settings.enabledCurrencies)
 					? settings.enabledCurrencies.filter((c): c is string => typeof c === "string")
 					: [];
+				const secrets = settings._secrets as
+					| Record<string, { isSet?: boolean } | undefined>
+					| undefined;
 				setGate({
 					connectEnabled: enabled,
+					connectWebhookSecretSet: secrets?.stripeConnectWebhookSecret?.isSet === true,
 					defaultFeePercent:
 						typeof settings.connectPlatformFeePercent === "number"
 							? (settings.connectPlatformFeePercent as number)
@@ -234,6 +240,13 @@ export function VendorsPage() {
 
 	return (
 		<div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+			{gate?.connectEnabled && (
+				<p style={{ margin: 0, color: T.textMuted, fontSize: "0.9em" }}>
+					{gate.connectWebhookSecretSet
+						? "Vendor status updates automatically from Stripe when a vendor finishes onboarding."
+						: "After a vendor finishes Stripe onboarding, press Refresh on their row to update their status. Add a Connected accounts webhook secret under Settings → Multi-vendor to make this automatic."}
+				</p>
+			)}
 			{gate?.connectEnabled ? (
 				<VendorOnboardingCard
 					gate={gate}
@@ -350,9 +363,7 @@ export function VendorsPage() {
 								render: (v) => (
 									<div>
 										<div style={{ fontWeight: 500 }}>{v.name}</div>
-										<div style={{ color: T.textMuted, fontSize: "0.85em" }}>
-											{v.email}
-										</div>
+										<div style={{ color: T.textMuted, fontSize: "0.85em" }}>{v.email}</div>
 									</div>
 								),
 							},
@@ -564,10 +575,7 @@ export function VendorsPage() {
 							setEditing(null);
 							await loadVendors();
 						} catch (err) {
-							toast.error(
-								"Save failed",
-								err instanceof Error ? err.message : undefined,
-							);
+							toast.error("Save failed", err instanceof Error ? err.message : undefined);
 						}
 					}}
 				/>
@@ -631,10 +639,7 @@ function VendorOnboardingCard({
 			setState(null);
 			await onSuccess(res.url);
 		} catch (err) {
-			toast.error(
-				"Onboarding failed",
-				err instanceof Error ? err.message : undefined,
-			);
+			toast.error("Onboarding failed", err instanceof Error ? err.message : undefined);
 		} finally {
 			setSubmitting(false);
 		}
@@ -684,11 +689,7 @@ function VendorOnboardingCard({
 					disabled={submitting}
 				/>
 			</FormField>
-			<Button
-				variant="primary"
-				onClick={onboard}
-				disabled={!valid || submitting}
-			>
+			<Button variant="primary" onClick={onboard} disabled={!valid || submitting}>
 				{submitting ? "Generating…" : "Generate onboarding link"}
 			</Button>
 		</Card>
@@ -818,10 +819,7 @@ function ProviderVendorCard({
 				</FormField>
 			)}
 			<PayoutCountryField value={payoutCountry} onChange={setPayoutCountry} disabled={submitting} />
-			<FormField
-				label="Payout account"
-				description="The provider's account id for this vendor."
-			>
+			<FormField label="Payout account" description="The provider's account id for this vendor.">
 				<Input
 					value={accountReference}
 					onChange={(e) => setAccountReference(e.currentTarget.value)}
@@ -873,8 +871,7 @@ function PayoutAccountForm({
 	onChanged: () => Promise<void>;
 }) {
 	const stored = vendor.paymentAccounts?.[provider.id];
-	const initialCountry =
-		COUNTRY_BY_CURRENCY[(defaultCurrency ?? "").toUpperCase()] ?? "NG";
+	const initialCountry = COUNTRY_BY_CURRENCY[(defaultCurrency ?? "").toUpperCase()] ?? "NG";
 	const [country, setCountry] = useState(initialCountry);
 	const [banks, setBanks] = useState<Array<{ code: string; name: string }> | null>(null);
 	const [bankCode, setBankCode] = useState("");
@@ -923,15 +920,13 @@ function PayoutAccountForm({
 		return (
 			<div style={{ marginTop: 12, paddingTop: 12, borderTop: `1px solid ${T.border}` }}>
 				<Alert type="success" title={`${provider.label} payout account`}>
-					{stored.accountName ?? stored.label ?? "Account"} ·{" "}
-					{stored.bankName ?? stored.bankCode}
-					{stored.maskedAccountNumber ? ` ${stored.maskedAccountNumber}` : ""} ·{" "}
-					{stored.status}
+					{stored.accountName ?? stored.label ?? "Account"} · {stored.bankName ?? stored.bankCode}
+					{stored.maskedAccountNumber ? ` ${stored.maskedAccountNumber}` : ""} · {stored.status}
 					{stored.verified === false ? " · unverified" : ""}
 				</Alert>
 				<p style={{ color: T.textMuted, fontSize: "0.9em", marginTop: 0 }}>
-					Removing it here detaches the account from this vendor in DashCommerce. The
-					account at the provider is unchanged.
+					Removing it here detaches the account from this vendor in DashCommerce. The account at the
+					provider is unchanged.
 				</p>
 				<Button
 					size="sm"
@@ -1137,9 +1132,7 @@ function PayoutAccountForm({
 					disabled={creating}
 				/>
 			</FormField>
-			<FormField
-				label={splitType === "percentage" ? "Platform fee (%)" : "Flat platform fee"}
-			>
+			<FormField label={splitType === "percentage" ? "Platform fee (%)" : "Flat platform fee"}>
 				<NumberInput
 					value={splitValue}
 					onChange={(v) => setSplitValue(v ?? null)}
@@ -1233,11 +1226,7 @@ function EditVendorModal({
 	const countries = useMemo(() => countryOptions(), []);
 	const asksPayoutCountry =
 		!initial.payoutCountry && providers.some((provider) => !provider.payoutOnboarding);
-	const isValid =
-		name.trim().length > 0 &&
-		typeof fee === "number" &&
-		fee >= 0 &&
-		fee <= 100;
+	const isValid = name.trim().length > 0 && typeof fee === "number" && fee >= 0 && fee <= 100;
 
 	function setAccount(providerId: string, patch: Partial<PaymentAccountDraft>): void {
 		setAccounts((current) => ({
@@ -1281,11 +1270,7 @@ function EditVendorModal({
 			>
 				<h2 style={{ margin: "0 0 12px" }}>Edit vendor</h2>
 				<FormField label="Name">
-					<Input
-						value={name}
-						onChange={(e) => setName(e.currentTarget.value)}
-						disabled={saving}
-					/>
+					<Input value={name} onChange={(e) => setName(e.currentTarget.value)} disabled={saving} />
 				</FormField>
 				<FormField
 					label="Platform fee"
@@ -1489,9 +1474,7 @@ function EditVendorModal({
 							if (fee !== initial.platformFeePercent && typeof fee === "number")
 								patch.platformFeePercent = fee;
 							if (providers.length > 0) {
-								const manualProviders = providers.filter(
-									(provider) => !provider.payoutOnboarding,
-								);
+								const manualProviders = providers.filter((provider) => !provider.payoutOnboarding);
 								if (manualProviders.length > 0) {
 									patch.paymentAccounts = manualProviders.map((provider) => ({
 										providerId: provider.id,
@@ -1525,9 +1508,7 @@ function PayoutList({
 }) {
 	return (
 		<div style={{ marginTop: 12 }}>
-			<h3 style={{ margin: "0 0 6px", fontSize: "0.95em" }}>
-				Recent payouts for {vendorId}
-			</h3>
+			<h3 style={{ margin: "0 0 6px", fontSize: "0.95em" }}>Recent payouts for {vendorId}</h3>
 			{payouts.length === 0 ? (
 				<p style={{ color: T.textMuted, fontSize: "0.9em" }}>No payouts yet.</p>
 			) : (
@@ -1558,9 +1539,7 @@ function PayoutList({
 						{
 							key: "stripe",
 							header: "Stripe payout",
-							render: (p) => (
-								<code style={{ fontSize: "0.8em" }}>{p.stripePayoutId}</code>
-							),
+							render: (p) => <code style={{ fontSize: "0.8em" }}>{p.stripePayoutId}</code>,
 						},
 					]}
 				/>
