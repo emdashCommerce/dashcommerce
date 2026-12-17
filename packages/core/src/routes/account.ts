@@ -15,6 +15,7 @@ import {
 	normalizeEmail,
 	SIGN_IN_TTL_MS,
 } from "../accounts/tokens";
+import { consumeSignInToken, createSession, signInCustomer } from "../accounts/sessions";
 import { sendSignInLink } from "../emails/sign-in-link";
 import { getPublicSiteUrl } from "../util/site-url";
 
@@ -90,6 +91,20 @@ async function handleSignInLink(routeCtx: RouteContext, _ctx?: PluginContext): P
 	return sent;
 }
 
+const EXPIRED = "This sign-in link has expired or was already used.";
+
+async function handleVerify(routeCtx: RouteContext, _ctx?: PluginContext): Promise<Response> {
+	const ctx = pluginCtx(routeCtx, _ctx);
+	if (!(await accountsEnabled(ctx))) return json({ error: "Not found" }, 404);
+	if (!isSameOrigin(ctx, routeCtx.request)) return json({ error: "Bad origin" }, 403);
+	const input = (routeCtx.input ?? {}) as { token?: unknown };
+	const email = await consumeSignInToken(ctx, typeof input.token === "string" ? input.token : "");
+	if (!email) return json({ error: EXPIRED }, 400);
+	const customer = await signInCustomer(ctx, email);
+	return json(await createSession(ctx, customer.id));
+}
+
 export const accountRoutes = {
 	"account/sign-in-link": { public: true, handler: handleSignInLink },
+	"account/verify": { public: true, handler: handleVerify },
 };
