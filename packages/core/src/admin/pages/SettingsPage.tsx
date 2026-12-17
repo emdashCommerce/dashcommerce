@@ -817,7 +817,7 @@ export function GroupBody({
 					setField={setField}
 					disabled={disabled}
 				/>
-				<StripePing />
+				<StripePing typedKey={(draft.stripeSecretKey as string | undefined)?.trim() || undefined} />
 			</>
 		);
 	}
@@ -1096,7 +1096,8 @@ function SecretField({
 	);
 }
 
-function StripePing() {
+/** Checks the secret key typed above when there is one, otherwise the saved key. */
+function StripePing({ typedKey }: { typedKey?: string }) {
 	const api = usePluginAPI();
 	const [pending, setPending] = useState(false);
 	const [result, setResult] = useState<
@@ -1112,7 +1113,7 @@ function StripePing() {
 			const res = await api.post<
 				| { ok: true; accountId: string; chargesEnabled: boolean; payoutsEnabled: boolean }
 				| { ok: false; error: string }
-			>("admin/stripe/ping");
+			>("admin/stripe/ping", typedKey ? { secretKey: typedKey } : {});
 			setResult(res);
 			if (res.ok) toast.success("Stripe connection verified");
 			else toast.error("Stripe check failed", res.error);

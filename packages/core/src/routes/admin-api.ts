@@ -135,6 +135,8 @@ function queryOrPath(
 	return lastAfter(pathParts(req), pathToken, offset);
 }
 
+const STRIPE_SECRET_KEY = /^(sk|rk)_(test|live)_[A-Za-z0-9]+$/;
+
 async function loadStripeClient(ctx: PluginContext): Promise<StripeClientOptions | null> {
 	const secret = await ctx.kv.get<string>("settings:stripeSecretKey");
 	if (!secret) return null;
@@ -3007,7 +3009,12 @@ export const adminApiRoutes = {
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			if (!isAdmin(routeCtx)) return adminOnly("Only an admin can check payment settings.");
 			const ctx = getCtx(routeCtx, _c);
-			const client = await loadStripeClient(ctx);
+			// A key typed on the Settings page is checked before it is saved; it is never stored.
+			const { secretKey: typed } = (routeCtx.input ?? {}) as { secretKey?: unknown };
+			if (typed !== undefined && (typeof typed !== "string" || !STRIPE_SECRET_KEY.test(typed))) {
+				return json({ ok: false, error: "That is not a Stripe secret key (sk_… or rk_…)." }, 400);
+			}
+			const client = typed ? { secretKey: typed } : await loadStripeClient(ctx);
 			if (!client) {
 				return json({ ok: false, error: "Stripe secret key not set" }, 400);
 			}
@@ -3024,7 +3031,8 @@ export const adminApiRoutes = {
 					payoutsEnabled: !!account.payouts_enabled,
 				});
 			} catch (err) {
-				return json({ ok: false, error: err instanceof Error ? err.message : "Ping failed" }, 502);
+				const error = err instanceof Error ? err.message : "Ping failed";
+				return json({ ok: false, error: error.split(client.secretKey).join("[redacted]") }, 502);
 			}
 		},
 	},
