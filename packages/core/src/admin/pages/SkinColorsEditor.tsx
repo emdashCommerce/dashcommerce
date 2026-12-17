@@ -1,6 +1,8 @@
 /**
  * Appearance colour editor: pick a skin scheme or set brand colours.
  * Live preview is a token sample on this page; Save writes the store setting.
+ * For a skin that is not active nothing is saved until "Activate with these
+ * colours", because the store keeps one colour choice (the active skin's).
  */
 
 import { useEffect, useMemo, useState } from "react";
@@ -31,6 +33,8 @@ export interface SkinColorsSkin {
 interface Props {
 	skin: SkinColorsSkin;
 	saved: SkinColorSelection | null;
+	/** The store is using this skin now. */
+	isActive: boolean;
 	canManage: boolean;
 	disabled: boolean;
 	onSaved: () => Promise<void>;
@@ -63,7 +67,7 @@ function warningLabel(colors: SkinColorToken[], token: string): string {
 	return colors.find((t) => t.token === token)?.label ?? token;
 }
 
-export function SkinColorsEditor({ skin, saved, canManage, disabled, onSaved }: Props) {
+export function SkinColorsEditor({ skin, saved, isActive, canManage, disabled, onSaved }: Props) {
 	const api = usePluginAPI();
 	const colors = skin.manifest.colors ?? [];
 	const schemes = skin.manifest.schemes ?? [];
@@ -94,33 +98,54 @@ export function SkinColorsEditor({ skin, saved, canManage, disabled, onSaved }: 
 		(saved?.skinId === skin.id ? saved.schemeId : fallbackSchemeId) !== schemeId ||
 		JSON.stringify(saved?.skinId === skin.id ? saved.overrides : {}) !== JSON.stringify(overrides);
 
-	if (colors.length === 0) {
-		return (
-			<Alert type="info" title="No colour tokens">
-				This skin does not declare colour tokens, so schemes and brand colours are not available.
-				Skins that ship `colors` and `schemes` in dashcommerce-skin.json can be restyled here.
-			</Alert>
-		);
-	}
-
-	async function persist(next: SkinColorSelection) {
+	async function post(path: string, body: unknown, done: string) {
 		setBusy(true);
 		try {
-			await api.post("admin/skins/colors", next);
-			toast.success("Store colours saved");
+			await api.post(path, body);
+			toast.success(done);
 			await onSaved();
 		} catch (err) {
-			toast.error("Could not save colours", err instanceof Error ? err.message : undefined);
+			toast.error("Could not save", err instanceof Error ? err.message : undefined);
 		} finally {
 			setBusy(false);
 		}
+	}
+	const live = `${skin.manifest.name} is now live`;
+
+	if (colors.length === 0) {
+		return (
+			<div style={{ display: "grid", gap: 12 }}>
+				<Alert type="info" title="No colour tokens">
+					This skin does not declare colour tokens, so schemes and brand colours are not available.
+					Skins that ship `colors` and `schemes` in dashcommerce-skin.json can be restyled here.
+				</Alert>
+				{!isActive && (
+					<div>
+						<Button
+							variant="primary"
+							disabled={!canManage || disabled || busy}
+							onClick={() => post("admin/skins/activate", { id: skin.id }, live)}
+						>
+							{busy ? "Activating…" : "Activate"}
+						</Button>
+					</div>
+				)}
+			</div>
+		);
+	}
+
+	function persist(next: SkinColorSelection) {
+		return isActive
+			? post("admin/skins/colors", next, "Store colours saved")
+			: post("admin/skins/colors", { ...next, activate: true }, live);
 	}
 
 	function pickScheme(id: string) {
 		setSchemeId(id);
 		setOverrides({});
 		setDrafts({});
-		if (canManage) {
+		// Only the active skin saves on pick; another skin waits for Activate.
+		if (canManage && isActive) {
 			void persist({ skinId: skin.id, schemeId: id, overrides: {} });
 		}
 	}
@@ -317,10 +342,16 @@ export function SkinColorsEditor({ skin, saved, canManage, disabled, onSaved }: 
 					<div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
 						<Button
 							variant="primary"
-							disabled={!canManage || disabled || busy || !dirty}
+							disabled={!canManage || disabled || busy || (isActive && !dirty)}
 							onClick={() => persist(selection)}
 						>
-							{busy ? "Saving…" : "Save colours"}
+							{busy
+								? isActive
+									? "Saving…"
+									: "Activating…"
+								: isActive
+									? "Save colours"
+									: "Activate with these colours"}
 						</Button>
 						<Button
 							disabled={!canManage || disabled || busy || Object.keys(overrides).length === 0}

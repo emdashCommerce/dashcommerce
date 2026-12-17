@@ -310,4 +310,36 @@ describe("skin colours", () => {
 		res = await h.call("admin/skins/colors", { input: { skinId: "calm" }, user: EDITOR });
 		expect(res.status).toBe(403);
 	});
+
+	it("activate: true saves the colours and switches the store's skin", async () => {
+		const h = setup({ "settings:storefrontSkin": "bold" });
+		const res = await h.call("admin/skins/colors", {
+			input: { skinId: "calm", schemeId: "linen-sage", overrides: {}, activate: true },
+			user: ADMIN,
+		});
+		expect(res.status).toBe(200);
+		expect(((await res.json()) as { activeSkin?: string }).activeSkin).toBe("calm");
+		expect(h.kvStore.get("settings:storefrontSkin")).toBe("calm");
+		expect(h.kvStore.get("settings:storefrontSkinColors")).toEqual({
+			skinId: "calm",
+			schemeId: "linen-sage",
+			overrides: {},
+		});
+	});
+
+	it("activate: true writes nothing when the colours are rejected or the user is not an admin", async () => {
+		const h = setup({ "settings:storefrontSkin": "bold" });
+		const bad = await h.call("admin/skins/colors", {
+			input: { skinId: "calm", schemeId: "nope", activate: true },
+			user: ADMIN,
+		});
+		expect(bad.status).toBe(400);
+		const editor = await h.call("admin/skins/colors", {
+			input: { skinId: "calm", schemeId: "linen-sage", activate: true },
+			user: EDITOR,
+		});
+		expect(editor.status).toBe(403);
+		expect(h.kvStore.get("settings:storefrontSkin")).toBe("bold");
+		expect(h.kvStore.get("settings:storefrontSkinColors")).toBeUndefined();
+	});
 });

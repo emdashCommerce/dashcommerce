@@ -184,3 +184,15 @@ describe("canonical helpers", () => {
 		expect(hasSkinPreviewParam(new URL("https://s.example/"))).toBe(false);
 	});
 });
+
+describe("SkinHead colours", () => {
+	it("links the colour stylesheet (Astro does not fill in expressions inside <style>)", async () => {
+		const { readFile } = await import("node:fs/promises");
+		const src = await readFile(
+			new URL("../src/astro/components/SkinHead.astro", import.meta.url),
+			"utf8",
+		);
+		expect(src).toContain('<link rel="stylesheet" href={skin.colorsHref}');
+		expect(src).not.toMatch(/<style[^>]*>\{skin\.colorCss\}/);
+	});
+});

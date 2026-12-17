@@ -8,7 +8,7 @@
  *   POST admin/skins/upload-zip       Admins: a skin zip (raw bytes)
  *   POST admin/skins/delete           Admins: { id } of an uploaded skin
  *   POST admin/skins/activate         Admins: { id } ("" restores the default)
- *   POST admin/skins/colors           Admins: { skinId, schemeId, overrides }
+ *   POST admin/skins/colors           Admins: { skinId, schemeId, overrides, activate? }
  *
  * Uploaded CSS is validated (validate.ts), parsed and re-serialised with
  * postcss; only the re-serialised text is stored and served. It is only
@@ -366,6 +366,7 @@ export const skinsRoutes = {
 				skinId?: unknown;
 				schemeId?: unknown;
 				overrides?: unknown;
+				activate?: unknown;
 			};
 			if (body.skinId === "" || body.skinId === null) {
 				await ctx.kv.set(`settings:${STOREFRONT_SKIN_COLORS_SETTING}`, null);
@@ -430,11 +431,18 @@ export const skinsRoutes = {
 				schemeId,
 				overrideCount: Object.keys(overrides).length,
 			});
+			// Activate with these colours: only after every check above passed.
+			const activate = body.activate === true;
+			if (activate) {
+				await ctx.kv.set(`settings:${STOREFRONT_SKIN_SETTING}`, body.skinId);
+				ctx.log.info("Storefront skin changed", { id: body.skinId });
+			}
 			return json({
 				ok: true,
 				colors,
 				css,
 				hash: await skinColorCssHash(css),
+				...(activate ? { activeSkin: body.skinId } : {}),
 			});
 		},
 	},
