@@ -17,6 +17,7 @@
  *   - vendor invite              → vendors/onboarding.ts
  *   - vendor activated           → routes/webhook.ts (account.updated)
  *   - vendor payout              → routes/webhook.ts (payout.paid)
+ *   - vendor settings link       → routes/admin-api.ts (admin/vendors/settings-link)
  */
 
 export {
@@ -44,3 +45,4 @@ export {
 	composeVendorPayout,
 	sendVendorPayout,
 } from "./vendor-payout";
+export { composeVendorSettingsLink, sendVendorSettingsLink } from "./vendor-settings-link";

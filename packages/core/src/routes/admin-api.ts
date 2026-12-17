@@ -44,7 +44,7 @@ import {
 } from "../inventory/stock";
 import { issueGrantsForOrder } from "../downloads/grant";
 import { refundOrder } from "../orders/refund";
-import { sendReviewRequest } from "../emails";
+import { sendReviewRequest, sendVendorSettingsLink } from "../emails";
 import { normalizeProductFields } from "../products/normalize";
 import { recomputeSummary } from "../reviews/moderate";
 import { moderateReview } from "../reviews/moderate";
@@ -52,10 +52,16 @@ import { cancel, pause, resume } from "../subscriptions/lifecycle";
 import { listSubscriptionInvoiceRefunds } from "../subscriptions/invoice-refunds";
 import type { StripeClientOptions } from "../stripe/client";
 import { call as stripeCall } from "../stripe/client";
-import { findVendorByEmail, getVendor, startOnboarding } from "../vendors/onboarding";
+import {
+	findVendorByEmail,
+	getVendor,
+	startOnboarding,
+	updateVendor,
+} from "../vendors/onboarding";
 import { checkPayoutCountry } from "../vendors/payout-country";
 import { vendorSellBlock } from "../vendors/readiness";
-import { parseShippingRules } from "../vendors/shipping";
+import { issueVendorSettingsToken } from "../vendors/settings-token";
+import { parseShippingRules, storeCurrencies } from "../vendors/shipping";
 import { syncPayoutsFromStripe } from "../vendors/payouts";
 import { assertTransition } from "../orders/status";
 import {
@@ -76,6 +82,7 @@ import {
 } from "../payment-provider";
 import { EDITOR_ROUTE_PERMISSION } from "./route-permissions";
 import { BUILTIN_SKIN_IDS, listUploadedSkins } from "../skins/store";
+import { getPublicSiteUrl } from "../util/site-url";
 
 // ────────────────────────────────────────────────────────────────────────────
 // Helpers
@@ -741,7 +748,75 @@ async function couponOwnerRefusal(
 	return null;
 }
 
-async function upsertCoupon(
+const DISCOUNT_TYPES: readonly string[] = [
+	"percent_cart",
+	"fixed_cart",
+	"percent_product",
+	"fixed_product",
+	"free_shipping",
+];
+
+/**
+ * Why a new coupon's fields cannot be stored, or null. A field left out, or
+ * sent empty, takes the default `upsertCoupon` gives it.
+ */
+export function couponInputError(input: Record<string, unknown>): string | null {
+	const has = (key: string) => input[key] !== undefined && input[key] !== null && input[key] !== "";
+	const wholeNumber = (value: unknown) => Number.isSafeInteger(value) && (value as number) >= 0;
+	const amount = (value: unknown) =>
+		typeof value === "object" &&
+		value !== null &&
+		wholeNumber((value as Money).amount) &&
+		typeof (value as Money).currency === "string";
+
+	if (typeof input.code !== "string" || !input.code.trim()) return "code required";
+	for (const key of ["description", "currency"]) {
+		if (has(key) && typeof input[key] !== "string") return `${key} must be text`;
+	}
+	if (has("discountType") && !DISCOUNT_TYPES.includes(input.discountType as string)) {
+		return `discountType must be one of ${DISCOUNT_TYPES.join(", ")}`;
+	}
+	if (has("discountValue")) {
+		const value = input.discountValue;
+		const percent = !has("discountType") || String(input.discountType).startsWith("percent_");
+		if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+			return "discountValue must be a number, 0 or more";
+		}
+		if (percent ? value > 100 : !Number.isSafeInteger(value)) {
+			return percent
+				? "discountValue is a percentage, at most 100"
+				: "discountValue must be a whole number of minor units";
+		}
+	}
+	if (has("status") && input.status !== "active" && input.status !== "inactive") {
+		return "status must be active or inactive";
+	}
+	for (const key of ["startsAt", "endsAt"]) {
+		if (has(key) && (typeof input[key] !== "string" || Number.isNaN(Date.parse(input[key])))) {
+			return `${key} must be a date`;
+		}
+	}
+	for (const key of ["minAmount", "maxAmount"]) {
+		if (has(key) && !amount(input[key])) {
+			return `${key} must be an amount in minor units with its currency`;
+		}
+	}
+	for (const key of ["includedProductIds", "excludedProductIds"]) {
+		const ids = input[key];
+		if (has(key) && !(Array.isArray(ids) && ids.every((id) => typeof id === "string"))) {
+			return `${key} must be a list of product ids`;
+		}
+	}
+	for (const key of ["usageLimit", "usageLimitPerCustomer"]) {
+		if (has(key) && !wholeNumber(input[key])) return `${key} must be a whole number, 0 or more`;
+	}
+	for (const key of ["excludeSaleItems", "individualUse"]) {
+		if (has(key) && typeof input[key] !== "boolean") return `${key} must be true or false`;
+	}
+	return null;
+}
+
+export async function upsertCoupon(
 	ctx: PluginContext,
 	input: Partial<Coupon> & { code: string },
 	couponId?: string,
@@ -1474,8 +1549,14 @@ async function listVendors(ctx: PluginContext, req: Request): Promise<Response> 
 				),
 		);
 	}
+	// `sellBlock` is asked without a product, so it never says a vendor has no
+	// shipping rule; `shipsPhysical` does.
 	const withSellBlock = await Promise.all(
-		items.map(async (vendor) => ({ ...vendor, sellBlock: await vendorSellBlock(ctx, vendor) })),
+		items.map(async (vendor) => ({
+			...vendor,
+			sellBlock: await vendorSellBlock(ctx, vendor),
+			shipsPhysical: Boolean(vendor.shippingRules?.length),
+		})),
 	);
 	return json({ items: withSellBlock, cursor: result.cursor, hasMore: result.hasMore });
 }
@@ -1499,11 +1580,7 @@ async function patchVendor(
 	};
 	const patch: Partial<Vendor> = {};
 	if (input.shippingRules !== undefined) {
-		const enabled = await ctx.kv.get<string[]>("settings:enabledCurrencies");
-		const currencies = enabled?.length
-			? enabled
-			: [(await ctx.kv.get<string>("settings:defaultCurrency")) ?? "USD"];
-		const parsed = parseShippingRules(input.shippingRules, currencies);
+		const parsed = parseShippingRules(input.shippingRules, await storeCurrencies(ctx));
 		if ("error" in parsed) return json({ error: parsed.error }, 400);
 		patch.shippingRules = parsed.rules;
 	}
@@ -2043,6 +2120,32 @@ async function postVendorOnboardLink(
 	return json(result);
 }
 
+/**
+ * Send a vendor a new settings link. The new nonce ends every link sent
+ * before, so this is also how the operator cuts an old link off.
+ */
+async function postVendorSettingsLink(
+	ctx: PluginContext,
+	routeCtx: RouteContext,
+): Promise<Response> {
+	const { vendorId } = (routeCtx.input ?? {}) as { vendorId?: unknown };
+	if (typeof vendorId !== "string" || !vendorId) {
+		return json({ error: "vendorId is required" }, 400);
+	}
+	const siteUrl = getPublicSiteUrl(ctx);
+	const nonce = randomId();
+	const vendor = await updateVendor(ctx, vendorId, (current) => ({
+		...current,
+		settingsLinkNonce: nonce,
+	}));
+	if (!vendor) return json({ error: "Vendor not found" }, 404);
+	const { token, expiresAt } = await issueVendorSettingsToken(ctx, vendor.id, nonce);
+	// In the fragment, which browsers keep out of requests, logs and referrers.
+	const url = `${siteUrl}/vendor/settings#token=${encodeURIComponent(token)}`;
+	const emailed = await sendVendorSettingsLink(ctx, vendor, url, expiresAt);
+	return json({ url, expiresAt: new Date(expiresAt).toISOString(), emailed });
+}
+
 async function getVendorPayouts(
 	ctx: PluginContext,
 	vendorId: string,
@@ -2454,8 +2557,9 @@ export const adminApiRoutes = {
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
 			if (routeCtx.request.method === "POST") {
-				const body = routeCtx.input as Partial<Coupon> & { code?: string };
-				if (!body.code) return json({ error: "code required" }, 400);
+				const body = (routeCtx.input ?? {}) as Partial<Coupon> & { code?: string };
+				const problem = couponInputError(body);
+				if (problem) return json({ error: problem }, 400);
 				const refusal = await couponOwnerRefusal(ctx, routeCtx, null);
 				if (refusal) return refusal;
 				const coupon = await upsertCoupon(ctx, body as Partial<Coupon> & { code: string });
@@ -2636,6 +2740,19 @@ export const adminApiRoutes = {
 			if (!isAdmin(routeCtx)) return adminOnly("Only an admin can manage vendor payouts.");
 			if (!(await requireConnectEnabled(ctx))) return connectOffResponse();
 			return postVendorOnboardLink(ctx, routeCtx);
+		},
+	},
+	"admin/vendors/settings-link": {
+		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
+			const ctx = getCtx(routeCtx, _c);
+			if (!isAdmin(routeCtx)) {
+				return adminOnly("Only an admin can send a vendor their settings link.");
+			}
+			if (!(await requireVendorRoutesEnabled(ctx))) return vendorRoutesOffResponse();
+			if (routeCtx.request.method !== "POST") {
+				return json({ error: "Method not allowed" }, 405);
+			}
+			return postVendorSettingsLink(ctx, routeCtx);
 		},
 	},
 	"admin/vendors/item": {

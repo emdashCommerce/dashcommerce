@@ -724,6 +724,11 @@ export interface Vendor {
 	/** Set by the operator to stop this vendor's products being sold. */
 	suspended?: boolean;
 	/**
+	 * Part of what the vendor's settings link signs. Sending a new link
+	 * replaces it, which ends every link sent before.
+	 */
+	settingsLinkNonce?: string;
+	/**
 	 * Where the vendor ships their physical products and what one order
 	 * costs. A country appears in at most one rule; a country in none is not
 	 * shipped to.

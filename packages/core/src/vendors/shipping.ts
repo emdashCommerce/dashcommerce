@@ -12,6 +12,14 @@ import type { CartLineItem, CartState, VendorShippingFee, VendorShippingRule } f
 import { getVendor } from "./onboarding";
 import { isMarketplace } from "./readiness";
 
+/** The currencies a shipping rule may carry a fee in: the store's enabled ones. */
+export async function storeCurrencies(ctx: PluginContext): Promise<string[]> {
+	const enabled = await ctx.kv.get<string[]>("settings:enabledCurrencies");
+	return enabled?.length
+		? enabled
+		: [(await ctx.kv.get<string>("settings:defaultCurrency")) ?? "USD"];
+}
+
 /**
  * Check rules before they are stored on a vendor. Returns the rules to
  * store, or a message saying which rule is wrong.

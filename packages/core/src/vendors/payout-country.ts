@@ -15,7 +15,8 @@ export type PayoutCountryCheck =
 	| { ok: true; country: string }
 	| { ok: false; status: number; error: string };
 
-function hasPayoutAccount(vendor: Vendor): boolean {
+/** Whether the vendor has a payout account with any provider. */
+export function hasPayoutAccount(vendor: Vendor): boolean {
 	return Boolean(vendor.stripeAccountId) || Object.keys(vendor.paymentAccounts ?? {}).length > 0;
 }
 

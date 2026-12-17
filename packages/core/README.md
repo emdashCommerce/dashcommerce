@@ -146,7 +146,22 @@ POST   /reviews/item                      Submit a review (moderation queue)
 GET    /config-check                      Read-only health check (Stripe keys present, etc.)
 
 GET    /stock?ids={id,id}                 Live on-hand for product cards (plugin `stock_levels`, not published `stock_quantity`)
+
+GET    /vendor/settings                   A vendor's own settings (token in the `X-Vendor-Token` header)
+POST   /vendor/settings/shipping-rules    Replace their shipping rules `{ shippingRules }`
+POST   /vendor/settings/coupons           Create a coupon they own
+POST   /vendor/settings/coupon-status     Switch one of their coupons `{ id, status }`
+POST   /vendor/settings/payout-country    Choose their payout country `{ payoutCountry }`, before a payout account exists
+POST   /vendor/settings/onboarding-link   Stripe Connect only: a Stripe onboarding link `{}`
 ```
+
+### Vendor settings link
+
+Vendors have no login. An Admin sends a vendor a link with `POST /admin/vendors/settings-link` `{ vendorId }`, which answers `{ url, expiresAt, emailed }` and emails the link to the vendor when a mail transport exists. The link is `{site url}/vendor/settings#token=…`: the token sits in the URL fragment, which browsers do not send, and the page passes it to the `/vendor/settings` routes in the `X-Vendor-Token` header. The routes never read it from the query string or the body.
+
+The token names one vendor, is signed like the download and cart-restore tokens, and lasts 7 days. Sending a vendor a new link ends every link sent to them before, so that is also how to cut off a link that went astray. A suspended vendor's link is refused until they are unsuspended. Every refused token gets the same 401.
+
+Each route acts on the vendor in the token and no other: a vendor id in the request is ignored, another seller's coupon answers 404 like one that does not exist, and `GET /vendor/settings` returns the vendor's name, payout country, whether they have a payout account, why they cannot sell (`sellBlock`), their shipping rules and coupons, the store's currencies and the countries the provider pays in. It never returns account references, other vendors or settings. `onboarding-link` works on Stripe Connect only; with another provider the store adds the vendor's payout account on the Vendors page.
 
 ### Native checkout with precalculated tax
 
@@ -317,7 +332,7 @@ EmDash refuses a private plugin route to anyone without the route's `permission`
 
 Editors can still change things that affect what customers pay: they create and edit coupons, shipping rates and tax rates, change the tax mode, flat tax rate and currencies in Settings, and set an order to processing, on hold, completed or cancelled. None of these moves money at the provider; cancelling changes the order's status only. `POST /admin/stock/set` writes live on-hand in `stock_levels` plus a ledger entry. Publishing the same `stock_quantity` again is a no-op in EmDash, so this is how a merchant restocks back to the published baseline.
 
-Routes that are Admin-only throughout declare no permission, so EmDash refuses Editors before DashCommerce runs: `/admin/orders/refund`, `/admin/subscriptions/action`, `/admin/vendors/onboard-link`, `/admin/vendors/payout-account` and its `/resolve`, `/admin/vendors/refresh`, `/admin/vendors/payouts`, `/admin/stripe/ping` and `/admin/payments/check-connection`. EmDash 0.37 has no route permissions, so there only Admins reach any admin route.
+Routes that are Admin-only throughout declare no permission, so EmDash refuses Editors before DashCommerce runs: `/admin/orders/refund`, `/admin/subscriptions/action`, `/admin/vendors/onboard-link`, `/admin/vendors/settings-link`, `/admin/vendors/payout-account` and its `/resolve`, `/admin/vendors/refresh`, `/admin/vendors/payouts`, `/admin/stripe/ping` and `/admin/payments/check-connection`. EmDash 0.37 has no route permissions, so there only Admins reach any admin route.
 
 A call with no signed-in user is refused. The order detail and settings responses carry `canRefund` and `_canManagePayments`, so the admin shows non-admins a short note instead of the refund form and greys out the payment cards.
 
@@ -382,6 +397,7 @@ The plugin sends these transactional emails via `ctx.email.send` (HTML + plain t
 | Vendor invite | `emails/vendor-onboarding` | `startOnboarding()` in `vendors/onboarding.ts` |
 | Vendor activated | `emails/vendor-onboarding` | Webhook `account.updated` when `chargesEnabled` flips true |
 | Vendor payout | `emails/vendor-payout` | Webhook `payout.paid` |
+| Vendor settings link | `emails/vendor-settings-link` | `POST /admin/vendors/settings-link` |
 
 All senders are idempotent via `ctx.kv` de-dup keys.
 
