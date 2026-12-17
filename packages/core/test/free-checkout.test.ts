@@ -121,7 +121,13 @@ describe("free checkout", () => {
 		const statuses: number[] = [];
 		for (let i = 0; i < 4; i++) {
 			statuses.push(
-				(await checkout(harness, freeCart(`sess_mail_${i}`), `198.51.100.${i}`)).status,
+				(
+					await checkout(
+						harness,
+						freeCart(`sess_mail_${i}`, { customerEmail: `Supporter+${i}@example.com` }),
+						`198.51.100.${i}`,
+					)
+				).status,
 			);
 		}
 		expect(statuses).toEqual([200, 200, 200, 429]);

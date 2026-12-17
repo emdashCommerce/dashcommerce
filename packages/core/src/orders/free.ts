@@ -74,7 +74,7 @@ export async function placeFreeOrder(
 			return recent.length >= limit ? null : [...recent, now];
 		};
 		const network = `state:freeOrder:ip:${await hmacHex(secret, clientAddress(request) ?? "unknown")}`;
-		const recipient = `state:freeOrder:email:${await hmacHex(secret, email.toLowerCase())}`;
+		const recipient = `state:freeOrder:email:${await hmacHex(secret, email.toLowerCase().replace(/\+[^@]*@/, "@"))}`;
 		const day = `state:freeOrder:day:${new Date(now).toISOString().slice(0, 10)}`;
 		const allowed =
 			(await updateKv<number[]>(ctx, network, (l) => hourly(l, FREE_ORDERS_PER_HOUR))) &&
