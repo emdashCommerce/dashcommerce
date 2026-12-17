@@ -82,6 +82,7 @@ export const SETTINGS_KEYS = [
 	"paymentProvider",
 	"storefrontSkin",
 	"allowSkinPreview",
+	"customerAccountsEnabled",
 ] as const;
 
 export type SettingsKey = (typeof SETTINGS_KEYS)[number];
@@ -166,6 +167,7 @@ export function validateSettingsKey(
 		case "reviewsRequireApproval":
 		case "reviewsRequirePurchase":
 		case "connectEnabled":
+		case "customerAccountsEnabled":
 			return asBool(value, key);
 		case "downloadTokenTtlHours":
 			return asInt(value, key, 1, 24 * 365);

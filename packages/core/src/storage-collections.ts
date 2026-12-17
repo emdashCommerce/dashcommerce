@@ -40,6 +40,9 @@ export const DASHCOMMERCE_STORAGE: StorageConfig = {
 		indexes: ["userId", "createdAt", "stripeCustomerId"],
 		uniqueIndexes: ["email"],
 	},
+	customer_sessions: {
+		indexes: ["customerId", "expiresAt"],
+	},
 	customer_addresses: {
 		indexes: ["customerId"],
 	},

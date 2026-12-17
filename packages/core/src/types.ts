@@ -350,6 +350,17 @@ export interface Customer {
 	acceptsMarketing: boolean;
 	createdAt: IsoDateTime;
 	updatedAt: IsoDateTime;
+	/** Set the first time the buyer signs in to a store account. */
+	accountCreatedAt?: IsoDateTime;
+	lastSignInAt?: IsoDateTime;
+}
+
+/** A signed-in buyer's browser (plugin storage `customer_sessions`). The id is the SHA-256 of the cookie value. */
+export interface CustomerSession {
+	id: string;
+	customerId: string;
+	createdAt: IsoDateTime;
+	expiresAt: IsoDateTime;
 }
 
 export interface CustomerAddress extends Address {
