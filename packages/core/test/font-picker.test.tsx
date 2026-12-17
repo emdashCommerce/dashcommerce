@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { FontPicker, GoogleFontsList } from "../src/admin/pages/FontPicker";
+import { FontPicker, GoogleFontsList, fontPreviewUrl } from "../src/admin/pages/FontPicker";
 
 describe("FontPicker", () => {
 	it("flags text that is not a listed font", () => {
@@ -22,5 +22,17 @@ describe("FontPicker", () => {
 		const html = renderToStaticMarkup(<GoogleFontsList />);
 		expect(html).toContain('<option value="Playfair Display" label="Serif">');
 		expect(html.match(/<option /g)?.length).toBeGreaterThan(1900);
+	});
+
+	it("a scheme pick saves without fonts, so half-typed text is never sent", async () => {
+		const { readFile } = await import("node:fs/promises");
+		const src = await readFile(new URL("../src/admin/pages/SkinColorsEditor.tsx", import.meta.url), "utf8");
+		const pick = src.slice(src.indexOf("function pickScheme"), src.indexOf("function commitToken"));
+		expect(pick).toContain("persist(");
+		expect(pick).toContain("false)");
+	});
+
+	it("the preview frame loads the storefront, not a plugin route", () => {
+		expect(fontPreviewUrl("calm", "Exo 2", "")).toBe("/?skin=calm&skin_heading=Exo+2&skin_body=");
 	});
 });

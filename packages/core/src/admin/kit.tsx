@@ -58,7 +58,7 @@ import { T, TONES } from "./theme";
  */
 const PLUGIN_ID = "dashcommerce";
 
-export function pluginRoute(path: string): string {
+function pluginRoute(path: string): string {
 	// `path` may include a leading slash, a leading "admin/", or neither.
 	// Normalize to a single "/plugins/<id>/<path>" form.
 	const trimmed = path.replace(/^\/+/, "");

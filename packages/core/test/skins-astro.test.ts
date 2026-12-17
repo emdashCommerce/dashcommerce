@@ -200,6 +200,38 @@ describe("brand fonts on the storefront", () => {
 	});
 });
 
+describe("font preview on the storefront", () => {
+	it("?skin= with font params previews the fonts for admins, without touching the cookie", async () => {
+		const cookies = jar();
+		const skin = await getActiveSkin(
+			{
+				url: new URL("https://s.example/?skin=calm&skin_heading=Lato&skin_body="),
+				cookies,
+				locals: ADMIN_LOCALS,
+			},
+			settings({ storefrontSkin: "bold" }),
+		);
+		expect(skin?.id).toBe("calm");
+		expect(skin?.brandFontsHref).toContain("family=Lato:");
+		expect(skin?.colorsHref).toContain("heading=Lato");
+		expect(cookies.ops).toEqual([]);
+	});
+
+	it("an unlisted preview font is ignored, and anonymous visitors get no preview", async () => {
+		const admin = await getActiveSkin(
+			{ url: new URL("https://s.example/?skin=calm&skin_heading=Nope"), cookies: jar(), locals: ADMIN_LOCALS },
+			settings({}),
+		);
+		expect(admin?.brandFontsHref).toBeNull();
+		const anon = await getActiveSkin(
+			{ url: new URL("https://s.example/?skin=calm&skin_heading=Lato"), cookies: jar() },
+			settings({ storefrontSkin: "bold" }),
+		);
+		expect(anon?.id).toBe("bold");
+		expect(anon?.brandFontsHref).toBeNull();
+	});
+});
+
 describe("canonical helpers", () => {
 	it("drops only the skin parameter", () => {
 		expect(withoutSkinParam("https://s.example/shop?skin=bold&page=2")).toBe(

@@ -345,8 +345,6 @@ describe("skin colours", () => {
 });
 
 describe("brand fonts", () => {
-	const PREVIEW_CSP =
-		"default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; frame-ancestors 'self'";
 	const fonts = { heading: "Playfair Display", body: "Lato" };
 
 	it("stores listed fonts and serves them in skins/colors", async () => {
@@ -420,20 +418,14 @@ describe("brand fonts", () => {
 		expect(bad.status).toBe(400);
 	});
 
-	it("font-preview is admin-only, escapes, and sends the locked-down headers", async () => {
+	it("skins/colors applies listed font params, for the preview frame", async () => {
 		const h = setup();
-		const url =
-			"https://shop.example/x/admin/skins/font-preview?heading=Playfair%20Display&body=Nope";
-		const editor = await h.call("admin/skins/font-preview", { url, user: EDITOR });
-		expect(editor.status).toBe(403);
-		const res = await h.call("admin/skins/font-preview", { url, user: ADMIN });
-		expect(res.status).toBe(200);
-		expect(res.headers.get("content-type")?.startsWith("text/html")).toBe(true);
-		expect(res.headers.get("content-security-policy")).toBe(PREVIEW_CSP);
-		expect(res.headers.get("x-content-type-options")).toBe("nosniff");
-		const html = await res.text();
-		expect(html).toContain("family=Playfair+Display");
-		expect(html).toContain("Skin's own font");
-		expect(html).not.toContain("Nope");
+		const css = await h.call("skins/colors", {
+			url: "https://shop.example/x/skins/colors?id=calm&heading=Playfair%20Display&body=Nope",
+		});
+		const text = await css.text();
+		expect(text).toContain('--font-display:"Playfair Display"');
+		expect(text).not.toContain("--font-sans");
+		expect(text).not.toContain("Nope");
 	});
 });

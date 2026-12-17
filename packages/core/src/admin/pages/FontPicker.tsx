@@ -22,6 +22,15 @@ export function GoogleFontsList() {
 	);
 }
 
+/**
+ * Storefront home page previewing a skin with unsaved fonts. EmDash will not
+ * frame its own routes, so the preview frame shows the store itself; the
+ * store honours these params for admins only and keeps the preview cookie.
+ */
+export function fontPreviewUrl(skinId: string, heading: string, body: string): string {
+	return `/?${new URLSearchParams({ skin: skinId, skin_heading: heading, skin_body: body })}`;
+}
+
 /** True when the picker's text may be saved: empty, or a listed name. */
 export function isPickableFont(value: string): boolean {
 	return value === "" || isGoogleFont(value);

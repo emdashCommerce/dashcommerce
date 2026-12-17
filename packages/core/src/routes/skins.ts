@@ -16,18 +16,13 @@
  * `X-Content-Type-Options: nosniff`, never inlined into a page.
  */
 
-import {
-	type BrandFonts,
-	brandFontsDecls,
-	brandFontsHref,
-	isGoogleFont,
-	parseBrandFonts,
-} from "../astro/brand-fonts";
+import { type BrandFonts, isGoogleFont, parseBrandFonts } from "../astro/brand-fonts";
 import type { PluginContext, RouteContext } from "emdash";
 import {
 	SCHEME_ID_PATTERN,
 	buildSkinColorCss,
 	defaultScheme,
+	emptyColorSelection,
 	parseColorSelection,
 	sanitizeCssColor,
 	sanitizeCssToken,
@@ -118,8 +113,18 @@ async function serveSkinColors(ctx: PluginContext, request: Request): Promise<Re
 	const id = url.searchParams.get("id") ?? "";
 	if (!SKIN_ID_PATTERN.test(id)) return notFoundCss();
 	const palette = (await getSkinColorFields(ctx, id)) ?? { colors: [], schemes: [] };
-	const stored = await ctx.kv.get(`settings:${STOREFRONT_SKIN_COLORS_SETTING}`);
-	const selection = parseColorSelection(stored);
+	const stored = parseColorSelection(await ctx.kv.get(`settings:${STOREFRONT_SKIN_COLORS_SETTING}`));
+	// The Customize tab's preview frame passes unsaved fonts; listed names only.
+	const previewing = url.searchParams.has("heading") || url.searchParams.has("body");
+	const selection = previewing
+		? {
+				...(stored?.skinId === id ? stored : emptyColorSelection(id)),
+				fonts: parseBrandFonts({
+					heading: url.searchParams.get("heading"),
+					body: url.searchParams.get("body"),
+				}),
+			}
+		: stored;
 	const css = buildSkinColorCss(id, palette.colors, palette.schemes, selection);
 	const hash = await skinColorCssHash(css);
 	const v = url.searchParams.get("v");
@@ -204,37 +209,6 @@ async function storeValidatedSkin(
 function readId(input: unknown): string | null {
 	const id = (input as { id?: unknown } | null | undefined)?.id;
 	return typeof id === "string" ? id.trim() : null;
-}
-
-const FONT_PREVIEW_CSP =
-	"default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; frame-ancestors 'self'";
-
-function escapeHtml(s: string): string {
-	return s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-}
-
-/** Sample text in the chosen fonts, for the Customize tab's preview frame. */
-function fontPreview(fonts: BrandFonts | undefined): Response {
-	const href = brandFontsHref(fonts);
-	const decls = brandFontsDecls(fonts).join(";");
-	const label = (name: string | undefined) => (name ? escapeHtml(name) : "Skin's own font");
-	const html = `<!doctype html><html><head><meta charset="utf-8">${
-		href ? `<link rel="stylesheet" href="${escapeHtml(href)}">` : ""
-	}<style>:root{--font-display:ui-sans-serif,system-ui,sans-serif;--font-sans:ui-sans-serif,system-ui,sans-serif;${decls}}
-body{margin:0;padding:20px;background:#fafaf9;color:#1c1917;font-family:var(--font-sans);line-height:1.5}
-h1{font-family:var(--font-display);font-size:28px;line-height:1.15;margin:0 0 8px;font-weight:700}
-small{display:block;color:#78716c;font-size:12px;margin-bottom:12px}
-button{font:inherit;font-weight:600;padding:8px 16px;border:0;border-radius:6px;background:#1c1917;color:#fff}</style></head>
-<body><h1>Made for your brand</h1><small>Headings: ${label(fonts?.heading)} · Body: ${label(fonts?.body)}</small>
-<p>Body text looks like this. Every product page, cart and email link uses it.</p><button type="button">Add to cart</button></body></html>`;
-	return new Response(html, {
-		headers: {
-			"Content-Type": "text/html; charset=utf-8",
-			"Content-Security-Policy": FONT_PREVIEW_CSP,
-			"X-Content-Type-Options": "nosniff",
-			"Cache-Control": "private, max-age=300",
-		},
-	});
 }
 
 export const skinsRoutes = {
@@ -503,15 +477,6 @@ export const skinsRoutes = {
 				hash: await skinColorCssHash(css),
 				...(activate ? { activeSkin: body.skinId } : {}),
 			});
-		},
-	},
-
-	"admin/skins/font-preview": {
-		methods: ["GET"],
-		handler: async (routeCtx: RouteContext) => {
-			if (!isAdmin(routeCtx)) return adminOnly();
-			const q = new URL(routeCtx.request.url).searchParams;
-			return fontPreview(parseBrandFonts({ heading: q.get("heading"), body: q.get("body") }));
 		},
 	},
 };

@@ -19,8 +19,8 @@ import {
 	toColorInputValue,
 	tokenRole,
 } from "../../astro/skin-colors";
-import { Alert, Button, Input, pluginRoute, toast, usePluginAPI } from "../kit";
-import { FontPicker, GoogleFontsList, isPickableFont } from "./FontPicker";
+import { Alert, Button, Input, toast, usePluginAPI } from "../kit";
+import { FontPicker, GoogleFontsList, fontPreviewUrl, isPickableFont } from "./FontPicker";
 import { T } from "../theme";
 
 export interface SkinColorsSkin {
@@ -90,18 +90,21 @@ export function SkinColorsEditor({ skin, saved, isActive, canManage, disabled, o
 		setBody(match ? (saved.fonts?.body ?? "") : "");
 	}, [skin.id, saved, schemes]);
 
-	// Redraw the font preview shortly after the picks settle.
+	// Redraw the store preview shortly after the picks settle.
 	useEffect(() => {
-		const q = new URLSearchParams({
-			heading: isPickableFont(heading) ? heading : "",
-			body: isPickableFont(body) ? body : "",
-		});
 		const t = setTimeout(
-			() => setPreviewSrc(`${pluginRoute("admin/skins/font-preview")}?${q}`),
+			() =>
+				setPreviewSrc(
+					fontPreviewUrl(
+						skin.id,
+						isPickableFont(heading) ? heading : "",
+						isPickableFont(body) ? body : "",
+					),
+				),
 			300,
 		);
 		return () => clearTimeout(t);
-	}, [heading, body]);
+	}, [skin.id, heading, body]);
 
 	const selection: SkinColorSelection = {
 		skinId: skin.id,
@@ -136,9 +139,9 @@ export function SkinColorsEditor({ skin, saved, isActive, canManage, disabled, o
 	}
 	const live = `${skin.manifest.name} is now live`;
 
-	// Every save carries the fonts, so a scheme pick never drops them.
-	function persist(next: SkinColorSelection) {
-		const withFonts = { ...next, fonts: { heading, body } };
+	// Save carries the fonts; a scheme pick leaves them out so the server keeps the saved ones.
+	function persist(next: SkinColorSelection, sendFonts = true) {
+		const withFonts = sendFonts ? { ...next, fonts: { heading, body } } : next;
 		return isActive
 			? post("admin/skins/colors", withFonts, "Changes saved")
 			: post("admin/skins/colors", { ...withFonts, activate: true }, live);
@@ -201,11 +204,11 @@ export function SkinColorsEditor({ skin, saved, isActive, canManage, disabled, o
 				</div>
 				{previewSrc && (
 					<iframe
-						title="Font preview"
+						title="Store preview with these fonts"
 						src={previewSrc}
 						style={{
 							width: "100%",
-							height: 220,
+							height: 360,
 							border: `1px solid ${T.hairline}`,
 							borderRadius: 8,
 						}}
@@ -234,7 +237,7 @@ export function SkinColorsEditor({ skin, saved, isActive, canManage, disabled, o
 		setDrafts({});
 		// Only the active skin saves on pick; another skin waits for Activate.
 		if (canManage && isActive) {
-			void persist({ skinId: skin.id, schemeId: id, overrides: {} });
+			void persist({ skinId: skin.id, schemeId: id, overrides: {} }, false);
 		}
 	}
 
