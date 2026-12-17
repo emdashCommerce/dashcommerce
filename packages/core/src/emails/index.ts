@@ -44,3 +44,4 @@ export {
 	composeVendorPayout,
 	sendVendorPayout,
 } from "./vendor-payout";
+export { composeSignInLink, sendSignInLink } from "./sign-in-link";

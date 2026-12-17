@@ -45,6 +45,7 @@ import { adminApiRoutes } from "./routes/admin-api";
 import { cartRoutes } from "./routes/cart";
 import { checkoutRoutes } from "./routes/checkout";
 import { configCheckRoutes } from "./routes/config-check";
+import { accountRoutes } from "./routes/account";
 import { customerPortalRoutes } from "./routes/customer-portal";
 import { downloadsRoutes } from "./routes/downloads";
 import { ordersPublicRoutes } from "./routes/orders-public";
@@ -105,6 +106,7 @@ export const ROUTES = {
 	...cartRoutes,
 	...checkoutRoutes,
 	...configCheckRoutes,
+	...accountRoutes,
 	...customerPortalRoutes,
 	...downloadsRoutes,
 	...ordersPublicRoutes,
