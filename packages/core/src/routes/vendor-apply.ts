@@ -12,16 +12,16 @@
 
 import type { PluginContext, RouteContext } from "emdash";
 import { sendApplicationReceived } from "../emails";
+import type { VendorApplicationMode } from "../settings/schema";
 import type { VendorApplication } from "../types";
 import { randomId } from "../util/ids";
 import {
-	applicationLimitError,
 	applicationsStore,
 	approveApplication,
 	clientAddress,
-	countApplication,
 	emailIsKnown,
 	parseApplication,
+	reserveApplication,
 	vendorApplicationMode,
 } from "../vendors/applications";
 import {
@@ -59,10 +59,26 @@ async function postApply(ctx: PluginContext, routeCtx: RouteContext): Promise<Re
 	const form = input as Record<string, unknown>;
 	if (typeof form.company === "string" && form.company.trim() !== "") return RECEIVED();
 
-	const address = clientAddress(routeCtx.request);
-	const limited = await applicationLimitError(ctx, address);
-	if (limited) return json({ error: limited }, 429);
+	const slot = await reserveApplication(ctx, clientAddress(routeCtx.request));
+	if ("error" in slot) return json({ error: slot.error }, 429);
+	let saved = false;
+	try {
+		return await saveApplication(ctx, mode, form, () => {
+			saved = true;
+		});
+	} finally {
+		// Only saved applications count against the limits.
+		if (!saved) await slot.release();
+	}
+}
 
+/** Check and save one application, calling `onSaved` once it is stored. */
+async function saveApplication(
+	ctx: PluginContext,
+	mode: VendorApplicationMode,
+	form: Record<string, unknown>,
+	onSaved: () => void,
+): Promise<Response> {
 	const parsed = parseApplication(form);
 	if (!parsed.ok) return json({ error: parsed.error, field: parsed.field }, 400);
 	const { payoutCountry, ...fields } = parsed.value;
@@ -88,7 +104,7 @@ async function postApply(ctx: PluginContext, routeCtx: RouteContext): Promise<Re
 		updatedAt: now,
 	};
 	await applicationsStore(ctx).put(application.id, application);
-	await countApplication(ctx, address);
+	onSaved();
 
 	// Open signup needs a way to reach the vendor; without email it waits for the operator.
 	if (mode === "open" && ctx.email) await approveApplication(ctx, application.id);

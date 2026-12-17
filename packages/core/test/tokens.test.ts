@@ -24,6 +24,12 @@ function makeCtxStub() {
 		async delete(key: string) {
 			return store.delete(key);
 		},
+		// Create-if-absent only: the one form the code under test uses.
+		async compareAndSet(key: string, expected: string | null, value: unknown) {
+			if (expected !== null || store.has(key)) return { applied: false };
+			store.set(key, value);
+			return { applied: true, revision: "1" };
+		},
 		async list(prefix = "") {
 			return [...store.entries()]
 				.filter(([k]) => k.startsWith(prefix))

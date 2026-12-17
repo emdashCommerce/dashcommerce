@@ -54,6 +54,31 @@ export async function findVendorByEmail(ctx: PluginContext, email: string): Prom
 	return { ...(row.data as Vendor), id: row.id };
 }
 
+/**
+ * The vendor with `email`, ignoring case and spaces. Vendors saved before
+ * emails were lowercased may differ in case, so a miss on the exact match
+ * reads every vendor.
+ */
+// shortcut: a full read of vendors on a miss; for approvals only, which are rare. Index a lowercased email if vendors run to thousands.
+export async function findVendorByEmailAnyCase(
+	ctx: PluginContext,
+	email: string,
+): Promise<Vendor | null> {
+	const wanted = email.trim().toLowerCase();
+	const exact = await findVendorByEmail(ctx, wanted);
+	if (exact) return exact;
+	let cursor: string | undefined;
+	do {
+		const page = await vendorsStore(ctx).query({ limit: 100, ...(cursor ? { cursor } : {}) });
+		const row = page.items.find(
+			(r) => (r.data as Vendor).email?.trim().toLowerCase() === wanted,
+		);
+		if (row) return { ...(row.data as Vendor), id: row.id };
+		cursor = page.hasMore ? page.cursor : undefined;
+	} while (cursor);
+	return null;
+}
+
 export async function findVendorByStripeAccountId(
 	ctx: PluginContext,
 	stripeAccountId: string,
@@ -119,7 +144,7 @@ export async function createVendorRecord(
 	const vendor: Vendor = {
 		id: randomId(),
 		name: input.name,
-		email: input.email,
+		email: input.email.trim().toLowerCase(),
 		onboardingStatus: Object.values(accounts).some((a) => a.status === "active")
 			? "active"
 			: "pending",

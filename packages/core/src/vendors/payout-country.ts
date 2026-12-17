@@ -35,7 +35,7 @@ export function hasPayoutAccount(vendor: Vendor): boolean {
  * the shape of the code is checked.
  */
 export async function checkPayoutCountry(
-	ctx: PaymentProviderRuntimeContext,
+	ctx: PluginContext,
 	provider: PaymentProvider | null,
 	credentials: PaymentProviderCredentials | null,
 	vendor: Vendor | null,
@@ -62,7 +62,7 @@ export async function checkPayoutCountry(
 	let allowed: readonly string[] | null = null;
 	if (provider?.listPayoutCountries && credentials) {
 		try {
-			allowed = await provider.listPayoutCountries(ctx, credentials);
+			allowed = await payoutCountriesOf(ctx, provider, credentials);
 		} catch (err) {
 			return {
 				ok: false,
@@ -91,6 +91,29 @@ export async function activeProvider(ctx: PluginContext) {
 	};
 }
 
+const PAYOUT_COUNTRIES_TTL_MS = 60 * 60 * 1000;
+
+/**
+ * Where `provider` pays vendors, kept for an hour. The public apply form asks
+ * on every visit, and each ask is a call to the provider on the store's key.
+ * A failed ask is not kept.
+ */
+// shortcut: keyed by provider only, so new credentials show their list within the hour.
+async function payoutCountriesOf(
+	ctx: PluginContext,
+	provider: PaymentProvider,
+	credentials: PaymentProviderCredentials,
+): Promise<readonly string[] | null> {
+	const key = `cache:payoutCountries:${provider.id}`;
+	const kept = await ctx.kv.get<{ at: number; countries: string[] | null }>(key);
+	if (kept && Date.now() - kept.at < PAYOUT_COUNTRIES_TTL_MS) return kept.countries;
+	const countries = await (provider.listPayoutCountries as NonNullable<
+		PaymentProvider["listPayoutCountries"]
+	>)(ctx, credentials);
+	await ctx.kv.set(key, { at: Date.now(), countries: countries ? [...countries] : null });
+	return countries;
+}
+
 /**
  * Where the active provider can pay vendors. Null: it cannot say, so any
  * country goes. Empty: it could not be asked just now.
@@ -101,7 +124,7 @@ export async function listActivePayoutCountries(
 	const { provider, credentials } = await activeProvider(ctx);
 	if (!provider?.listPayoutCountries || !credentials) return null;
 	try {
-		return await provider.listPayoutCountries(ctx, credentials);
+		return await payoutCountriesOf(ctx, provider, credentials);
 	} catch {
 		return [];
 	}

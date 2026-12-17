@@ -7,7 +7,7 @@ import type { PluginContext, StorageCollection } from "emdash";
 import { getOrCreateSigningSecret, hmacHex } from "../downloads/tokens";
 import { VENDOR_APPLICATION_MODES, type VendorApplicationMode } from "../settings/schema";
 import type { Vendor, VendorApplication } from "../types";
-import { createVendorRecord, findVendorByEmail } from "./onboarding";
+import { createVendorRecord, findVendorByEmail, findVendorByEmailAnyCase } from "./onboarding";
 import { activeProvider, checkPayoutCountry } from "./payout-country";
 import { isMarketplace } from "./readiness";
 import { sendSettingsLink } from "./settings-token";
@@ -100,7 +100,7 @@ export async function approveApplication(
 	const pending = await getApplication(ctx, id);
 	if (!pending) return NOT_FOUND;
 	if (pending.status !== "pending") return DECIDED;
-	if (await findVendorByEmail(ctx, pending.email)) {
+	if (await findVendorByEmailAnyCase(ctx, pending.email)) {
 		return { ok: false, status: 409, error: "A vendor with this email already exists" };
 	}
 	// Claimed before the vendor is created, so a second approval creates none.
@@ -234,31 +234,62 @@ async function limitKeys(ctx: PluginContext, address: string | null) {
 	return { day, address: `state:vendorApply:ip:${await hmacHex(secret, address ?? "unknown")}` };
 }
 
-// shortcut: KV read-then-write, so a burst can pass a limit by a few. Fine for spam control.
-/** Why a new application would be over a limit, or null. */
-export async function applicationLimitError(
+/**
+ * Change one KV value with compare-and-set, so requests arriving together
+ * cannot both read the old value. `next` returns null to refuse. False when
+ * refused, or when the key stays too busy to win (counted as a refusal).
+ */
+async function updateKv<T>(
 	ctx: PluginContext,
-	address: string | null,
-): Promise<string | null> {
-	const keys = await limitKeys(ctx, address);
-	if (((await ctx.kv.get<number>(keys.day)) ?? 0) >= PER_STORE_PER_DAY) {
-		return "We're getting a lot of applications today. Please try again tomorrow.";
+	key: string,
+	next: (current: T | null) => T | null,
+): Promise<boolean> {
+	for (let attempt = 0; attempt < 20; attempt++) {
+		const current = await ctx.kv.getVersioned<T>(key);
+		const value = next(current?.value ?? null);
+		if (value === null) return false;
+		if ((await ctx.kv.compareAndSet(key, current?.revision ?? null, value)).applied) return true;
 	}
-	const since = Date.now() - HOUR_MS;
-	const recent = ((await ctx.kv.get<number[]>(keys.address)) ?? []).filter((t) => t > since);
-	if (recent.length >= PER_ADDRESS_PER_HOUR) {
-		return "Too many applications from your network. Please try again in an hour.";
-	}
-	return null;
+	return false;
 }
 
-/** Count a saved application against the limits. */
-export async function countApplication(ctx: PluginContext, address: string | null): Promise<void> {
+const DAY_FULL = "We're getting a lot of applications today. Please try again tomorrow.";
+const ADDRESS_FULL = "Too many applications from your network. Please try again in an hour.";
+
+/**
+ * Take a place under both limits before an application is checked, so a
+ * burst of requests cannot all pass. Give it back with `release()` when no
+ * application is saved.
+ */
+export async function reserveApplication(
+	ctx: PluginContext,
+	address: string | null,
+): Promise<{ error: string } | { release: () => Promise<void> }> {
 	const keys = await limitKeys(ctx, address);
-	await ctx.kv.set(keys.day, ((await ctx.kv.get<number>(keys.day)) ?? 0) + 1);
-	const since = Date.now() - HOUR_MS;
-	const recent = ((await ctx.kv.get<number[]>(keys.address)) ?? []).filter((t) => t > since);
-	await ctx.kv.set(keys.address, [...recent, Date.now()]);
+	const stamp = Date.now();
+	const recent = (list: number[] | null) => (list ?? []).filter((t) => t > Date.now() - HOUR_MS);
+	const dayTaken = await updateKv<number>(ctx, keys.day, (n) =>
+		(n ?? 0) >= PER_STORE_PER_DAY ? null : (n ?? 0) + 1,
+	);
+	if (!dayTaken) return { error: DAY_FULL };
+	const releaseDay = () => updateKv<number>(ctx, keys.day, (n) => Math.max(0, (n ?? 1) - 1));
+	const addressTaken = await updateKv<number[]>(ctx, keys.address, (list) =>
+		recent(list).length >= PER_ADDRESS_PER_HOUR ? null : [...recent(list), stamp],
+	);
+	if (!addressTaken) {
+		await releaseDay();
+		return { error: ADDRESS_FULL };
+	}
+	return {
+		release: async () => {
+			await releaseDay();
+			await updateKv<number[]>(ctx, keys.address, (list) => {
+				const kept = recent(list);
+				const at = kept.indexOf(stamp);
+				return at === -1 ? kept : [...kept.slice(0, at), ...kept.slice(at + 1)];
+			});
+		},
+	};
 }
 
 /** Whether `email` already belongs to a vendor or to an application of any status. */
