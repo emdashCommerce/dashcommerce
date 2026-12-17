@@ -24,6 +24,7 @@
  */
 
 import { useEffect, useMemo } from "react";
+import { selectStyle } from "../kit";
 import { T } from "../theme";
 
 type BgTypeValue = "gradient" | "image" | "video";
@@ -120,14 +121,13 @@ export function BgTypeSelect(props: BgTypeSelectProps) {
 		// hydrate after us (repeaters, image pickers etc).
 		apply();
 		const raf1 = requestAnimationFrame(apply);
-		const raf2 = requestAnimationFrame(() =>
-			requestAnimationFrame(apply),
-		);
+		const raf2 = requestAnimationFrame(() => requestAnimationFrame(apply));
 
 		// If the form re-renders (e.g. a draft revision loads), re-apply.
 		const form =
-			(document.getElementById(`field-${ALL_BG_FIELDS[0]}`) as HTMLElement | null)
-				?.closest("form, [role=form], .space-y-4") ?? document.body;
+			(document.getElementById(`field-${ALL_BG_FIELDS[0]}`) as HTMLElement | null)?.closest(
+				"form, [role=form], .space-y-4",
+			) ?? document.body;
 		const observer = new MutationObserver(() => {
 			apply();
 		});
@@ -161,18 +161,17 @@ export function BgTypeSelect(props: BgTypeSelectProps) {
 				required={required}
 				disabled={readOnly}
 				onChange={(e) => onChange?.(e.target.value)}
-				style={{
-					border: `1px solid ${T.border}`,
-					borderRadius: 6,
-					padding: "6px 10px",
-					fontSize: "0.95em",
-					background: T.inputBg,
-					color: T.inputFg,
-				}}
+				style={selectStyle}
 			>
-				<option value="gradient" style={{ background: T.inputBg, color: T.inputFg }}>Gradient (CSS)</option>
-				<option value="image" style={{ background: T.inputBg, color: T.inputFg }}>Image</option>
-				<option value="video" style={{ background: T.inputBg, color: T.inputFg }}>Video (URL)</option>
+				<option value="gradient" style={{ background: T.inputBg, color: T.inputFg }}>
+					Gradient (CSS)
+				</option>
+				<option value="image" style={{ background: T.inputBg, color: T.inputFg }}>
+					Image
+				</option>
+				<option value="video" style={{ background: T.inputBg, color: T.inputFg }}>
+					Video (URL)
+				</option>
 			</select>
 			<span
 				style={{

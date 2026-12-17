@@ -271,6 +271,28 @@ export function Input({ label, style, ...rest }: InputProps) {
 	);
 }
 
+/** Native dropdowns hide the browser arrow and draw this chevron 12px in from the border. */
+const CHEVRON =
+	"url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238b8f98' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E\")";
+
+export const chevronStyle: CSSProperties = {
+	appearance: "none",
+	backgroundImage: CHEVRON,
+	backgroundRepeat: "no-repeat",
+	backgroundPosition: "right 12px center",
+	backgroundSize: "10px 6px",
+};
+
+export const selectStyle: CSSProperties = {
+	border: `1px solid ${T.border}`,
+	borderRadius: 6,
+	padding: "6px 32px 6px 10px",
+	fontSize: "0.95em",
+	backgroundColor: T.inputBg,
+	color: T.inputFg,
+	...chevronStyle,
+};
+
 export interface SelectOption {
 	value: string;
 	label: string;
@@ -285,12 +307,7 @@ export function Select({ label, options, style, children, ...rest }: SelectProps
 	const select = (
 		<select
 			style={{
-				border: `1px solid ${T.border}`,
-				borderRadius: 6,
-				padding: "6px 10px",
-				fontSize: "0.95em",
-				background: T.inputBg,
-				color: T.inputFg,
+				...selectStyle,
 				...style,
 			}}
 			{...rest}
@@ -797,8 +814,9 @@ export function Combobox({
 					width: "100%",
 					textAlign: "left",
 					border: `1px solid ${border}`,
-					background: disabled ? T.surfaceSunken : T.inputBg,
-					padding: "6px 30px 6px 10px",
+					backgroundColor: disabled ? T.surfaceSunken : T.inputBg,
+					...chevronStyle,
+					padding: "6px 32px 6px 10px",
 					borderRadius: 6,
 					fontSize: "0.95em",
 					cursor: disabled ? "not-allowed" : "pointer",
@@ -809,18 +827,6 @@ export function Combobox({
 				aria-expanded={open}
 			>
 				{selected ? selected.label : placeholder}
-				<span
-					aria-hidden
-					style={{
-						position: "absolute",
-						right: 10,
-						top: "50%",
-						transform: "translateY(-50%)",
-						color: T.textSubtle,
-					}}
-				>
-					▾
-				</span>
 			</button>
 			{open && (
 				<div

@@ -250,7 +250,12 @@ function RevenueCard({
 					/>
 				)}
 				{Array.isArray(data?.series) && data.series.length > 0 && (
-					<Button size="sm" variant="secondary" onClick={exportCsv}>
+					<Button
+						size="sm"
+						variant="secondary"
+						onClick={exportCsv}
+						style={{ marginBottom: "0.5rem" }}
+					>
 						Export CSV
 					</Button>
 				)}
