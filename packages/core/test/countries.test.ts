@@ -50,7 +50,7 @@ describe("checkout country selects", () => {
 	});
 
 	it("starter embedded checkout builds options from COUNTRY_TABLE", () => {
-		expect(starter).toContain('import { COUNTRY_TABLE } from "@dashcommerce/core/astro"');
+		expect(starter).toMatch(/import \{[^}]*COUNTRY_TABLE[^}]*\} from "@dashcommerce\/core\/astro"/);
 		expect(starter).toContain('id="country"');
 		expect(starter).toContain('id="bCountry"');
 		expect(starter).toContain("<select");

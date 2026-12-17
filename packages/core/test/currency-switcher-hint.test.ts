@@ -38,7 +38,7 @@ describe("currency picker hint", () => {
 			'aria-describedby={cartHasItems ? "dc-currency-switcher-hint" : undefined}',
 		);
 		expect(source).toContain('<span id="dc-currency-switcher-hint"');
-		expect(source).toContain("{CURRENCY_LOCKED_HINT}");
+		expect(source).toContain("{lockedHint}");
 	});
 
 	it("draws the hint in the picker's own colour, so it reads on any header", async () => {

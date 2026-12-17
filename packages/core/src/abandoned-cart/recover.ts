@@ -17,6 +17,7 @@
  */
 
 import type { PluginContext, StorageCollection } from "emdash";
+import { loadStorefrontTextOverridesFromKv } from "../astro/storefront-text";
 import { composeAbandonedCart } from "../emails";
 import type { CartState } from "../types";
 import { randomId } from "../util/ids";
@@ -166,6 +167,7 @@ export async function recoverAbandoned(ctx: PluginContext): Promise<RecoverResul
 				cart,
 				restoreUrl,
 				siteName: ctx.site.name,
+				text: await loadStorefrontTextOverridesFromKv(ctx.kv),
 			});
 
 			// A scan must not resurrect a cleared cart or overwrite newer cart edits.

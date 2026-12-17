@@ -8,9 +8,10 @@ import ProductArt from "../components/ProductArt.astro";
 import Shop from "../layouts/Shop.astro";
 import { getSiteMeta } from "../lib/site-meta";
 import { formatPrice, type PriceMap } from "../lib/price";
-import { shopperCurrency } from "@dashcommerce/core/astro";
+import { loadStorefrontTextOverrides, shopperCurrency, t } from "@dashcommerce/core/astro";
 
 const meta = await getSiteMeta();
+const text = await loadStorefrontTextOverrides();
 const { entries: products } = await getEmDashCollection("products");
 
 // Homepage journal preview cap. The bento layout only has room for 3
@@ -56,7 +57,7 @@ try {
     top.map(async (p) => {
       const dbId = p.data.id ?? p.id;
       const terms = await getEntryTerms("posts", dbId, "post_category");
-      const categoryLabel = terms[0]?.label ?? "Journal";
+      const categoryLabel = terms[0]?.label ?? t("blog.journalFallback", text);
       return {
         href: `/blog/${p.data.slug ?? p.id}`,
         title: p.data.title ?? "",
@@ -535,8 +536,8 @@ const marqueeLoop = marqueeItems.length
     <>
       <SectionHeader
         slug="homepage-bento"
-        fallbackEyebrow="Browse by type"
-        fallbackTitle={`Everything you need,\nin one place`}
+        fallbackEyebrow={t("home.bentoEyebrow", text)}
+        fallbackTitle={t("home.bentoTitle", text)}
       />
       <section class="section container section-bento-grid">
         <div class="bento-grid">
@@ -567,9 +568,9 @@ const marqueeLoop = marqueeItems.length
     <section class="section container">
       <SectionHeader
         slug="homepage-products"
-        fallbackEyebrow="The selection"
-        fallbackTitle={`New in\nthis season`}
-        ctaLabelOverride={`View all ${products.length} products`}
+        fallbackEyebrow={t("home.productsEyebrow", text)}
+        fallbackTitle={t("home.productsTitle", text)}
+        ctaLabelOverride={t("home.viewAllProducts", text, { count: products.length })}
         fallbackCtaHref="/shop"
       />
 
@@ -577,8 +578,8 @@ const marqueeLoop = marqueeItems.length
         {recentCards.map((c) => (
           <a href={c.href} class="product-card" aria-label={`${c.title}${c.price ? ` — ${c.price}` : ""}`}>
             <div class="product-card-img" style={`background: ${c.grad};`}>
-              {c.isOut  && <span class="product-badge-out">Sold out</span>}
-              {c.isFeat && <span class="product-badge-feat">Featured</span>}
+              {c.isOut  && <span class="product-badge-out">{t("product.soldOut", text)}</span>}
+              {c.isFeat && <span class="product-badge-feat">{t("product.featured", text)}</span>}
               <div class="product-card-img-overlay"></div>
               <ProductArt type={c.type} title={c.title} />
             </div>
@@ -591,7 +592,7 @@ const marqueeLoop = marqueeItems.length
               }
             </div>
             <div class="product-card-hover">
-              <span>View product →</span>
+              <span>{t("product.viewProduct", text)}</span>
             </div>
           </a>
         ))}
@@ -601,9 +602,9 @@ const marqueeLoop = marqueeItems.length
     <section class="section container">
       <div class="empty-state">
         <div class="empty-icon" aria-hidden="true">✦</div>
-        <h2>Your shop is empty</h2>
-        <p>Run <code>bun run seed</code> to load the demo catalog, or create your first product in the admin.</p>
-        <a href="/_emdash/admin/content/products/new" class="btn-primary">Create a product</a>
+        <h2>{t("shop.emptyHomeTitle", text)}</h2>
+        <p>{t("shop.emptyHomeBody", text)}</p>
+        <a href="/_emdash/admin/content/products/new" class="btn-primary">{t("shop.createProduct", text)}</a>
       </div>
     </section>
   )}
@@ -617,10 +618,10 @@ const marqueeLoop = marqueeItems.length
       <div class="container">
         <SectionHeader
           slug="homepage-journal"
-          fallbackEyebrow="The Journal"
-          fallbackTitle="From the editors"
-          fallbackSubtitle="Product stories, buying guides, and notes from the workshop."
-          fallbackCtaLabel="View all posts"
+          fallbackEyebrow={t("blog.heroEyebrow", text)}
+          fallbackTitle={t("home.journalTitle", text)}
+          fallbackSubtitle={t("home.journalSubtitle", text)}
+          fallbackCtaLabel={t("home.viewAllPosts", text)}
           fallbackCtaHref="/blog"
         />
 
@@ -639,7 +640,7 @@ const marqueeLoop = marqueeItems.length
                   {p.excerpt && <p class="journal-card-excerpt">{p.excerpt}</p>}
                   <div class="journal-card-meta">
                     {p.date && <span>{p.date}</span>}
-                    {p.minutes > 0 && <span>{p.minutes} min read</span>}
+                    {p.minutes > 0 && <span>{t("blog.minRead", text, { minutes: p.minutes })}</span>}
                   </div>
                 </div>
               </a>

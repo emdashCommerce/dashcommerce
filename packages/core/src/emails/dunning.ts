@@ -6,6 +6,7 @@
  * is a courtesy heads-up so the customer updates their card.
  */
 
+import { t, type StorefrontTextMap } from "../astro/storefront-text";
 import type { Customer, Subscription, SubscriptionInvoice } from "../types";
 import { formatMoney, greet } from "./format";
 import { escapeHtml, renderHtml } from "./layout";
@@ -17,21 +18,22 @@ export interface ComposeDunningInput {
 	invoice: SubscriptionInvoice;
 	siteName: string;
 	portalUrl?: string;
+	text?: StorefrontTextMap;
 }
 
 export function composeDunning(input: ComposeDunningInput): ComposedEmail {
-	const { customer, invoice, siteName, portalUrl } = input;
+	const { customer, invoice, siteName, portalUrl, text } = input;
+	const vars = { amount: formatMoney(invoice.amount), count: invoice.attemptCount, site: siteName };
 
-	const subject = "Action required: payment failed for your subscription";
+	const subject = t("email.dunning.subject", text);
 
-	const text = [
-		greet(customer.firstName),
+	const textBody = [
+		greet(customer.firstName, text),
 		"",
-		`We couldn't collect your most recent subscription payment of ${formatMoney(invoice.amount)}.`,
-		"Stripe will retry automatically, but you can update your payment method any time.",
+		t("email.dunning.body", text, vars),
 		"",
-		`Attempt: ${invoice.attemptCount}`,
-		portalUrl ? `Update payment method: ${portalUrl}` : "",
+		t("email.dunning.attempt", text, vars),
+		portalUrl ? `${t("email.dunning.update", text)}: ${portalUrl}` : "",
 		"",
 		`— ${siteName}`,
 	]
@@ -39,19 +41,20 @@ export function composeDunning(input: ComposeDunningInput): ComposedEmail {
 		.join("\n");
 
 	const body = `
-	<h1>Payment failed — action needed</h1>
-	<p>${escapeHtml(greet(customer.firstName))}</p>
-	<p>We couldn't collect your most recent subscription payment of <strong>${escapeHtml(formatMoney(invoice.amount))}</strong>. Stripe will retry automatically, but the fastest fix is to update your card.</p>
-	${portalUrl ? `<p style="margin-top:20px;"><a class="btn" href="${escapeHtml(portalUrl)}">Update payment method</a></p>` : ""}
-	<p class="muted" style="margin-top:16px;">Retry attempt ${invoice.attemptCount}. If you've already updated your card, ignore this message.</p>`;
+	<h1>${escapeHtml(t("email.dunning.heading", text))}</h1>
+	<p>${escapeHtml(greet(customer.firstName, text))}</p>
+	<p>${escapeHtml(t("email.dunning.bodyHtml", text, vars))}</p>
+	${portalUrl ? `<p style="margin-top:20px;"><a class="btn" href="${escapeHtml(portalUrl)}">${escapeHtml(t("email.dunning.update", text))}</a></p>` : ""}
+	<p class="muted" style="margin-top:16px;">${escapeHtml(t("email.dunning.retryNote", text, vars))}</p>`;
 
 	return {
 		subject,
-		text,
+		text: textBody,
 		html: renderHtml({
 			siteName,
-			preheader: `Payment failed — ${formatMoney(invoice.amount)}`,
+			preheader: t("email.dunning.preheader", text, vars),
 			body,
+			footer: escapeHtml(t("email.footer", text, { site: siteName })),
 		}),
 	};
 }

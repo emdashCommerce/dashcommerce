@@ -7,6 +7,8 @@
 
 import AddToCartIsland from "../islands/AddToCartIsland.tsx";
 import { shopperCurrency } from "../currency";
+import { t } from "../storefront-text";
+import { loadStorefrontTextOverrides } from "../storefront-text-load";
 
 interface Variant {
 	id: string;
@@ -54,6 +56,7 @@ interface Props {
 
 const { product, variants = [], locale, reviewsSummary } = Astro.props;
 const currency = Astro.props.currency ?? (await shopperCurrency(Astro.cookies));
+const text = await loadStorefrontTextOverrides();
 const d = product.data;
 const prices = d.prices ?? {};
 const cc = (currency ?? Object.keys(prices)[0] ?? "USD").toUpperCase();
@@ -84,7 +87,7 @@ const outOfStock = d.stock_status === "outofstock";
 		{reviewsSummary && reviewsSummary.count > 0 && (
 			<p
 				class="dc-rating"
-				aria-label={`${reviewsSummary.averageRating} out of 5 stars`}
+				aria-label={t("product.ratingAria", text, { rating: reviewsSummary.averageRating })}
 			>
 				{'★'.repeat(Math.round(reviewsSummary.averageRating))}
 				{'☆'.repeat(5 - Math.round(reviewsSummary.averageRating))}
@@ -105,12 +108,12 @@ const outOfStock = d.stock_status === "outofstock";
 			)}
 		</p>
 	) : (
-		<p class="dc-unavailable">Not available in {cc}.</p>
+		<p class="dc-unavailable">{t("product.notAvailable", text, { cc })}</p>
 	)}
 
 	<div class="dc-product-meta">
-		<p><strong>SKU:</strong> {d.sku}</p>
-		{outOfStock && <p class="dc-outofstock">Out of stock</p>}
+		<p><strong>{t("product.sku", text)}</strong> {d.sku}</p>
+		{outOfStock && <p class="dc-outofstock">{t("product.outOfStock", text)}</p>}
 	</div>
 
 	<slot name="description" />
@@ -123,16 +126,17 @@ const outOfStock = d.stock_status === "outofstock";
 				target="_blank"
 				rel="noopener"
 			>
-				{d.button_text ?? "Buy now"}
+				{d.button_text ?? t("product.buyNow", text)}
 			</a>
 		) : (
 			<p class="dc-unavailable">
-				This product has no external link configured.
+				{t("product.noExternalLink", text)}
 			</p>
 		)
 	) : (
 		<AddToCartIsland
 			client:load
+			text={text}
 			productId={product.data.id}
 			variants={variants.map((v) => ({
 				id: v.id,

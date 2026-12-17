@@ -6,11 +6,13 @@
 // customer back with the draft id in the URL.
 
 import OrderSummaryIsland from "../islands/OrderSummaryIsland.tsx";
+import { loadStorefrontTextOverrides } from "../storefront-text-load";
 
 interface Props {
   orderDraftId: string;
 }
 
 const { orderDraftId } = Astro.props;
+const text = await loadStorefrontTextOverrides();
 ---
-<OrderSummaryIsland client:load orderDraftId={orderDraftId} />
+<OrderSummaryIsland client:load orderDraftId={orderDraftId} text={text} />

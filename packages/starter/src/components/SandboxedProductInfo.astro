@@ -5,12 +5,14 @@
  * note instead of the add-to-cart button.
  */
 import AddToCart from "./AddToCart.astro";
+import { loadStorefrontTextOverrides, t } from "@dashcommerce/core/astro";
 
 interface Props {
 	id: string;
 	data: Record<string, unknown>;
 }
 const { id, data } = Astro.props;
+const text = await loadStorefrontTextOverrides();
 
 type PriceMap = Record<string, { amount: number; compareAtAmount?: number }>;
 const prices = (data.prices ?? {}) as PriceMap;
@@ -42,13 +44,13 @@ const description = typeof data.short_description === "string"
 	)}
 	{description && <p class="sbx-desc">{description}</p>}
 	{!sellable ? (
-		<p class="sbx-note">This product type cannot be bought in this store.</p>
+		<p class="sbx-note">{t("product.cannotBuy", text)}</p>
 	) : outOfStock ? (
-		<p class="sbx-note">Out of stock</p>
+		<p class="sbx-note">{t("product.outOfStock", text)}</p>
 	) : (
 		<AddToCart productId={id} class="sbx-add" />
 	)}
-	<p class="sbx-cart-link"><a href="/cart">View cart</a></p>
+	<p class="sbx-cart-link"><a href="/cart">{t("product.viewCart", text)}</a></p>
 </div>
 
 <style>

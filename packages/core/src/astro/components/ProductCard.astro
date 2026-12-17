@@ -6,6 +6,8 @@
 // We read those slugs verbatim; callers don't need to normalize.
 
 import { storefrontCurrency } from "../currency";
+import { t } from "../storefront-text";
+import { loadStorefrontTextOverrides } from "../storefront-text-load";
 
 interface RawPrice {
 	amount: number;
@@ -34,6 +36,7 @@ interface Props {
 }
 
 const { product, href, currency, locale } = Astro.props;
+const text = await loadStorefrontTextOverrides();
 const d = product.data;
 const prices = d.prices ?? {};
 const cc = (currency ?? storefrontCurrency(Astro.cookies) ?? Object.keys(prices)[0] ?? "USD").toUpperCase();
@@ -68,9 +71,9 @@ const outOfStock = d.stock_status === "outofstock";
 				)}
 			</p>
 		) : (
-			<p class="dc-product-card-price dc-unavailable">Not available in {cc}</p>
+			<p class="dc-product-card-price dc-unavailable">{t("product.notAvailable", text, { cc })}</p>
 		)}
-		{outOfStock && <p class="dc-product-card-badge">Out of stock</p>}
+		{outOfStock && <p class="dc-product-card-badge">{t("product.outOfStock", text)}</p>}
 	</div>
 </a>
 <style>

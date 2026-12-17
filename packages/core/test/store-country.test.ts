@@ -75,7 +75,7 @@ describe("checkout starts on the shop's country", () => {
 	it("the starter reads the setting and passes it to both checkout forms", () => {
 		expect(starter).toContain('getPluginSetting("dashcommerce", "storeCountry")');
 		expect(starter).toContain("defaultCountry={storeCountry}");
-		expect(starter).toContain('import { COUNTRY_TABLE } from "@dashcommerce/core/astro"');
+		expect(starter).toMatch(/import \{[^}]*COUNTRY_TABLE[^}]*\} from "@dashcommerce\/core\/astro"/);
 		expect(starter).toContain('const selectedCountry = (storeCountry ?? "US").toUpperCase()');
 		expect(starter).toContain('<select required id="country" autocomplete="shipping country">');
 		expect(starter).toContain('<select id="bCountry" autocomplete="billing country">');

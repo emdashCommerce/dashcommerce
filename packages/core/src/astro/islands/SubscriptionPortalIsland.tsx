@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { extractErrorMessage } from "../extract-error-message";
 import { intervalLabel } from "../interval-label";
+import { t, type StorefrontTextMap } from "../storefront-text";
 
 /**
  * Subscription self-service island.
@@ -37,6 +38,7 @@ interface Subscription {
 
 export interface SubscriptionPortalIslandProps {
 	token: string;
+	text?: StorefrontTextMap;
 }
 
 function formatMoney(m: Money, locale = "en-US") {
@@ -52,7 +54,7 @@ function formatMoney(m: Money, locale = "en-US") {
 
 const API = "/_emdash/api/plugins/dashcommerce";
 
-export default function SubscriptionPortalIsland({ token }: SubscriptionPortalIslandProps) {
+export default function SubscriptionPortalIsland({ token, text }: SubscriptionPortalIslandProps) {
 	const [sub, setSub] = useState<Subscription | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [pending, setPending] = useState(false);
@@ -67,12 +69,12 @@ export default function SubscriptionPortalIsland({ token }: SubscriptionPortalIs
 				error?: unknown;
 			};
 			if (!res.ok) {
-				setError(extractErrorMessage(body, "Invalid link"));
+				setError(extractErrorMessage(body, t("sub.invalidLink", text)));
 				return;
 			}
 			setSub(body.subscription ?? null);
 		} catch (err) {
-			setError(extractErrorMessage(err, "Network error"));
+			setError(extractErrorMessage(err, t("cart.networkError", text)));
 		}
 	}
 
@@ -97,12 +99,12 @@ export default function SubscriptionPortalIsland({ token }: SubscriptionPortalIs
 			});
 			const body = (await res.json()) as { error?: unknown };
 			if (!res.ok) {
-				setError(extractErrorMessage(body, "Action failed"));
+				setError(extractErrorMessage(body, t("sub.actionFailed", text)));
 			} else {
 				await reload();
 			}
 		} catch (err) {
-			setError(extractErrorMessage(err, "Network error"));
+			setError(extractErrorMessage(err, t("cart.networkError", text)));
 		} finally {
 			setPending(false);
 		}
@@ -120,50 +122,50 @@ export default function SubscriptionPortalIsland({ token }: SubscriptionPortalIs
 			});
 			const body = (await res.json()) as { url?: string; error?: unknown };
 			if (!res.ok || !body.url) {
-				setError(extractErrorMessage(body, "Could not open billing portal"));
+				setError(extractErrorMessage(body, t("sub.portalFailed", text)));
 				setPending(false);
 				return;
 			}
 			window.location.href = body.url;
 		} catch (err) {
-			setError(extractErrorMessage(err, "Network error"));
+			setError(extractErrorMessage(err, t("cart.networkError", text)));
 			setPending(false);
 		}
 	}
 
 	if (error) return <p role="alert">{error}</p>;
-	if (!sub) return <p>Loading subscription…</p>;
+	if (!sub) return <p>{t("sub.loading", text)}</p>;
 
 	return (
 		<section className="dc-sub-portal">
-			<h2>Your subscription</h2>
+			<h2>{t("sub.title", text)}</h2>
 			<p>
-				<strong>Status:</strong> {sub.status}
+				<strong>{t("sub.status", text)}</strong> {sub.status}
 			</p>
 			<p>
-				<strong>Price:</strong> {formatMoney(sub.renewalAmount ?? sub.unitAmount)} every{" "}
-				{intervalLabel(sub.interval, sub.intervalCount)}
+				<strong>{t("sub.price", text)}</strong> {formatMoney(sub.renewalAmount ?? sub.unitAmount)}{" "}
+				{t("sub.every", text, { interval: intervalLabel(sub.interval, sub.intervalCount) })}
 			</p>
 			<p>
-				<strong>Next billed:</strong> {new Date(sub.currentPeriodEnd).toLocaleDateString()}
+				<strong>{t("sub.nextBilled", text)}</strong> {new Date(sub.currentPeriodEnd).toLocaleDateString()}
 			</p>
 			{sub.cancelAtPeriodEnd && (
-				<p className="dc-notice">This subscription is set to cancel at the end of the period.</p>
+				<p className="dc-notice">{t("sub.cancelScheduled", text)}</p>
 			)}
 			<div className="dc-actions">
 				{!sub.cancelAtPeriodEnd && sub.status !== "canceled" && (
 					<button type="button" onClick={() => act("cancel")} disabled={pending}>
-						{providerManaged ? "Cancel subscription" : "Cancel at period end"}
+						{providerManaged ? t("sub.cancel", text) : t("sub.cancelAtEnd", text)}
 					</button>
 				)}
 				{!providerManaged && sub.status !== "canceled" && sub.status !== "paused" && (
 					<button type="button" onClick={() => act("pause")} disabled={pending}>
-						Pause
+						{t("sub.pause", text)}
 					</button>
 				)}
 				{(sub.status === "paused" || (providerManaged && sub.status === "canceled")) && (
 					<button type="button" onClick={() => act("resume")} disabled={pending}>
-						Resume
+						{t("sub.resume", text)}
 					</button>
 				)}
 				{!providerManaged && (
@@ -173,7 +175,7 @@ export default function SubscriptionPortalIsland({ token }: SubscriptionPortalIs
 						disabled={pending}
 						className="dc-actions-secondary"
 					>
-						Manage billing on Stripe →
+						{t("sub.manageBilling", text)}
 					</button>
 				)}
 			</div>

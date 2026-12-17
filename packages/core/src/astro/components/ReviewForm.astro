@@ -2,11 +2,13 @@
 // ReviewForm — wraps ReviewFormIsland.
 
 import ReviewFormIsland from "../islands/ReviewFormIsland.tsx";
+import { loadStorefrontTextOverrides } from "../storefront-text-load";
 
 interface Props {
   productId: string;
 }
 
 const { productId } = Astro.props;
+const text = await loadStorefrontTextOverrides();
 ---
-<ReviewFormIsland client:load productId={productId} />
+<ReviewFormIsland client:load productId={productId} text={text} />

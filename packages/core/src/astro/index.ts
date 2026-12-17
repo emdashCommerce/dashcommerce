@@ -44,6 +44,23 @@ export {
 	tokenRole,
 } from "./skin-colors";
 export { BUILTIN_SKINS, type BuiltinSkin } from "./skins-builtin.generated";
+export {
+	STOREFRONT_TEXT_DEFAULTS,
+	STOREFRONT_TEXT_GROUPS,
+	STOREFRONT_TEXT_KEYS,
+	createT,
+	interpolate,
+	parseStorefrontText,
+	t,
+	validateStorefrontText,
+	type StorefrontTextMap,
+	type StorefrontTextVars,
+} from "./storefront-text";
+export {
+	clearStorefrontTextCache,
+	loadStorefrontTextOverrides,
+	storefrontT,
+} from "./storefront-text-load";
 export { default as SkinHead } from "./components/SkinHead.astro";
 import ProductEmbedBlock from "./components/ProductEmbedBlock.astro";
 import ProductGridBlock from "./components/ProductGridBlock.astro";

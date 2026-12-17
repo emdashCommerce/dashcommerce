@@ -189,6 +189,7 @@ const ADMIN_PAGES: PluginAdminPage[] = [
 	{ path: "/menus", label: "Menus", icon: "list" },
 	{ path: "/reports", label: "Reports", icon: "bar-chart" },
 	{ path: "/appearance", label: "Appearance", icon: "palette" },
+	{ path: "/storefront-text", label: "Storefront text", icon: "type" },
 	{ path: "/settings", label: "Settings", icon: "settings" },
 ];
 

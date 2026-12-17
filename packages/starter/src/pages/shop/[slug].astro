@@ -8,17 +8,18 @@ import ProductDetails, { type ProductDetailsProduct } from "@dashcommerce/core/a
 import SandboxedProductInfo from "../../components/SandboxedProductInfo.astro";
 import { SANDBOXED } from "../../lib/edition";
 import { formatPrice } from "../../lib/price";
-import { shopperCurrency } from "@dashcommerce/core/astro";
+import { loadStorefrontTextOverrides, shopperCurrency, t } from "@dashcommerce/core/astro";
 
 export const prerender = false;
 
+const text = await loadStorefrontTextOverrides();
 const { slug } = Astro.params;
-if (!slug) return new Response("Product not found", { status: 404 });
+if (!slug) return new Response(t("product.notFound", text), { status: 404 });
 
 const { entries: products } = await getEmDashCollection("products");
 const record = products.find((p) => p.data.slug === slug || p.id === slug);
 
-if (!record) return new Response("Product not found", { status: 404 });
+if (!record) return new Response(t("product.notFound", text), { status: 404 });
 
 // Canonical redirect: ULID → slug
 if (record.data.slug && slug !== record.data.slug) {
@@ -176,10 +177,10 @@ const metaDescription = descPlain.length > 0
   jsonLd={jsonLd}
 >
   <!-- Breadcrumb -->
-  <nav class="breadcrumb container" aria-label="Breadcrumb">
-    <a href="/">Home</a>
+  <nav class="breadcrumb container" aria-label={t("header.breadcrumbAria", text)}>
+    <a href="/">{t("nav.home", text)}</a>
     <span aria-hidden="true">›</span>
-    <a href="/shop">Shop</a>
+    <a href="/shop">{t("nav.shop", text)}</a>
     <span aria-hidden="true">›</span>
     <span aria-current="page">{d.title}</span>
   </nav>
@@ -198,14 +199,14 @@ const metaDescription = descPlain.length > 0
             ))}
           </div>
           {galleryImages.length > 1 && (
-            <div class="pdp-thumbs" role="tablist" aria-label="Product images">
+            <div class="pdp-thumbs" role="tablist" aria-label={t("product.imagesAria", text)}>
               {galleryImages.map((img, i) => (
                 <button
                   type="button"
                   class="pdp-thumb"
                   role="tab"
                   aria-selected={i === 0 ? "true" : "false"}
-                  aria-label={`Show image ${i + 1}`}
+                  aria-label={t("product.showImage", text, { n: i + 1 })}
                   data-pdp-thumb={i}
                 >
                   <Image image={img} alt="" />
@@ -231,7 +232,7 @@ const metaDescription = descPlain.length > 0
       {/* SKU */}
       {d.sku && (
         <p class="pdp-sku">
-          <span class="pdp-sku-label">SKU</span>
+          <span class="pdp-sku-label">{t("product.skuShort", text)}</span>
           <span class="pdp-sku-val">{d.sku}</span>
         </p>
       )}
@@ -243,7 +244,7 @@ const metaDescription = descPlain.length > 0
         <div class="pdp-taxonomies">
           {productCategories.length > 0 && (
             <div class="pdp-tax-row">
-              <span class="pdp-tax-label">In</span>
+              <span class="pdp-tax-label">{t("product.in", text)}</span>
               {productCategories.map((c) => (
                 <a href={`/category/${c.slug}`} class="pdp-chip pdp-chip-cat">
                   {c.label}
@@ -253,10 +254,10 @@ const metaDescription = descPlain.length > 0
           )}
           {productTags.length > 0 && (
             <div class="pdp-tax-row">
-              <span class="pdp-tax-label">Tagged</span>
-              {productTags.map((t) => (
-                <a href={`/tag/${t.slug}`} class="pdp-chip pdp-chip-tag">
-                  <span class="pdp-chip-hash">#</span>{t.label}
+              <span class="pdp-tax-label">{t("product.tagged", text)}</span>
+              {productTags.map((tag) => (
+                <a href={`/tag/${tag.slug}`} class="pdp-chip pdp-chip-tag">
+                  <span class="pdp-chip-hash">#</span>{tag.label}
                 </a>
               ))}
             </div>
@@ -286,7 +287,7 @@ const metaDescription = descPlain.length > 0
   <!-- Related products -->
   {related.length > 0 && (
     <section class="container related-section">
-      <h2 class="related-title">More like this</h2>
+      <h2 class="related-title">{t("product.moreLikeThis", text)}</h2>
       <div class="related-grid">
         {relatedCards.map((c) => (
           <a href={c.href} class="related-card">

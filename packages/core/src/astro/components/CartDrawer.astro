@@ -5,11 +5,13 @@
 // runs, which the island listens for to refetch.
 
 import CartDrawerIsland from "../islands/CartDrawerIsland.tsx";
+import { loadStorefrontTextOverrides } from "../storefront-text-load";
 
 interface Props {
   checkoutHref?: string;
 }
 
 const { checkoutHref = "/checkout" } = Astro.props;
+const text = await loadStorefrontTextOverrides();
 ---
-<CartDrawerIsland client:load checkoutHref={checkoutHref} />
+<CartDrawerIsland client:load checkoutHref={checkoutHref} text={text} />

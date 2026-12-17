@@ -1,7 +1,7 @@
 ---
 import { getPluginSetting } from "emdash";
 import { getPaymentProvider } from "@dashcommerce/core/payment-provider";
-import { COUNTRY_TABLE } from "@dashcommerce/core/astro";
+import { COUNTRY_TABLE, loadStorefrontTextOverrides, t } from "@dashcommerce/core/astro";
 import Shop from "../layouts/Shop.astro";
 import CheckoutForm from "@dashcommerce/core/astro/components/CheckoutForm.astro";
 import CheckoutSidebar from "@dashcommerce/core/astro/components/CheckoutSidebar.astro";
@@ -57,24 +57,25 @@ const canCheckout = missingKeys.length === 0;
 // button and landed back here (`success_url`/`cancel_url` on the
 // Checkout Session routes them to this page with `?canceled=1`).
 const canceled = Astro.url.searchParams.get("canceled") === "1";
+const text = await loadStorefrontTextOverrides();
 ---
 
-<Shop title="Checkout" description="Complete your order securely.">
+<Shop title={t("checkout.title", text)} description={t("checkout.metaDescription", text)}>
 
   <!-- Page header -->
   <div class="co-hero">
     <div class="container">
       <nav class="co-breadcrumb" aria-label="Breadcrumb">
-        <a href="/">Home</a>
+        <a href="/">{t("cart.breadcrumbHome", text)}</a>
         <span>›</span>
-        <a href="/cart">Cart</a>
+        <a href="/cart">{t("cart.title", text)}</a>
         <span>›</span>
-        <span aria-current="page">Checkout</span>
+        <span aria-current="page">{t("checkout.title", text)}</span>
       </nav>
-      <h1 class="co-title">Checkout</h1>
+      <h1 class="co-title">{t("checkout.title", text)}</h1>
       <p class="co-subtitle">
         <span class="co-secure-icon" aria-hidden="true">🔒</span>
-        Secure · Encrypted · {providerLabel}-powered
+        {t("checkout.secureLine", text, { provider: providerLabel })}
       </p>
     </div>
   </div>
@@ -86,13 +87,13 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
 
       {!canCheckout && (
         <div class="co-misconfig" role="alert">
-          <strong>⚠ {providerLabel} is not configured</strong>
+          <strong>⚠ {t("checkout.misconfiguredTitle", text, { provider: providerLabel })}</strong>
           <p>
-            The following settings are missing:
+            {t("checkout.misconfiguredMissing", text)}
             <code>{missingKeys.join(", ")}</code>.
           </p>
           <p>
-            Open <a href="/_emdash/admin/plugins/dashcommerce/settings">DashCommerce settings</a> to add them.
+            <a href="/_emdash/admin/plugins/dashcommerce/settings">{t("checkout.misconfiguredOpen", text)}</a>
             {isStripe && <>If using <code>stripe listen</code>, paste the <code>whsec_…</code> secret into <code>stripeWebhookSecret</code>.</>}
           </p>
         </div>
@@ -100,8 +101,8 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
 
       {canceled && canCheckout && (
         <div class="co-canceled" role="status">
-          <strong>Payment canceled.</strong>
-          <p>No charge was made. You can restart the checkout below.</p>
+          <strong>{t("checkout.canceled", text)}</strong>
+          <p>{t("checkout.canceledRestart", text)}</p>
         </div>
       )}
 
@@ -121,49 +122,49 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
       <section id="contact-form" class="co-step">
         <div class="co-step-header">
           <span class="co-step-num">1</span>
-          <h2 class="co-step-title">Your details</h2>
+          <h2 class="co-step-title">{t("checkout.yourDetails", text)}</h2>
         </div>
-        <p class="co-step-hint">We'll deliver to this address and use it for billing unless you say otherwise below.</p>
+        <p class="co-step-hint">{t("checkout.contactHint", text)}</p>
 
         <form id="contact" class="co-form">
           <label class="co-label">
-            <span>Email</span>
-            <input required type="email" id="email" autocomplete="email" placeholder="you@example.com" />
+            <span>{t("checkout.email", text)}</span>
+            <input required type="email" id="email" autocomplete="email" placeholder={t("checkout.emailPlaceholder", text)} />
           </label>
 
           <fieldset class="co-fieldset">
-            <legend class="co-legend">Shipping address</legend>
+            <legend class="co-legend">{t("checkout.shippingAddress", text)}</legend>
 
             <div class="co-row-2">
               <label class="co-label">
-                <span>First name</span>
+                <span>{t("checkout.firstName", text)}</span>
                 <input required id="firstName" autocomplete="shipping given-name" />
               </label>
               <label class="co-label">
-                <span>Last name</span>
+                <span>{t("checkout.lastName", text)}</span>
                 <input required id="lastName" autocomplete="shipping family-name" />
               </label>
             </div>
             <label class="co-label">
-              <span>Address line 1</span>
-              <input required id="line1" autocomplete="shipping address-line1" placeholder="123 Main St" />
+                <span>{t("checkout.addressLine1", text)}</span>
+              <input required id="line1" autocomplete="shipping address-line1" placeholder={t("checkout.addressPlaceholder", text)} />
             </label>
             <div class="co-row-3">
               <label class="co-label">
-                <span>City</span>
+                <span>{t("checkout.cityShort", text)}</span>
                 <input required id="city" autocomplete="shipping address-level2" />
               </label>
               <label class="co-label">
-                <span>State / Region</span>
-                <input required id="region" placeholder="CA" autocomplete="shipping address-level1" />
+                <span>{t("checkout.stateRegion", text)}</span>
+                <input required id="region" placeholder={t("checkout.regionPlaceholder", text)} autocomplete="shipping address-level1" />
               </label>
               <label class="co-label">
-                <span>Postal code <small>(optional)</small></span>
+                <span>{t("checkout.postal", text)} <small>{t("checkout.optional", text)}</small></span>
                 <input id="postalCode" autocomplete="shipping postal-code" />
               </label>
             </div>
             <label class="co-label">
-              <span>Country</span>
+                <span>{t("checkout.country", text)}</span>
               <select required id="country" autocomplete="shipping country">
                 {COUNTRY_TABLE.map((c) => (
                   <option value={c.code} selected={c.code === selectedCountry}>{c.name}</option>
@@ -174,42 +175,42 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
 
           <label class="co-toggle">
             <input type="checkbox" id="sameAsShipping" checked />
-            <span>My billing address is the same as shipping</span>
+            <span>{t("checkout.sameAsShipping", text)}</span>
           </label>
 
           <fieldset class="co-fieldset" id="billing-fieldset" hidden>
-            <legend class="co-legend">Billing address</legend>
+            <legend class="co-legend">{t("checkout.billingAddress", text)}</legend>
 
             <div class="co-row-2">
               <label class="co-label">
-                <span>First name</span>
+                <span>{t("checkout.firstName", text)}</span>
                 <input id="bFirstName" autocomplete="billing given-name" />
               </label>
               <label class="co-label">
-                <span>Last name</span>
+                <span>{t("checkout.lastName", text)}</span>
                 <input id="bLastName" autocomplete="billing family-name" />
               </label>
             </div>
             <label class="co-label">
-              <span>Address line 1</span>
-              <input id="bLine1" autocomplete="billing address-line1" placeholder="123 Main St" />
+                <span>{t("checkout.addressLine1", text)}</span>
+              <input id="bLine1" autocomplete="billing address-line1" placeholder={t("checkout.addressPlaceholder", text)} />
             </label>
             <div class="co-row-3">
               <label class="co-label">
-                <span>City</span>
+                <span>{t("checkout.cityShort", text)}</span>
                 <input id="bCity" autocomplete="billing address-level2" />
               </label>
               <label class="co-label">
-                <span>State / Region</span>
-                <input id="bRegion" placeholder="CA" autocomplete="billing address-level1" />
+                <span>{t("checkout.stateRegion", text)}</span>
+                <input id="bRegion" placeholder={t("checkout.regionPlaceholder", text)} autocomplete="billing address-level1" />
               </label>
               <label class="co-label">
-                <span>Postal code <small>(optional)</small></span>
+                <span>{t("checkout.postal", text)} <small>{t("checkout.optional", text)}</small></span>
                 <input id="bPostalCode" autocomplete="billing postal-code" />
               </label>
             </div>
             <label class="co-label">
-              <span>Country</span>
+                <span>{t("checkout.country", text)}</span>
               <select id="bCountry" autocomplete="billing country">
                 {COUNTRY_TABLE.map((c) => (
                   <option value={c.code} selected={c.code === selectedCountry}>{c.name}</option>
@@ -225,8 +226,11 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
             type="submit"
             class="btn-primary co-submit"
             disabled={!canCheckout}
+            data-label-continue={t("checkout.continueToPayment", text)}
+            data-label-saving={t("checkout.saving", text)}
+            data-label-failed={t("checkout.couldNotSaveDetails", text)}
           >
-            {canCheckout ? "Continue to payment →" : "Stripe not configured"}
+            {canCheckout ? t("checkout.continueToPayment", text) : t("checkout.stripeNotConfigured", text)}
           </button>
         </form>
       </section>
@@ -235,7 +239,7 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
       <section id="payment-form" class="co-step" style="display: none;">
         <div class="co-step-header">
           <span class="co-step-num">2</span>
-          <h2 class="co-step-title">Payment</h2>
+          <h2 class="co-step-title">{t("checkout.paymentTitle", text)}</h2>
         </div>
         {canCheckout && publishableKey ? (
           <CheckoutForm
@@ -504,7 +508,7 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
       e.preventDefault();
       setError(null);
       submitBtn.disabled = true;
-      submitBtn.textContent = "Saving…";
+      submitBtn.textContent = submitBtn.dataset.labelSaving ?? "Saving…";
 
       const v = (id: string) => {
         const el = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null;
@@ -554,9 +558,9 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
           new CustomEvent("dashcommerce:cart-updated", { detail: { silent: true } }),
         );
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Could not save details.");
+        setError(err instanceof Error ? err.message : (submitBtn.dataset.labelFailed ?? "Could not save details."));
         submitBtn.disabled = false;
-        submitBtn.textContent = "Continue to payment →";
+        submitBtn.textContent = submitBtn.dataset.labelContinue ?? "Continue to payment →";
         return;
       }
 

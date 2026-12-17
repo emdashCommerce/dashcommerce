@@ -11,6 +11,7 @@
 import { isValidCountryCode } from "../data/countries";
 import { isValidCurrencyCode, normalizeCurrencyList } from "../data/currencies";
 import { DEFAULT_SKIN_VALUE, SKIN_ID_PATTERN } from "../astro/skin-contract";
+import { validateStorefrontText } from "../astro/storefront-text";
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -82,6 +83,7 @@ export const SETTINGS_KEYS = [
 	"paymentProvider",
 	"storefrontSkin",
 	"allowSkinPreview",
+	"storefrontText",
 ] as const;
 
 export type SettingsKey = (typeof SETTINGS_KEYS)[number];
@@ -204,6 +206,10 @@ export function validateSettingsKey(
 			if (id === "" || id === DEFAULT_SKIN_VALUE) return ok("");
 			if (!SKIN_ID_PATTERN.test(id)) return bad(`storefrontSkin "${value}" is not a skin id`);
 			return ok(id);
+		}
+		case "storefrontText": {
+			const parsed = validateStorefrontText(value);
+			return parsed.ok ? ok(parsed.value) : bad(parsed.error);
 		}
 		default:
 			return bad(`Unknown settings key: ${key}`);

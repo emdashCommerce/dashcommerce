@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { extractErrorMessage } from "../extract-error-message";
+import { t, type StorefrontTextMap } from "../storefront-text";
 
 export interface CurrencySwitcherIslandProps {
 	/**
@@ -18,10 +19,11 @@ export interface CurrencySwitcherIslandProps {
 	 * `dashcommerce:cart-updated` + `dashcommerce:currency-changed`.
 	 */
 	afterChange?: "auto-reload" | "event-only";
+	text?: StorefrontTextMap;
 }
 
 /** Why the picker is disabled: the cart route won't switch a cart with items in it. */
-export const CURRENCY_LOCKED_HINT = "Empty your cart to change currency.";
+export const CURRENCY_LOCKED_HINT = t("header.currencyLocked");
 
 interface ConfigCheck {
 	defaultCurrency: string | null;
@@ -35,9 +37,12 @@ interface CartResponse {
 export default function CurrencySwitcherIsland({
 	currencies: initialCurrencies,
 	current: initialCurrent,
-	label = "Currency",
+	label,
 	afterChange = "auto-reload",
+	text,
 }: CurrencySwitcherIslandProps) {
+	const currencyLabel = label ?? t("header.currency", text);
+	const lockedHint = t("header.currencyLocked", text);
 	const [currencies, setCurrencies] = useState<string[]>(
 		initialCurrencies ?? [],
 	);
@@ -85,7 +90,7 @@ export default function CurrencySwitcherIsland({
 				);
 			} catch (err) {
 				if (!alive) return;
-				setError(extractErrorMessage(err, "Could not load currencies"));
+				setError(extractErrorMessage(err, t("header.loadCurrenciesFailed", text)));
 			}
 		}
 		boot();
@@ -127,7 +132,7 @@ export default function CurrencySwitcherIsland({
 			);
 			const body = (await res.json().catch(() => ({}))) as { error?: unknown };
 			if (!res.ok) {
-				setError(extractErrorMessage(body, "Could not switch currency"));
+				setError(extractErrorMessage(body, t("header.switchCurrencyFailed", text)));
 				setPending(false);
 				return;
 			}
@@ -142,7 +147,7 @@ export default function CurrencySwitcherIsland({
 				setPending(false);
 			}
 		} catch (err) {
-			setError(extractErrorMessage(err, "Network error"));
+			setError(extractErrorMessage(err, t("product.networkError", text)));
 			setPending(false);
 		}
 	}
@@ -153,16 +158,16 @@ export default function CurrencySwitcherIsland({
 
 	// The cart route refuses to change the currency of a cart with items in
 	// it, so say so where shoppers can see it, not only in a tooltip.
-	const title = cartHasItems ? CURRENCY_LOCKED_HINT : "Change display currency";
+	const title = cartHasItems ? lockedHint : currencyLabel;
 
 	return (
 		<label className="dc-currency-switcher" title={title}>
-			<span className="dc-currency-switcher__label">{label}</span>
+			<span className="dc-currency-switcher__label">{currencyLabel}</span>
 			<select
 				value={current}
 				onChange={(e) => change(e.currentTarget.value)}
 				disabled={pending || cartHasItems}
-				aria-label={label}
+				aria-label={currencyLabel}
 				aria-describedby={cartHasItems ? "dc-currency-switcher-hint" : undefined}
 			>
 				{currencies.map((c) => (
@@ -173,7 +178,7 @@ export default function CurrencySwitcherIsland({
 			</select>
 			{cartHasItems && (
 				<span id="dc-currency-switcher-hint" className="dc-currency-switcher__hint">
-					{CURRENCY_LOCKED_HINT}
+					{lockedHint}
 				</span>
 			)}
 			{error && (

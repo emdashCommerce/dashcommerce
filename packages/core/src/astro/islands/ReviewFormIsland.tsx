@@ -1,11 +1,13 @@
 import { useState, type FormEvent } from "react";
 import { extractErrorMessage } from "../extract-error-message";
+import { t, type StorefrontTextMap } from "../storefront-text";
 
 export interface ReviewFormIslandProps {
 	productId: string;
+	text?: StorefrontTextMap;
 }
 
-export default function ReviewFormIsland({ productId }: ReviewFormIslandProps) {
+export default function ReviewFormIsland({ productId, text }: ReviewFormIslandProps) {
 	const [rating, setRating] = useState(5);
 	const [title, setTitle] = useState("");
 	const [body, setBody] = useState("");
@@ -36,13 +38,13 @@ export default function ReviewFormIsland({ productId }: ReviewFormIslandProps) {
 			});
 			const json = (await res.json()) as { error?: unknown };
 			if (!res.ok) {
-				setError(extractErrorMessage(json, "Could not submit review"));
+				setError(extractErrorMessage(json, t("reviews.submitFailed", text)));
 				setState("idle");
 				return;
 			}
 			setState("submitted");
 		} catch (err) {
-			setError(extractErrorMessage(err, "Network error"));
+			setError(extractErrorMessage(err, t("product.networkError", text)));
 			setState("idle");
 		}
 	}
@@ -59,17 +61,17 @@ export default function ReviewFormIsland({ productId }: ReviewFormIslandProps) {
 					borderRadius: "var(--radius-lg, 8px)",
 				}}
 			>
-				<p>Thanks for your review! It'll appear once a moderator approves it.</p>
+				<p>{t("reviews.thanks", text)}</p>
 			</div>
 		);
 	}
 
 	return (
 		<form onSubmit={onSubmit} className="dc-review-form">
-			<h3>Leave a review</h3>
+			<h3>{t("reviews.leave", text)}</h3>
 			{error && <p role="alert" className="dc-review-form__error">{error}</p>}
 			<label>
-				Rating{" "}
+				{t("reviews.rating", text)}{" "}
 				<select
 					value={rating}
 					onChange={(e) => setRating(Number(e.currentTarget.value))}
@@ -82,7 +84,7 @@ export default function ReviewFormIsland({ productId }: ReviewFormIslandProps) {
 				</select>
 			</label>
 			<label>
-				Your name{" "}
+				{t("reviews.name", text)}{" "}
 				<input
 					required
 					value={customerName}
@@ -90,7 +92,7 @@ export default function ReviewFormIsland({ productId }: ReviewFormIslandProps) {
 				/>
 			</label>
 			<label>
-				Your email{" "}
+				{t("reviews.email", text)}{" "}
 				<input
 					required
 					type="email"
@@ -99,14 +101,14 @@ export default function ReviewFormIsland({ productId }: ReviewFormIslandProps) {
 				/>
 			</label>
 			<label>
-				Title (optional){" "}
+				{t("reviews.title", text)}{" "}
 				<input
 					value={title}
 					onChange={(e) => setTitle(e.currentTarget.value)}
 				/>
 			</label>
 			<label>
-				Review{" "}
+				{t("reviews.body", text)}{" "}
 				<textarea
 					required
 					rows={4}
@@ -115,7 +117,7 @@ export default function ReviewFormIsland({ productId }: ReviewFormIslandProps) {
 				/>
 			</label>
 			<button type="submit" disabled={state === "submitting"} className="dc-review-form__submit">
-				{state === "submitting" ? "Submitting…" : "Submit review"}
+				{state === "submitting" ? t("reviews.submitting", text) : t("reviews.submit", text)}
 			</button>
 			<style>{`
 				.dc-review-form { color: var(--text, #111); }

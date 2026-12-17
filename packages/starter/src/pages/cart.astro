@@ -3,18 +3,21 @@ import Shop from "../layouts/Shop.astro";
 import CartPage from "@dashcommerce/core/astro/components/CartPage.astro";
 import Cart from "../components/Cart.astro";
 import { SANDBOXED } from "../lib/edition";
+import { loadStorefrontTextOverrides, t } from "@dashcommerce/core/astro";
+
+const text = await loadStorefrontTextOverrides();
 ---
 
-<Shop title="Your Cart" description="Review your cart before checkout.">
+<Shop title={t("cart.pageTitle", text)} description={t("cart.metaDescription", text)}>
   <!-- Cart hero -->
   <div class="cart-hero">
     <div class="container">
       <nav class="cart-breadcrumb" aria-label="Breadcrumb">
-        <a href="/">Home</a>
+        <a href="/">{t("cart.breadcrumbHome", text)}</a>
         <span aria-hidden="true">›</span>
-        <span aria-current="page">Cart</span>
+        <span aria-current="page">{t("cart.title", text)}</span>
       </nav>
-      <h1 class="cart-title">Your Cart</h1>
+      <h1 class="cart-title">{t("cart.pageTitle", text)}</h1>
     </div>
   </div>
 
@@ -22,7 +25,7 @@ import { SANDBOXED } from "../lib/edition";
     {SANDBOXED ? <Cart /> : <CartPage checkoutHref="/checkout" shopHref="/shop" />}
     <div class="cart-footer-note">
       <span class="cart-secure-icon" aria-hidden="true">🔒</span>
-      Secure checkout. Your payment information is never stored on our servers.
+      {t("cart.trustNote", text)}
     </div>
   </div>
 </Shop>
