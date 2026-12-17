@@ -128,7 +128,7 @@ export function defineProductsCollection(
 			type: "select",
 			required: true,
 			options: ALL_PRODUCT_TYPES.map((t) => ({ value: t, label: t })),
-			default: "simple",
+			defaultValue: "simple",
 		},
 		{
 			slug: "sku",
@@ -150,7 +150,7 @@ export function defineProductsCollection(
 			slug: "manage_stock",
 			label: "Track Inventory",
 			type: "boolean",
-			default: true,
+			defaultValue: true,
 		},
 		{
 			slug: "stock_quantity",
@@ -162,7 +162,7 @@ export function defineProductsCollection(
 			label: "Stock Status",
 			type: "select",
 			required: true,
-			default: "instock",
+			defaultValue: "instock",
 			options: [
 				{ value: "instock", label: "In stock" },
 				{ value: "outofstock", label: "Out of stock" },
@@ -173,7 +173,7 @@ export function defineProductsCollection(
 			slug: "backorders",
 			label: "Allow Backorders",
 			type: "select",
-			default: "no",
+			defaultValue: "no",
 			options: [
 				{ value: "no", label: "Do not allow" },
 				{ value: "notify", label: "Allow, but notify customer" },
@@ -196,7 +196,7 @@ export function defineProductsCollection(
 			slug: "tax_class",
 			label: "Tax Class",
 			type: "string",
-			default: "standard",
+			defaultValue: "standard",
 		},
 		{
 			slug: "shipping_class_slug",
@@ -208,19 +208,19 @@ export function defineProductsCollection(
 			slug: "featured",
 			label: "Featured",
 			type: "boolean",
-			default: false,
+			defaultValue: false,
 		},
 		{
 			slug: "is_downloadable",
 			label: "Downloadable",
 			type: "boolean",
-			default: false,
+			defaultValue: false,
 		},
 		{
 			slug: "is_virtual",
 			label: "Virtual (no shipping)",
 			type: "boolean",
-			default: false,
+			defaultValue: false,
 		},
 		{
 			slug: "downloadable_files",
@@ -250,7 +250,7 @@ export function defineProductsCollection(
 			slug: "button_text",
 			label: "Button Text (for external type)",
 			type: "string",
-			default: "Buy now",
+			defaultValue: "Buy now",
 		},
 		{
 			slug: "vendor_id",

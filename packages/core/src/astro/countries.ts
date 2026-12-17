@@ -14,7 +14,8 @@ export interface CountryInfo {
 	name: string;
 }
 
-export const COUNTRY_TABLE: readonly CountryInfo[] = [
+// Written in code order; sorted by name so every select reads A to Z.
+export const COUNTRY_TABLE: readonly CountryInfo[] = ([
 	{ code: "AD", name: "Andorra" },
 	{ code: "AE", name: "United Arab Emirates" },
 	{ code: "AF", name: "Afghanistan" },
@@ -210,7 +211,7 @@ export const COUNTRY_TABLE: readonly CountryInfo[] = [
 	{ code: "ZA", name: "South Africa" },
 	{ code: "ZM", name: "Zambia" },
 	{ code: "ZW", name: "Zimbabwe" },
-];
+] as CountryInfo[]).sort((a, b) => a.name.localeCompare(b.name));
 
 const COUNTRY_INDEX: Record<string, CountryInfo> = Object.fromEntries(
 	COUNTRY_TABLE.map((c) => [c.code, c]),

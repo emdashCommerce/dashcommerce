@@ -11,7 +11,6 @@ import {
 	Card,
 	Input,
 	Loading,
-	Select,
 	Table,
 	usePluginAPI,
 } from "../kit";
@@ -31,18 +30,11 @@ function customerIdFromHash(): string | null {
 
 interface CustomersFilters {
 	search: string;
-	guest: "" | "true" | "false";
 	from: string;
 	to: string;
 }
 
-const GUEST_OPTIONS: { value: CustomersFilters["guest"]; label: string }[] = [
-	{ value: "", label: "All customers" },
-	{ value: "false", label: "Registered only" },
-	{ value: "true", label: "Guest only" },
-];
-
-const INITIAL: CustomersFilters = { search: "", guest: "", from: "", to: "" };
+const INITIAL: CustomersFilters = { search: "", from: "", to: "" };
 
 export function CustomersPage() {
 	const [detailId, setDetailId] = useState<string | null>(() =>
@@ -64,7 +56,6 @@ function CustomersList() {
 	const buildQuery = useMemo(
 		() => (f: CustomersFilters) => ({
 			search: f.search.trim() || undefined,
-			guest: f.guest || undefined,
 			from: f.from || undefined,
 			to: f.to || undefined,
 		}),
@@ -82,7 +73,6 @@ function CustomersList() {
 
 	const activeFilters = [
 		filters.search.trim(),
-		filters.guest,
 		filters.from,
 		filters.to,
 	].filter((v) => v !== "" && v !== undefined).length;
@@ -104,17 +94,6 @@ function CustomersList() {
 					placeholder="Email or name"
 					value={filters.search}
 					onChange={(e) => setFilter("search", e.currentTarget.value)}
-				/>
-				<Select
-					label="Account"
-					value={filters.guest}
-					options={GUEST_OPTIONS}
-					onChange={(e) =>
-						setFilter(
-							"guest",
-							e.currentTarget.value as CustomersFilters["guest"],
-						)
-					}
 				/>
 				<Input
 					label="Joined from"
@@ -180,11 +159,6 @@ function CustomersList() {
 								header: "Name",
 								render: (c) =>
 									`${c.firstName ?? ""} ${c.lastName ?? ""}`.trim() || "—",
-							},
-							{
-								key: "acc",
-								header: "Account",
-								render: (c) => (c.userId ? "Registered" : "Guest"),
 							},
 							{ key: "orders", header: "Orders", render: (c) => c.ordersCount },
 							{

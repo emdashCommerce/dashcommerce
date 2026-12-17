@@ -101,6 +101,7 @@ export const stockRoutes = {
 					.filter((v) => v.stockQuantity !== null)
 					.map((v) => ({
 						variantId: v.id,
+						sku: v.sku,
 						onHand: availableOnHand(v.stockQuantity, rows.get(stockLevelId(p.id, v.id))),
 					}));
 				return {
