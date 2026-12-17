@@ -320,6 +320,54 @@ describe("a vendor route refuses anything but that vendor's current link", () =>
 	});
 });
 
+describe("a store that is not a marketplace", () => {
+	/** Stripe with Connect off: the platform sells everything itself. */
+	const notAMarketplace = (s: ReturnType<typeof store>) =>
+		s.ctx.kv.set("settings:paymentProvider", "stripe");
+
+	it("refuses every vendor route, even for a link issued while it was one", async () => {
+		const s = store();
+		const token = await s.link("v1");
+		await notAMarketplace(s);
+		const before = s.state();
+
+		const refusals = [];
+		for (const [path, method, input] of VENDOR_ROUTES) {
+			refusals.push(await s.as(token, path, input, method));
+		}
+
+		expect(refusals.map((r) => r.status)).toEqual(VENDOR_ROUTES.map(() => 401));
+		expect(new Set(refusals.map((r) => JSON.stringify(r.body))).size).toBe(1);
+		expect(s.state()).toBe(before);
+	});
+
+	it("does not take a vendor's coupon, even on that vendor's own items", async () => {
+		const s = store();
+		await notAMarketplace(s);
+		await s.cart("cart/items", { productId: "prod_ticket:v1" });
+
+		const applied = await s.cart("cart/coupon", { code: "V1TEN" });
+
+		expect(applied.status).not.toBe(200);
+		const { cart } = (await s.cart("cart", {}, "GET")).body;
+		expect(cart.coupons).toEqual([]);
+		expect(cart.discountTotal.amount).toBe(0);
+	});
+
+	it("drops a vendor's coupon that was applied while it was a marketplace", async () => {
+		const s = store();
+		await s.cart("cart/items", { productId: "prod_ticket:v1" });
+		expect((await s.cart("cart/coupon", { code: "V1TEN" })).status).toBe(200);
+		await notAMarketplace(s);
+
+		// Any change to the lines refreshes the coupons.
+		const { cart } = (await s.cart("cart/items", { productId: "prod_ticket" })).body;
+
+		expect(cart.coupons).toEqual([]);
+		expect(cart.discountTotal.amount).toBe(0);
+	});
+});
+
 describe("GET vendor/settings", () => {
 	it("returns the vendor's own settings and nothing that identifies an account or another vendor", async () => {
 		const s = store(MOCK, { payoutCountries: PAYS_IN });
@@ -937,14 +985,14 @@ describe("POST vendor/settings/onboarding-link", () => {
 		expect((s.getCol("vendors").get("v1") as unknown as Vendor).stripeAccountId).toBeUndefined();
 	});
 
-	it("answers 409 on a Stripe store with Connect off", async () => {
+	it("refuses the link on a Stripe store with Connect off, like every vendor route", async () => {
 		const s = store(
 			{ ...CONNECT, "settings:connectEnabled": false },
 			{ vendors: [newcomer("v1", { payoutCountry: "KE" })] },
 		);
 		const token = await s.link("v1");
 
-		expect((await s.as(token, "vendor/settings/onboarding-link", {})).status).toBe(409);
+		expect((await s.as(token, "vendor/settings/onboarding-link", {})).status).toBe(401);
 	});
 });
 

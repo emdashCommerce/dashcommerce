@@ -28,7 +28,7 @@ import { getPublicSiteUrl } from "../util/site-url";
 import { isUniqueViolation } from "../util/storage";
 import { startOnboarding, updateVendor } from "../vendors/onboarding";
 import { checkPayoutCountry, hasPayoutAccount } from "../vendors/payout-country";
-import { vendorSellBlock } from "../vendors/readiness";
+import { isMarketplace, vendorSellBlock } from "../vendors/readiness";
 import { sameSettingsLink, verifyVendorSettingsToken } from "../vendors/settings-token";
 import { parseShippingRules, storeCurrencies } from "../vendors/shipping";
 import { connectEnabled } from "../vendors/split";
@@ -69,7 +69,9 @@ function vendorRoute(method: "GET" | "POST", handler: Handler) {
 				ctx,
 				routeCtx.request.headers.get("X-Vendor-Token"),
 			);
-			if (!vendor) return linkRefused();
+			// Vendors act for themselves only on a marketplace. Elsewhere the
+			// platform sells their products, and a link issued earlier is dead.
+			if (!vendor || !(await isMarketplace(ctx))) return linkRefused();
 			if (routeCtx.request.method !== method) return json({ error: "Method not allowed" }, 405);
 			if (method === "GET") return handler(ctx, vendor, {});
 			const { input } = routeCtx;

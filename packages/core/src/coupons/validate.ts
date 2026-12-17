@@ -59,6 +59,11 @@ export function validateCoupon(
 	coupon: Coupon,
 	ctx: CouponValidationContext,
 ): ValidationResult {
+	// A vendor's coupon is theirs to give only where they sell for themselves.
+	// Without a marketplace the platform would bear it, on every line.
+	if (coupon.vendorId && !ctx.marketplace) {
+		return { ok: false, reason: "Coupon does not apply to any item in cart." };
+	}
 	const cart = ctx.marketplace ? ownersCart(coupon, ctx.cart) : ctx.cart;
 
 	if (coupon.status !== "active") return { ok: false, reason: "Coupon inactive." };
@@ -179,7 +184,8 @@ export function resolveDiscount(
 	productCategories?: Record<string, string[]>,
 	marketplace = false,
 ): AppliedCoupon {
-	const cart = marketplace ? ownersCart(coupon, fullCart) : fullCart;
+	// An owned coupon is measured on its owner's lines whatever the caller says.
+	const cart = marketplace || coupon.vendorId ? ownersCart(coupon, fullCart) : fullCart;
 	const cc = cart.currency;
 
 	// Currency check for fixed-value coupons
@@ -245,7 +251,7 @@ export function resolveDiscount(
 		code: coupon.code,
 		discountAmount,
 		freeShipping,
-		...(marketplace && coupon.vendorId ? { vendorId: coupon.vendorId } : {}),
+		...(coupon.vendorId ? { vendorId: coupon.vendorId } : {}),
 		lineDiscounts,
 	};
 }

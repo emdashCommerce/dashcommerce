@@ -569,40 +569,37 @@ describe("a vendor's coupon on Stripe Connect", () => {
 });
 
 describe("a store on Stripe with Connect off", () => {
-	it("applies a coupon to every line, whoever owns the coupon or the product", async () => {
-		for (const vendorId of [undefined, "v1"]) {
-			const s = store({ ...STRIPE, ...TAX });
-			await s.fill(...THREE_SELLERS);
-			s.coupon("TEN", vendorId ? { vendorId } : {});
+	it("applies the store's coupon to every line, whoever owns the product", async () => {
+		const s = store({ ...STRIPE, ...TAX });
+		await s.fill(...THREE_SELLERS);
+		s.coupon("TEN", {});
 
-			const cart = (await s.apply("TEN")).body.cart as CartState;
+		const cart = (await s.apply("TEN")).body.cart as CartState;
 
-			expect(cart.coupons).toEqual([
-				{
-					code: "TEN",
-					discountAmount: kes(45_000),
-					freeShipping: false,
-					lineDiscounts: Object.fromEntries(cart.items.map((item) => [item.lineId, 15_000])),
-				},
-			]);
-			// The platform ships every line itself, for the courier's 500.
-			expect(cart.total.amount).toBe(3 * PRICE - 45_000 + 500 + 40_500);
-			resetPaymentProviders();
-		}
+		expect(cart.coupons).toEqual([
+			{
+				code: "TEN",
+				discountAmount: kes(45_000),
+				freeShipping: false,
+				lineDiscounts: Object.fromEntries(cart.items.map((item) => [item.lineId, 15_000])),
+			},
+		]);
+		// The platform ships every line itself, for the courier's 500.
+		expect(cart.total.amount).toBe(3 * PRICE - 45_000 + 500 + 40_500);
 	});
 
-	it("gives a vendor-owned free-shipping coupon the platform's shipping, as any coupon", async () => {
-		const s = store(STRIPE);
+	it("refuses a vendor's coupon, discount or free shipping: the store would bear it", async () => {
+		const s = store({ ...STRIPE, ...TAX });
+		await s.fill(...THREE_SELLERS);
+		s.coupon("TEN", { vendorId: "v1" });
 		s.coupon("SHIP", { discountType: "free_shipping", discountValue: 0, vendorId: "v1" });
-		await s.cart("cart/items", { productId: "prod_ticket:v2" });
-		await s.apply("SHIP");
-		await s.fill();
 
-		const cart = (await s.cart("cart/shipping-method", { methodId: "courier" })).body
-			.cart as CartState;
+		expect((await s.apply("TEN")).status).not.toBe(200);
+		expect((await s.apply("SHIP")).status).not.toBe(200);
 
-		expect(cart.vendorShipping).toBeUndefined();
-		expect(cart.shippingTotal.amount).toBe(0);
+		const { cart } = (await s.cart("cart", {}, "GET")).body as { cart: CartState };
+		expect(cart.coupons).toEqual([]);
+		expect(cart.discountTotal.amount).toBe(0);
 	});
 });
 

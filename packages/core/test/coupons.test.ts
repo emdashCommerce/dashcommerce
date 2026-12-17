@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { reapplyCoupons } from "../src/coupons/refresh";
 import { resolveDiscount, validateCoupon } from "../src/coupons/validate";
 import { CurrencyMismatchError, money, zero } from "../src/money";
 import type { CartLineItem, CartState, Coupon } from "../src/types";
@@ -327,8 +328,9 @@ describe("a coupon's owner on a marketplace", () => {
 		// The whole cart is 170.00; v2's lines are 50.00.
 		expect(validateCoupon(min, { cart, marketplace: true }).ok).toBe(false);
 		expect(validateCoupon(max, { cart, marketplace: true }).ok).toBe(true);
-		expect(validateCoupon(min, { cart }).ok).toBe(true);
-		expect(validateCoupon(max, { cart }).ok).toBe(false);
+		// The store's own coupon, where there is no marketplace, sees the whole cart.
+		expect(validateCoupon({ ...min, vendorId: undefined }, { cart }).ok).toBe(true);
+		expect(validateCoupon({ ...max, vendorId: undefined }, { cart }).ok).toBe(false);
 	});
 
 	it("only matches a product filter against its owner's lines", () => {
@@ -336,16 +338,20 @@ describe("a coupon's owner on a marketplace", () => {
 		expect(validateCoupon(coupon, { cart: mixed(), marketplace: true }).ok).toBe(false);
 	});
 
-	it("means nothing where there is no marketplace: the coupon takes every line", () => {
+	it("is refused where there is no marketplace, even on its owner's lines", () => {
 		const coupon = baseCoupon({ vendorId: "v2" });
-		const cart = cartWithItems([of("v1", line("a", 1, 10_000))]);
 
-		expect(validateCoupon(coupon, { cart }).ok).toBe(true);
-		expect(resolveDiscount(coupon, mixed())).toEqual({
-			code: "SAVE10",
-			discountAmount: money("USD", 1_700),
-			freeShipping: false,
-			lineDiscounts: { "l-a": 1_000, "l-b": 500, "l-c": 200 },
-		});
+		expect(validateCoupon(coupon, { cart: mixed() }).ok).toBe(false);
+		expect(reapplyCoupons([coupon], mixed())).toEqual([]);
+	});
+
+	it("never reaches past its owner's lines, whatever the caller says about the store", () => {
+		const applied = resolveDiscount(baseCoupon({ vendorId: "v2" }), mixed());
+
+		expect(applied.vendorId).toBe("v2");
+		expect(applied.discountAmount.amount).toBeLessThan(1_700);
+		expect(Object.values(applied.lineDiscounts ?? {}).reduce((a, b) => a + b, 0)).toBe(
+			applied.discountAmount.amount,
+		);
 	});
 });

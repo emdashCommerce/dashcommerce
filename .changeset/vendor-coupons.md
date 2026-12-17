@@ -19,6 +19,6 @@ The rules:
 
 How a payment is divided now reads what each coupon took off each product, instead of sharing the cart's whole discount over every product by price. A product coupon no longer reduces what other sellers are paid. If several coupons together take more off one seller than that seller's products cost, a checkout that pays a vendor is refused with a 409 before anything is charged, where the excess used to come off the other sellers.
 
-A store on Stripe with Connect off is unchanged: it has no marketplace, so a coupon applies to every eligible product as before, whoever owns the coupon or the product.
+A store on Stripe with Connect off has no marketplace. The store's own coupons apply to every eligible product as before, whoever owns the product. A coupon owned by a vendor is refused there, because the store would bear it. A vendor's settings link does not work there either.
 
 For developers: `Coupon.vendorId` is the owner. An applied coupon on a cart carries `vendorId` (on a marketplace) and `lineDiscounts`, the minor units it takes off each line by line id; they add up to its `discountAmount` and are worked out again from the stored coupon whenever the cart changes and at checkout.
