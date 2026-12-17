@@ -63,4 +63,28 @@ describe("account/sign-in-link", () => {
 		expect(await res.json()).toEqual({ error: "Bad origin" });
 		expect(h.sent).toHaveLength(0);
 	});
+
+	it("requests without an IP share one bucket of 30 an hour", async () => {
+		const h = accountsHarness();
+		for (let i = 0; i < 31; i++) {
+			await h.call(route, { input: { email: `n${i}@example.com` }, ip: null });
+		}
+		expect(h.sent).toHaveLength(30);
+	});
+
+	it("sends at most 500 links an hour for the whole store", async () => {
+		const hour = new Date().toISOString().slice(0, 13);
+		const h = accountsHarness({ kv: { [`state:signInAll:${hour}`]: 500 } });
+		await h.call(route, { input: { email: "late@example.com" } });
+		expect(h.sent).toHaveLength(0);
+	});
+
+	it("two requests at the same moment send one email", async () => {
+		const h = accountsHarness();
+		await Promise.all([
+			h.call(route, { input: { email: "race@example.com" } }),
+			h.call(route, { input: { email: "race@example.com" } }),
+		]);
+		expect(h.sent).toHaveLength(1);
+	});
 });

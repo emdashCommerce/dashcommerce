@@ -15,12 +15,22 @@ import {
 	normalizeEmail,
 	SIGN_IN_TTL_MS,
 } from "../accounts/tokens";
-import { consumeSignInToken, createSession, signInCustomer } from "../accounts/sessions";
+import {
+	consumeSignInToken,
+	createSession,
+	deleteSession,
+	readSession,
+	signInCustomer,
+} from "../accounts/sessions";
 import { sendSignInLink } from "../emails/sign-in-link";
+import type { Customer, CustomerAddress, CustomerSession } from "../types";
 import { getPublicSiteUrl } from "../util/site-url";
 
 const EMAIL_COOLDOWN_MS = 60_000;
 const IP_LIMIT_PER_HOUR = 10;
+/** Shared by every request the host gives no IP for. */
+const NO_IP_LIMIT_PER_HOUR = 30;
+const STORE_LIMIT_PER_HOUR = 500;
 
 export function json(body: unknown, status = 200): Response {
 	return new Response(JSON.stringify(body), {
@@ -52,12 +62,34 @@ function pluginCtx(routeCtx: RouteContext, ctx?: PluginContext): PluginContext {
 	return (ctx ?? (routeCtx as unknown as PluginContext)) as PluginContext;
 }
 
-/** Counts one request against `key`; true while the count is within `limit`. */
-async function underLimit(ctx: PluginContext, key: string, limit: number): Promise<boolean> {
-	const count = ((await ctx.kv.get<number>(key)) ?? 0) + 1;
-	await ctx.kv.set(key, count);
-	return count <= limit;
+/**
+ * Reserves one use of `key` with a conditional write, so two requests at the
+ * same moment can't both pass. `allow` sees the current value and returns
+ * the value to store, or null to refuse. Losing the race refuses.
+ */
+async function reserve(
+	ctx: PluginContext,
+	key: string,
+	allow: (current: unknown) => unknown | null,
+): Promise<boolean> {
+	const kv = ctx.kv;
+	if (typeof kv.getVersioned !== "function" || typeof kv.compareAndSet !== "function") {
+		// shortcut: hosts without conditional KV writes (pre-1.x EmDash) read then write; a burst can overshoot.
+		const nextValue = allow(await kv.get<unknown>(key));
+		if (nextValue === null) return false;
+		await kv.set(key, nextValue);
+		return true;
+	}
+	const current = await kv.getVersioned<unknown>(key);
+	const nextValue = allow(current?.value ?? null);
+	if (nextValue === null) return false;
+	return (await kv.compareAndSet(key, current?.revision ?? null, nextValue)).applied;
 }
+
+const countUpTo = (limit: number) => (current: unknown) => {
+	const count = (typeof current === "number" ? current : 0) + 1;
+	return count <= limit ? count : null;
+};
 
 async function handleSignInLink(routeCtx: RouteContext, _ctx?: PluginContext): Promise<Response> {
 	const ctx = pluginCtx(routeCtx, _ctx);
@@ -71,15 +103,21 @@ async function handleSignInLink(routeCtx: RouteContext, _ctx?: PluginContext): P
 	const email = normalizeEmail(typeof input.email === "string" ? input.email : "");
 	if (!isValidEmail(email)) return sent;
 
+	const hour = new Date().toISOString().slice(0, 13);
 	const ip = routeCtx.requestMeta?.ip;
-	if (ip) {
-		const hour = new Date().toISOString().slice(0, 13);
-		if (!(await underLimit(ctx, `state:signInIp:${ip}:${hour}`, IP_LIMIT_PER_HOUR))) return sent;
-	}
-	const emailKey = `state:signInSentAt:${email}`;
-	const last = Date.parse((await ctx.kv.get<string>(emailKey)) ?? "");
-	if (Number.isFinite(last) && Date.now() - last < EMAIL_COOLDOWN_MS) return sent;
-	await ctx.kv.set(emailKey, new Date().toISOString());
+	const ipKey = ip ? `state:signInIp:${ip}:${hour}` : `state:signInIp:unknown:${hour}`;
+	if (!(await reserve(ctx, ipKey, countUpTo(ip ? IP_LIMIT_PER_HOUR : NO_IP_LIMIT_PER_HOUR))))
+		return sent;
+	const now = Date.now();
+	const cooledDown = await reserve(ctx, `state:signInSentAt:${email}`, (current) => {
+		const last = typeof current === "string" ? Date.parse(current) : Number.NaN;
+		return Number.isFinite(last) && now - last < EMAIL_COOLDOWN_MS
+			? null
+			: new Date(now).toISOString();
+	});
+	if (!cooledDown) return sent;
+	if (!(await reserve(ctx, `state:signInAll:${hour}`, countUpTo(STORE_LIMIT_PER_HOUR))))
+		return sent;
 
 	const token = newToken();
 	await ctx.kv.set(`state:signIn:${await hashToken(token)}`, {
@@ -104,7 +142,82 @@ async function handleVerify(routeCtx: RouteContext, _ctx?: PluginContext): Promi
 	return json(await createSession(ctx, customer.id));
 }
 
+export interface Me {
+	customer: Customer;
+	session: CustomerSession;
+}
+
+type AccountHandler = (routeCtx: RouteContext, ctx: PluginContext, me: Me) => Promise<Response>;
+
+/**
+ * Wraps a route that needs a signed-in buyer: 404 while accounts are off,
+ * 403 for a POST from another origin, 401 without a live session.
+ */
+export function withAccount(handler: AccountHandler, opts: { post?: boolean } = {}) {
+	return async (routeCtx: RouteContext, _ctx?: PluginContext): Promise<Response> => {
+		const ctx = pluginCtx(routeCtx, _ctx);
+		if (!(await accountsEnabled(ctx))) return json({ error: "Not found" }, 404);
+		if (opts.post && !isSameOrigin(ctx, routeCtx.request))
+			return json({ error: "Bad origin" }, 403);
+		const me = await readSession(ctx, routeCtx.request);
+		if (!me) return json({ error: "Not signed in" }, 401);
+		return handler(routeCtx, ctx, me);
+	};
+}
+
+export function storeOf<T>(ctx: PluginContext, name: string) {
+	return (ctx.storage as unknown as Record<string, import("emdash").StorageCollection<T>>)[name];
+}
+
+async function addressesOf(ctx: PluginContext, customerId: string): Promise<CustomerAddress[]> {
+	const res = await storeOf<CustomerAddress>(ctx, "customer_addresses").query({
+		where: { customerId },
+		limit: 50,
+	});
+	return res.items.map((r) => ({ ...(r.data as CustomerAddress), id: r.id }));
+}
+
+const handleMe = withAccount(async (_r, ctx, { customer }) =>
+	json({
+		email: customer.email,
+		firstName: customer.firstName ?? null,
+		lastName: customer.lastName ?? null,
+		acceptsMarketing: customer.acceptsMarketing,
+		accountCreatedAt: customer.accountCreatedAt ?? null,
+		lastSignInAt: customer.lastSignInAt ?? null,
+		addresses: await addressesOf(ctx, customer.id),
+		defaultShippingAddressId: customer.defaultShippingAddressId ?? null,
+	}),
+);
+
+const name = (v: unknown): string | undefined =>
+	typeof v === "string" && v.trim() ? v.trim().slice(0, 100) : undefined;
+
+const handleProfile = withAccount(
+	async (routeCtx, ctx, { customer }) => {
+		const input = (routeCtx.input ?? {}) as Record<string, unknown>;
+		const next: Customer = { ...customer, updatedAt: new Date().toISOString() };
+		if ("firstName" in input) next.firstName = name(input.firstName);
+		if ("lastName" in input) next.lastName = name(input.lastName);
+		if (typeof input.acceptsMarketing === "boolean") next.acceptsMarketing = input.acceptsMarketing;
+		await storeOf<Customer>(ctx, "customers").put(customer.id, next);
+		return json({ ok: true });
+	},
+	{ post: true },
+);
+
+const handleSignOut = withAccount(
+	async (routeCtx, ctx) => {
+		await deleteSession(ctx, routeCtx.request);
+		return json({ ok: true });
+	},
+	{ post: true },
+);
+
 export const accountRoutes = {
 	"account/sign-in-link": { public: true, handler: handleSignInLink },
 	"account/verify": { public: true, handler: handleVerify },
+	"account/me": { public: true, handler: handleMe },
+	"account/profile": { public: true, handler: handleProfile },
+	"account/sign-out": { public: true, handler: handleSignOut },
 };

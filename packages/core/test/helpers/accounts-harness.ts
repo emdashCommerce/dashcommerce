@@ -45,6 +45,14 @@ export function accountsHarness(
 		kvStore.delete(key);
 		return { applied: true };
 	};
+	kv.compareAndSet = async (key: string, revision: string | null, value: unknown) => {
+		await Promise.resolve();
+		const current = kvStore.has(key) ? String(revisions.get(key) ?? 0) : null;
+		if (current !== revision) return { applied: false };
+		kvStore.set(key, value);
+		revisions.set(key, next++);
+		return { applied: true, revision: String(revisions.get(key)) };
+	};
 	const sent: SentEmail[] = [];
 	if (opts.email !== false) {
 		(ctx as unknown as { email: unknown }).email = {
@@ -94,4 +102,22 @@ export function accountsHarness(
 	}
 
 	return { ...h, sent, call };
+}
+
+/** A harness with one signed-in buyer; `cookie` is their session token. */
+export async function signedIn(
+	opts: Parameters<typeof accountsHarness>[0] & { email?: string } = {},
+) {
+	const { accountRoutes } = await import("../../src/routes/account");
+	const h = accountsHarness(opts);
+	const email = opts.email ?? "buyer@example.com";
+	await h.call(accountRoutes["account/sign-in-link"], { input: { email } });
+	const text = h.sent.at(-1)?.text ?? "";
+	const token = new URL(text.match(/https?:\/\/\S+/)?.[0] ?? "").searchParams.get("token");
+	const res = await h.call(accountRoutes["account/verify"], { input: { token } });
+	const { sessionToken } = (await res.json()) as { sessionToken: string };
+	const customerId = [...h.getCol("customers").entries()].find(
+		([, c]) => (c as { email: string }).email === email,
+	)?.[0] as string;
+	return { ...h, cookie: sessionToken, customerId };
 }
