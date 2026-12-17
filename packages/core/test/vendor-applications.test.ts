@@ -8,6 +8,7 @@ import {
 import { composeApplicationReceived, composeVendorSettingsLink } from "../src/emails";
 import { adminApiRoutes } from "../src/routes/admin-api";
 import { validateSettingsKey } from "../src/settings/schema";
+import { vendorApplyRoutes } from "../src/routes/vendor-apply";
 import { vendorSettingsRoutes } from "../src/routes/vendor-settings";
 import type { Vendor, VendorApplication } from "../src/types";
 import { vendorApplicationMode } from "../src/vendors/applications";
@@ -309,5 +310,201 @@ describe("listing applications", () => {
 			"GET",
 		);
 		expect(declined.body.items.map((a: VendorApplication) => a.id)).toEqual(["no"]);
+	});
+});
+
+const FORM = {
+	shopName: "Ada Crafts",
+	email: "ada@example.com",
+	payoutCountry: "KE",
+	sells: "Hand-thrown pottery and mugs",
+	website: "https://instagram.com/adacrafts",
+};
+
+/** The storefront form, as the browser sends it. */
+function apply(
+	s: ReturnType<typeof store>,
+	input: Record<string, unknown> = FORM,
+	headers: Record<string, string> = {},
+) {
+	return s.call(vendorApplyRoutes as never, "vendor/apply", { input, headers });
+}
+
+const applicationsOf = (s: ReturnType<typeof store>) =>
+	[...s.getCol("vendor_applications").values()] as VendorApplication[];
+const RECEIVED = { status: "received" };
+const PAYS_KE_NG = { payoutCountries: async () => ["KE", "NG"] };
+
+describe("applying to sell", () => {
+	it("tells the form whether applications are open, and where the store pays", async () => {
+		const s = store(MOCK, PAYS_KE_NG);
+		const res = await s.call(vendorApplyRoutes as never, "vendor/apply", { method: "GET" });
+		expect(res.body).toEqual({ mode: "approve", payoutCountries: ["KE", "NG"] });
+	});
+
+	it("saves a pending application and tells the applicant it arrived", async () => {
+		const s = store(MOCK, PAYS_KE_NG);
+		const res = await apply(s, { ...FORM, email: " Ada@Example.com " });
+		expect(res).toEqual({ status: 202, body: RECEIVED });
+		expect(applicationsOf(s)).toEqual([
+			expect.objectContaining({
+				shopName: "Ada Crafts",
+				email: "ada@example.com",
+				payoutCountry: "KE",
+				status: "pending",
+			}),
+		]);
+		expect(s.mail.map((m) => [m.to, m.subject])).toEqual([
+			["ada@example.com", `We got your application to sell on ${s.ctx.site.name}`],
+		]);
+		expect(vendorsOf(s)).toHaveLength(0);
+	});
+
+	it("makes the applicant a vendor at once when anyone can sign up", async () => {
+		const s = store({ ...MOCK, "settings:vendorApplications": "open" }, PAYS_KE_NG);
+		expect(await apply(s)).toEqual({ status: 202, body: RECEIVED });
+		const [v] = vendorsOf(s);
+		expect(applicationsOf(s)[0]).toMatchObject({ status: "approved", vendorId: v?.id });
+		expect(s.mail.map((m) => m.subject)).toEqual([`You can start selling on ${s.ctx.site.name}`]);
+	});
+
+	it("leaves the application for the operator when the store cannot send email", async () => {
+		const s = store({ ...MOCK, "settings:vendorApplications": "open" }, PAYS_KE_NG);
+		Object.assign(s.ctx, { email: undefined });
+		expect(await apply(s)).toEqual({ status: 202, body: RECEIVED });
+		expect(applicationsOf(s)[0]?.status).toBe("pending");
+		expect(vendorsOf(s)).toHaveLength(0);
+	});
+
+	it("is refused when applications are closed or the store is not a marketplace", async () => {
+		for (const kv of [
+			{ ...MOCK, "settings:vendorApplications": "closed" },
+			{ "settings:stripeSecretKey": "sk_test_x" },
+		]) {
+			resetPaymentProviders();
+			const s = store(kv);
+			const res = await apply(s);
+			expect(res).toEqual({
+				status: 403,
+				body: { error: "This marketplace isn't taking applications right now." },
+			});
+			expect(applicationsOf(s)).toHaveLength(0);
+		}
+	});
+
+	it("quietly drops a form a bot filled in", async () => {
+		const s = store(MOCK, PAYS_KE_NG);
+		expect(await apply(s, { ...FORM, company: "Acme" })).toEqual({ status: 202, body: RECEIVED });
+		expect(applicationsOf(s)).toHaveLength(0);
+		expect(s.mail).toHaveLength(0);
+	});
+
+	it("names the field that is wrong", async () => {
+		const s = store(MOCK, PAYS_KE_NG);
+		for (const [field, value] of [
+			["shopName", "A"],
+			["email", "not-an-email"],
+			["sells", "Pots, mug"],
+			["website", "javascript:alert(1)"],
+			["website", `https://example.com/${"a".repeat(281)}`],
+			["website", ""],
+			["payoutCountry", "ZZ"],
+		] as const) {
+			const res = await apply(s, { ...FORM, [field]: value });
+			expect({ field, value, status: res.status, at: res.body.field }).toEqual({
+				field,
+				value,
+				status: 400,
+				at: field,
+			});
+			expect(typeof res.body.error).toBe("string");
+		}
+		expect(applicationsOf(s)).toHaveLength(0);
+	});
+
+	it("saves without a country when the provider cannot be asked", async () => {
+		const s = store(MOCK, {
+			payoutCountries: async () => {
+				throw new Error("401 for key sk_live_secret");
+			},
+		});
+		expect(await apply(s)).toEqual({ status: 202, body: RECEIVED });
+		expect(applicationsOf(s)[0]?.payoutCountry).toBeUndefined();
+	});
+
+	it("answers an email it already knows exactly as a new one, and does nothing", async () => {
+		const s = store(MOCK, {
+			...PAYS_KE_NG,
+			vendors: [{ id: "v1", name: "V1", email: "v1@example.com" } as Vendor],
+		});
+		s.getCol("vendor_applications").set("p", application("p", { email: "pending@example.com" }));
+		s.getCol("vendor_applications").set(
+			"d",
+			application("d", { email: "declined@example.com", status: "declined" }),
+		);
+		for (const email of [" V1@Example.com ", "pending@example.com", "declined@example.com"]) {
+			expect(await apply(s, { ...FORM, email })).toEqual({ status: 202, body: RECEIVED });
+		}
+		expect(applicationsOf(s)).toHaveLength(2);
+		expect(s.mail).toHaveLength(0);
+	});
+
+	it("lets an email apply again once its application is deleted", async () => {
+		const s = store(MOCK, PAYS_KE_NG);
+		await apply(s);
+		const [first] = applicationsOf(s);
+		await s.admin(
+			`admin/vendor-applications/item?id=${first?.id}`,
+			undefined,
+			ADMIN_USER,
+			"DELETE",
+		);
+		await apply(s);
+		expect(applicationsOf(s)).toHaveLength(1);
+		expect(applicationsOf(s)[0]?.id).not.toBe(first?.id);
+	});
+});
+
+describe("limits on applying", () => {
+	const from = (n: number, ip = "9.9.9.9") => ({ "x-forwarded-for": `1.2.3.${n}, ${ip}` });
+	const as = (n: number) => ({ ...FORM, email: `seller${n}@example.com` });
+
+	it("takes five an hour from one address, whatever the client puts first", async () => {
+		const s = store(MOCK, PAYS_KE_NG);
+		setSystemTime(new Date("2026-12-17T10:00:00Z"));
+		for (let n = 0; n < 5; n++) expect((await apply(s, as(n), from(n))).status).toBe(202);
+		const sixth = await apply(s, as(5), from(5));
+		expect(sixth.status).toBe(429);
+		expect(applicationsOf(s)).toHaveLength(5);
+		expect((await apply(s, as(6), from(6, "8.8.8.8"))).status).toBe(202);
+		setSystemTime(new Date("2026-12-17T11:00:01Z"));
+		expect((await apply(s, as(7), from(7))).status).toBe(202);
+	});
+
+	it("does not limit a request with no address", async () => {
+		const s = store(MOCK, PAYS_KE_NG);
+		for (let n = 0; n < 10; n++) expect((await apply(s, as(n))).status).toBe(202);
+	});
+
+	it("takes a hundred a day across the store", async () => {
+		const s = store(MOCK, PAYS_KE_NG);
+		setSystemTime(new Date("2026-12-17T10:00:00Z"));
+		for (let n = 0; n < 100; n++) {
+			expect((await apply(s, as(n), from(n, `10.0.${n}.1`))).status).toBe(202);
+		}
+		const over = await apply(s, as(100), from(100, "10.1.0.1"));
+		expect(over.status).toBe(429);
+		expect(over.body.error).toBe(
+			"We're getting a lot of applications today. Please try again tomorrow.",
+		);
+		setSystemTime(new Date("2026-12-18T00:00:01Z"));
+		expect((await apply(s, as(101), from(101, "10.1.0.1"))).status).toBe(202);
+	});
+
+	it("counts only applications it saved", async () => {
+		const s = store(MOCK, PAYS_KE_NG);
+		for (let n = 0; n < 6; n++) await apply(s, { ...as(n), sells: "x" }, from(n));
+		for (let n = 0; n < 6; n++) await apply(s, FORM, from(n));
+		expect((await apply(s, as(99), from(99))).status).toBe(202);
 	});
 });

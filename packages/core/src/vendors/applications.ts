@@ -4,6 +4,7 @@
  */
 
 import type { PluginContext, StorageCollection } from "emdash";
+import { getOrCreateSigningSecret, hmacHex } from "../downloads/tokens";
 import { VENDOR_APPLICATION_MODES, type VendorApplicationMode } from "../settings/schema";
 import type { Vendor, VendorApplication } from "../types";
 import { createVendorRecord, findVendorByEmail } from "./onboarding";
@@ -151,4 +152,122 @@ export async function declineApplication(
 		updatedAt: new Date().toISOString(),
 	}));
 	return result.ok ? { ok: true } : result;
+}
+
+/** Field limits; the storefront form keeps a copy, checked equal by a test. */
+export const APPLICATION_LIMITS = {
+	shopName: { min: 2, max: 80 },
+	sells: { min: 10, max: 1000 },
+	website: { max: 300 },
+} as const;
+
+export type ApplicationFields = Omit<
+	VendorApplication,
+	"id" | "status" | "vendorId" | "linkEmailed" | "createdAt" | "updatedAt"
+>;
+
+const text = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
+
+/** The form's fields, or the first one that is wrong. The country is checked against the provider elsewhere. */
+export function parseApplication(
+	input: Record<string, unknown>,
+): { ok: true; value: ApplicationFields } | { ok: false; field: string; error: string } {
+	const shopName = text(input.shopName);
+	const { shopName: nameLimit, sells: sellsLimit, website: siteLimit } = APPLICATION_LIMITS;
+	if (shopName.length < nameLimit.min || shopName.length > nameLimit.max) {
+		return {
+			ok: false,
+			field: "shopName",
+			error: `Enter your shop's name (${nameLimit.min} to ${nameLimit.max} characters).`,
+		};
+	}
+	const email = text(input.email).toLowerCase();
+	if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+		return { ok: false, field: "email", error: "Enter a valid email address." };
+	}
+	const payoutCountry = text(input.payoutCountry).toUpperCase();
+	if (!/^[A-Z]{2}$/.test(payoutCountry)) {
+		return { ok: false, field: "payoutCountry", error: "Choose the country you'll be paid in." };
+	}
+	const sells = text(input.sells);
+	if (sells.length < sellsLimit.min || sells.length > sellsLimit.max) {
+		return {
+			ok: false,
+			field: "sells",
+			error: `Tell us what you sell (${sellsLimit.min} to ${sellsLimit.max} characters).`,
+		};
+	}
+	const website = text(input.website);
+	let protocol = "";
+	try {
+		protocol = new URL(website).protocol;
+	} catch {}
+	if ((protocol !== "https:" && protocol !== "http:") || website.length > siteLimit.max) {
+		return {
+			ok: false,
+			field: "website",
+			error: "Enter a link to your website or social page, starting with https://.",
+		};
+	}
+	return { ok: true, value: { shopName, email, payoutCountry, sells, website } };
+}
+
+const HOUR_MS = 60 * 60 * 1000;
+const PER_ADDRESS_PER_HOUR = 5;
+const PER_STORE_PER_DAY = 100;
+const LIMIT_SECRET_KEY = "state:vendorApplySecret";
+
+/**
+ * The address a request came from: the last `x-forwarded-for` entry, which
+ * the host's proxy adds. Earlier entries are whatever the client sent.
+ */
+export function clientAddress(request: Request): string | null {
+	const forwarded = request.headers.get("x-forwarded-for");
+	const last = forwarded?.split(",").pop()?.trim();
+	return last || null;
+}
+
+async function limitKeys(ctx: PluginContext, address: string | null) {
+	const day = `state:vendorApply:day:${new Date().toISOString().slice(0, 10)}`;
+	if (!address) return { day, address: null };
+	const secret = await getOrCreateSigningSecret(ctx, LIMIT_SECRET_KEY);
+	return { day, address: `state:vendorApply:ip:${await hmacHex(secret, address)}` };
+}
+
+// shortcut: KV read-then-write, so a burst can pass a limit by a few. Fine for spam control.
+/** Why a new application would be over a limit, or null. */
+export async function applicationLimitError(
+	ctx: PluginContext,
+	address: string | null,
+): Promise<string | null> {
+	const keys = await limitKeys(ctx, address);
+	if (((await ctx.kv.get<number>(keys.day)) ?? 0) >= PER_STORE_PER_DAY) {
+		return "We're getting a lot of applications today. Please try again tomorrow.";
+	}
+	if (keys.address) {
+		const since = Date.now() - HOUR_MS;
+		const recent = ((await ctx.kv.get<number[]>(keys.address)) ?? []).filter((t) => t > since);
+		if (recent.length >= PER_ADDRESS_PER_HOUR) {
+			return "Too many applications from your network. Please try again in an hour.";
+		}
+	}
+	return null;
+}
+
+/** Count a saved application against the limits. */
+export async function countApplication(ctx: PluginContext, address: string | null): Promise<void> {
+	const keys = await limitKeys(ctx, address);
+	await ctx.kv.set(keys.day, ((await ctx.kv.get<number>(keys.day)) ?? 0) + 1);
+	if (keys.address) {
+		const since = Date.now() - HOUR_MS;
+		const recent = ((await ctx.kv.get<number[]>(keys.address)) ?? []).filter((t) => t > since);
+		await ctx.kv.set(keys.address, [...recent, Date.now()]);
+	}
+}
+
+/** Whether `email` already belongs to a vendor or to an application of any status. */
+export async function emailIsKnown(ctx: PluginContext, email: string): Promise<boolean> {
+	if (await findVendorByEmail(ctx, email)) return true;
+	const res = await applicationsStore(ctx).query({ where: { email }, limit: 1 });
+	return res.items.length > 0;
 }
