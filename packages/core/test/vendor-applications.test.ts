@@ -8,7 +8,8 @@ import {
 import { composeApplicationReceived, composeVendorSettingsLink } from "../src/emails";
 import { adminApiRoutes } from "../src/routes/admin-api";
 import { validateSettingsKey } from "../src/settings/schema";
-import type { Vendor } from "../src/types";
+import { vendorSettingsRoutes } from "../src/routes/vendor-settings";
+import type { Vendor, VendorApplication } from "../src/types";
 import { vendorApplicationMode } from "../src/vendors/applications";
 import { ADMIN_USER, EDITOR_USER, makeRouteContext } from "./helpers/route-harness";
 
@@ -17,6 +18,12 @@ afterEach(() => {
 	setSystemTime();
 });
 
+/** A marketplace on the mock provider, which splits payments between sellers. */
+const MOCK = {
+	"settings:paymentProvider": "mock",
+	"settings:mockSecretKey": "mock-secret-key",
+	"settings:defaultCurrency": "KES",
+};
 const CONNECT = {
 	"settings:stripeSecretKey": "sk_test_x",
 	"settings:connectEnabled": true,
@@ -129,5 +136,178 @@ describe("vendor application emails", () => {
 	it("keeps the plain settings link email as it was", () => {
 		const mail = composeVendorSettingsLink({ vendor, url, expiresAt, siteName: "Shop" });
 		expect(mail.subject).toBe("Your seller settings on Shop");
+	});
+});
+
+/** An application as the storefront form saves it. */
+function application(id: string, overrides: Partial<VendorApplication> = {}): VendorApplication {
+	return {
+		id,
+		shopName: `Shop ${id}`,
+		email: `${id}@example.com`,
+		payoutCountry: "KE",
+		sells: "Hand-thrown pottery and mugs",
+		website: `https://${id}.example.com`,
+		status: "pending",
+		createdAt: "2026-12-01T00:00:00Z",
+		updatedAt: "2026-12-01T00:00:00Z",
+		...overrides,
+	};
+}
+
+function withApplications(
+	apps: VendorApplication[],
+	kv: Record<string, unknown> = CONNECT,
+	options: Parameters<typeof store>[1] = {},
+) {
+	const s = store(kv, options);
+	for (const a of apps) s.getCol("vendor_applications").set(a.id, a);
+	return s;
+}
+
+const vendorsOf = (s: ReturnType<typeof store>) => [...s.getCol("vendors").values()] as Vendor[];
+const appOf = (s: ReturnType<typeof store>, id: string) =>
+	s.getCol("vendor_applications").get(id) as VendorApplication | undefined;
+
+describe("approving an application", () => {
+	it("creates a vendor who is not ready to sell, with a working settings link", async () => {
+		const s = withApplications([application("a1")]);
+		const res = await s.admin("admin/vendor-applications/approve", { id: "a1" });
+		expect(res.status).toBe(200);
+		expect(res.body.emailed).toBe(true);
+		const [v] = vendorsOf(s);
+		expect(vendorsOf(s)).toHaveLength(1);
+		expect(v?.name).toBe("Shop a1");
+		expect(v?.email).toBe("a1@example.com");
+		expect(v?.onboardingStatus).toBe("pending");
+		expect(appOf(s, "a1")).toMatchObject({
+			status: "approved",
+			vendorId: v?.id,
+			linkEmailed: true,
+		});
+
+		expect(s.mail).toHaveLength(1);
+		expect(s.mail[0]?.subject).toBe(`You can start selling on ${s.ctx.site.name}`);
+		const token = String(res.body.url).split("#token=")[1] as string;
+		const settings = await s.call(vendorSettingsRoutes as never, "vendor/settings", {
+			method: "GET",
+			headers: { "X-Vendor-Token": token },
+		});
+		expect(settings.status).toBe(200);
+		expect(settings.body.sellBlock).toBe("no_payout_account");
+	});
+
+	it("creates one vendor when approved twice", async () => {
+		const s = withApplications([application("a1")]);
+		const [first, second] = await Promise.all([
+			s.admin("admin/vendor-applications/approve", { id: "a1" }),
+			s.admin("admin/vendor-applications/approve", { id: "a1" }),
+		]);
+		expect([first.status, second.status].sort()).toEqual([200, 409]);
+		expect(vendorsOf(s)).toHaveLength(1);
+	});
+
+	it("refuses when that email became a vendor's meanwhile", async () => {
+		const s = withApplications([application("a1")]);
+		s.getCol("vendors").set("v9", {
+			id: "v9",
+			name: "Hand-made",
+			email: "a1@example.com",
+		} as Vendor);
+		const res = await s.admin("admin/vendor-applications/approve", { id: "a1" });
+		expect(res.status).toBe(409);
+		expect(res.body.error).toBe("A vendor with this email already exists");
+		expect(appOf(s, "a1")?.status).toBe("pending");
+	});
+
+	it("drops a country the provider no longer pays in", async () => {
+		const s = withApplications([application("a1", { payoutCountry: "ZZ" })], MOCK, {
+			payoutCountries: async () => ["KE"],
+		});
+		await s.admin("admin/vendor-applications/approve", { id: "a1" });
+		expect(vendorsOf(s)[0]?.payoutCountry).toBeUndefined();
+	});
+
+	it("keeps the approval and hands back the link when the email fails", async () => {
+		const s = withApplications([application("a1")]);
+		Object.assign(s.ctx, {
+			email: {
+				async send() {
+					throw new Error("smtp down");
+				},
+			},
+		});
+		const res = await s.admin("admin/vendor-applications/approve", { id: "a1" });
+		expect(res.status).toBe(200);
+		expect(res.body.emailed).toBe(false);
+		expect(String(res.body.url)).toContain("/vendor/settings#token=");
+		expect(appOf(s, "a1")).toMatchObject({ status: "approved", linkEmailed: false });
+	});
+
+	it("answers 404 for an application that does not exist", async () => {
+		const res = await store().admin("admin/vendor-applications/approve", { id: "nope" });
+		expect(res.status).toBe(404);
+	});
+});
+
+describe("declining and deleting applications", () => {
+	it("declines without an email", async () => {
+		const s = withApplications([application("a1")]);
+		const res = await s.admin("admin/vendor-applications/decline", { id: "a1" });
+		expect(res.status).toBe(200);
+		expect(appOf(s, "a1")?.status).toBe("declined");
+		expect(s.mail).toHaveLength(0);
+		expect(vendorsOf(s)).toHaveLength(0);
+	});
+
+	it("will not decline an approved application", async () => {
+		const s = withApplications([application("a1", { status: "approved" })]);
+		expect((await s.admin("admin/vendor-applications/decline", { id: "a1" })).status).toBe(409);
+	});
+
+	it("deletes an application", async () => {
+		const s = withApplications([application("a1", { status: "declined" })]);
+		const res = await s.admin(
+			"admin/vendor-applications/item?id=a1",
+			undefined,
+			ADMIN_USER,
+			"DELETE",
+		);
+		expect(res.status).toBe(200);
+		expect(appOf(s, "a1")).toBeUndefined();
+	});
+
+	it("leaves approve, decline and delete to an admin", async () => {
+		const s = withApplications([application("a1")]);
+		for (const [path, method] of [
+			["admin/vendor-applications/approve", "POST"],
+			["admin/vendor-applications/decline", "POST"],
+			["admin/vendor-applications/item?id=a1", "DELETE"],
+		] as const) {
+			expect((await s.admin(path, { id: "a1" }, EDITOR_USER, method)).status).toBe(403);
+		}
+		expect(appOf(s, "a1")?.status).toBe("pending");
+	});
+});
+
+describe("listing applications", () => {
+	// The harness does not sort, so newest-first is left to the storage's orderBy.
+	it("shows pending ones, with the pending count", async () => {
+		const s = withApplications([
+			application("old", { createdAt: "2026-12-01T00:00:00Z" }),
+			application("new", { createdAt: "2026-12-10T00:00:00Z" }),
+			application("no", { status: "declined" }),
+		]);
+		const res = await s.admin("admin/vendor-applications", undefined, EDITOR_USER, "GET");
+		expect(res.status).toBe(200);
+		expect(res.body.items.map((a: VendorApplication) => a.id).sort()).toEqual(["new", "old"]);
+		expect(res.body.pending).toBe(2);
+		const declined = await s.admin(
+			"admin/vendor-applications?status=declined",
+			undefined,
+			EDITOR_USER,
+			"GET",
+		);
+		expect(declined.body.items.map((a: VendorApplication) => a.id)).toEqual(["no"]);
 	});
 });
