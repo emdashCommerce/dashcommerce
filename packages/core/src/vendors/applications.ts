@@ -4,10 +4,10 @@
  */
 
 import type { PluginContext, StorageCollection } from "emdash";
-import { versionedKv } from "../util/versioned-kv";
 import { getOrCreateSigningSecret, hmacHex } from "../downloads/tokens";
 import { VENDOR_APPLICATION_MODES, type VendorApplicationMode } from "../settings/schema";
 import type { Vendor, VendorApplication } from "../types";
+import { updateKv } from "../util/versioned-kv";
 import { createVendorRecord, findVendorByEmail, findVendorByEmailAnyCase } from "./onboarding";
 import { activeProvider, checkPayoutCountry } from "./payout-country";
 import { isMarketplace } from "./readiness";
@@ -233,34 +233,6 @@ async function limitKeys(ctx: PluginContext, address: string | null) {
 	// Requests that name no address share one allowance rather than having none.
 	const secret = await getOrCreateSigningSecret(ctx, LIMIT_SECRET_KEY);
 	return { day, address: `state:vendorApply:ip:${await hmacHex(secret, address ?? "unknown")}` };
-}
-
-/**
- * Change one KV value with compare-and-set, so requests arriving together
- * cannot both read the old value. `next` returns null to refuse. False when
- * refused, or when the key stays too busy to win (counted as a refusal).
- */
-async function updateKv<T>(
-	ctx: PluginContext,
-	key: string,
-	next: (current: T | null) => T | null,
-	attempts = 20,
-): Promise<boolean> {
-	const kv = versionedKv(ctx.kv);
-	if (typeof kv.getVersioned !== "function" || typeof kv.compareAndSet !== "function") {
-		// shortcut: EmDash 0.37 has no conditional writes, so read then write; a burst can overshoot a limit.
-		const value = next(await ctx.kv.get<T>(key));
-		if (value === null) return false;
-		await ctx.kv.set(key, value);
-		return true;
-	}
-	for (let attempt = 0; attempt < attempts; attempt++) {
-		const current = await kv.getVersioned<T>(key);
-		const value = next(current?.value ?? null);
-		if (value === null) return false;
-		if ((await kv.compareAndSet(key, current?.revision ?? null, value)).applied) return true;
-	}
-	return false;
 }
 
 const DAY_FULL = "We're getting a lot of applications today. Please try again tomorrow.";

@@ -21,7 +21,9 @@ import { createLock, newLock, releaseLock, sumActiveLocksForProduct } from "../c
 import { readPricingPolicy } from "../cart/pricing-policy";
 import { getCart, save } from "../cart/store";
 import { refreshAppliedCoupons } from "../coupons/refresh";
+import { readLiveOnHand, recordStamp } from "../inventory/stock";
 import { money, zero } from "../money";
+import { placeFreeOrder } from "../orders/free";
 import {
 	DEFAULT_PAYMENT_PROVIDER_ID,
 	type InitCheckoutInput,
@@ -35,10 +37,9 @@ import {
 	unsupportedHostedCheckoutFeatures,
 } from "../payment-provider";
 import { normalizeProductFields } from "../products/normalize";
-import { requiresShipping } from "../products/types";
 import { resolvePrice } from "../products/pricing";
+import { requiresShipping } from "../products/types";
 import { isVariantOfProduct } from "../products/variant-guard";
-import { readLiveOnHand, recordStamp } from "../inventory/stock";
 import { getVariant } from "../products/variants";
 import { type CheckoutMode, DEFAULT_CHECKOUT_MODE } from "../settings/schema";
 import { requoteShipping } from "../shipping/requote";
@@ -77,10 +78,7 @@ const SEVERAL_SELLERS = {
 	code: ONE_SELLER_PER_CART.code,
 };
 
-async function releaseCheckoutReservation(
-	ctx: PluginContext,
-	orderDraftId: string,
-): Promise<void> {
+async function releaseCheckoutReservation(ctx: PluginContext, orderDraftId: string): Promise<void> {
 	try {
 		await releaseLock(ctx, orderDraftId);
 	} catch {
@@ -276,9 +274,8 @@ async function finalizeCheckoutCart(
 	// From the vendor records, never from the amounts stored on the cart.
 	next = await refreshVendorShipping(ctx, next);
 	next = await requoteShipping(ctx, next);
-	const renewalPolicy = cart.inclusiveTax && policy.inclusiveTax
-		? { ...policy, inclusiveTax: undefined }
-		: policy;
+	const renewalPolicy =
+		cart.inclusiveTax && policy.inclusiveTax ? { ...policy, inclusiveTax: undefined } : policy;
 	return recalculate(next, renewalPolicy);
 }
 
@@ -455,105 +452,105 @@ export const checkoutRoutes = {
 			let reserved = false;
 
 			try {
-			// Stock soft-lock.
-			if (stockEntries.length > 0) {
-				await createLock(
-					ctx,
-					newLock(orderDraftId, sessionId, stockEntries, { ttlMs: LOCK_TTL_MS }),
-				);
-				reserved = true;
-			}
+				// Stock soft-lock.
+				if (stockEntries.length > 0) {
+					await createLock(
+						ctx,
+						newLock(orderDraftId, sessionId, stockEntries, { ttlMs: LOCK_TTL_MS }),
+					);
+					reserved = true;
+				}
 
-			// Vendor split (Connect). When enabled and cart has vendor items,
-			// route the PI to the connected account with an application fee.
-			// For v1.0 we only support single-vendor carts when Connect is on;
-			// mixed platform+vendor or multi-vendor carts return 501 and the
-			// merchant is directed to enable/disable Connect or split orders.
-			let transferData: { destination: string; amount?: number } | undefined;
-			let applicationFeeAmount: number | undefined;
-			let sellerSplits: SellerSplit[] | undefined;
+				// Vendor split (Connect). When enabled and cart has vendor items,
+				// route the PI to the connected account with an application fee.
+				// For v1.0 we only support single-vendor carts when Connect is on;
+				// mixed platform+vendor or multi-vendor carts return 501 and the
+				// merchant is directed to enable/disable Connect or split orders.
+				let transferData: { destination: string; amount?: number } | undefined;
+				let applicationFeeAmount: number | undefined;
+				let sellerSplits: SellerSplit[] | undefined;
 
-			if (await connectEnabled(ctx)) {
-				try {
-					const plan = await computeSplit(ctx, recalculated);
-					if (plan.mode === "single-vendor") {
-						const g = plan.vendorGroups[0];
-						if (!g) {
-							return new Response(JSON.stringify({ error: "Split plan missing vendor group" }), {
-								status: 500,
-								headers: { "Content-Type": "application/json" },
-							});
+				if (await connectEnabled(ctx)) {
+					try {
+						const plan = await computeSplit(ctx, recalculated);
+						if (plan.mode === "single-vendor") {
+							const g = plan.vendorGroups[0];
+							if (!g) {
+								return new Response(JSON.stringify({ error: "Split plan missing vendor group" }), {
+									status: 500,
+									headers: { "Content-Type": "application/json" },
+								});
+							}
+							// No transfer amount: the vendor receives the charge less the fee.
+							transferData = { destination: g.stripeAccountId };
+							applicationFeeAmount = g.applicationFee.amount;
+							sellerSplits = plan.sellers;
+						} else if (plan.mode === "multi-vendor") {
+							return new Response(
+								JSON.stringify({
+									...SEVERAL_SELLERS,
+									vendors: plan.vendorGroups.map((g) => g.vendorId),
+								}),
+								{ status: 501, headers: { "Content-Type": "application/json" } },
+							);
 						}
-						// No transfer amount: the vendor receives the charge less the fee.
-						transferData = { destination: g.stripeAccountId };
-						applicationFeeAmount = g.applicationFee.amount;
-						sellerSplits = plan.sellers;
-					} else if (plan.mode === "multi-vendor") {
+					} catch (err) {
 						return new Response(
 							JSON.stringify({
-								...SEVERAL_SELLERS,
-								vendors: plan.vendorGroups.map((g) => g.vendorId),
+								error: err instanceof Error ? err.message : "Vendor split computation failed",
 							}),
-							{ status: 501, headers: { "Content-Type": "application/json" } },
+							{ status: 409, headers: { "Content-Type": "application/json" } },
 						);
 					}
-				} catch (err) {
-					return new Response(
-						JSON.stringify({
-							error: err instanceof Error ? err.message : "Vendor split computation failed",
-						}),
-						{ status: 409, headers: { "Content-Type": "application/json" } },
-					);
 				}
-			}
 
-			// Snapshot for webhook replay.
-			await ctx.kv.set(`${DRAFT_PREFIX}${orderDraftId}`, {
-				cart: sellerSplits ? { ...recalculated, sellerSplits } : recalculated,
-				ttlMs: DRAFT_TTL_MS,
-				createdAt: new Date().toISOString(),
-			});
-			reserved = true;
+				// Snapshot for webhook replay.
+				await ctx.kv.set(`${DRAFT_PREFIX}${orderDraftId}`, {
+					cart: sellerSplits ? { ...recalculated, sellerSplits } : recalculated,
+					ttlMs: DRAFT_TTL_MS,
+					createdAt: new Date().toISOString(),
+				});
+				reserved = true;
 
-			const pi = await createPaymentIntent(
-				ctx,
-				{
-					amount: recalculated.total.amount,
-					currency: recalculated.currency.toLowerCase(),
-					receiptEmail: recalculated.customerEmail,
-					description: `Order draft ${orderDraftId}`,
-					metadata: {
-						orderDraftId,
-						sessionId,
-						siteUrl: ctx.site.url,
+				const pi = await createPaymentIntent(
+					ctx,
+					{
+						amount: recalculated.total.amount,
+						currency: recalculated.currency.toLowerCase(),
+						receiptEmail: recalculated.customerEmail,
+						description: `Order draft ${orderDraftId}`,
+						metadata: {
+							orderDraftId,
+							sessionId,
+							siteUrl: ctx.site.url,
+						},
+						automaticPaymentMethods: { enabled: true },
+						...(transferData ? { transferData } : {}),
+						...(applicationFeeAmount !== undefined ? { applicationFeeAmount } : {}),
 					},
-					automaticPaymentMethods: { enabled: true },
-					...(transferData ? { transferData } : {}),
-					...(applicationFeeAmount !== undefined ? { applicationFeeAmount } : {}),
-				},
-				client,
-				`pi:${orderDraftId}`,
-			);
+					client,
+					`pi:${orderDraftId}`,
+				);
 
-			reserved = false;
-			// Return a raw Response to match the wire shape of every other
-			// storefront route (cart/*, orders/*, etc.). Returning a plain
-			// object would trigger emdash's default `apiSuccess(data)`
-			// envelope, which wraps the payload as `{ data: { ... } }` —
-			// CheckoutFormIsland expects the unwrapped object and reads
-			// `body.clientSecret` directly. Without this the payment step
-			// renders <Elements> with an undefined clientSecret and Stripe
-			// fails to mount the PaymentElement, so step 2 looks empty.
-			return new Response(
-				JSON.stringify({
-					clientSecret: pi.client_secret,
-					paymentIntentId: pi.id,
-					orderDraftId,
-					total: recalculated.total,
-					currency: recalculated.currency,
-				}),
-				{ status: 200, headers: { "Content-Type": "application/json" } },
-			);
+				reserved = false;
+				// Return a raw Response to match the wire shape of every other
+				// storefront route (cart/*, orders/*, etc.). Returning a plain
+				// object would trigger emdash's default `apiSuccess(data)`
+				// envelope, which wraps the payload as `{ data: { ... } }` —
+				// CheckoutFormIsland expects the unwrapped object and reads
+				// `body.clientSecret` directly. Without this the payment step
+				// renders <Elements> with an undefined clientSecret and Stripe
+				// fails to mount the PaymentElement, so step 2 looks empty.
+				return new Response(
+					JSON.stringify({
+						clientSecret: pi.client_secret,
+						paymentIntentId: pi.id,
+						orderDraftId,
+						total: recalculated.total,
+						currency: recalculated.currency,
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
 			} finally {
 				if (reserved) await releaseCheckoutReservation(ctx, orderDraftId);
 			}
@@ -722,11 +719,10 @@ export const checkoutRoutes = {
 					{ status: 409, headers: { "Content-Type": "application/json" } },
 				);
 			}
+			// shortcut: a free cart still needs a configured provider to reach this point; move the provider checks below it if free-only stores appear.
 			if (recalculated.total.amount <= 0) {
-				return new Response(JSON.stringify({ error: "Order total must be positive" }), {
-					status: 400,
-					headers: { "Content-Type": "application/json" },
-				});
+				await save(ctx, recalculated);
+				return placeFreeOrder(ctx, recalculated, routeCtx.request, getPublicSiteUrl(ctx));
 			}
 			if (!provider.supportsCurrency(recalculated.currency)) {
 				return new Response(
@@ -758,445 +754,472 @@ export const checkoutRoutes = {
 			let reserved = false;
 
 			try {
-			if (stockEntries.length > 0) {
-				await createLock(
-					ctx,
-					newLock(orderDraftId, sessionId, stockEntries, { ttlMs: LOCK_TTL_MS }),
-				);
-				reserved = true;
-			}
-
-			await ctx.kv.set(`${DRAFT_PREFIX}${orderDraftId}`, {
-				cart: recalculated,
-				ttlMs: DRAFT_TTL_MS,
-				createdAt: new Date().toISOString(),
-				providerId: provider.id,
-			});
-			reserved = true;
-
-			// Decide session mode. Stripe Checkout requires a session to
-			// be entirely one-off (`payment`) or entirely recurring
-			// (`subscription`) — a mixed cart needs the Invoice/Checkout
-			// "add adjustable line items" feature which we don't ship in
-			// v1.0. Gate mixed carts with a 409 and ask the customer to
-			// split.
-			const subscriptionLines = recalculated.items.filter((l) => !!l.subscriptionConfig);
-			const oneTimeLines = recalculated.items.filter((l) => !l.subscriptionConfig);
-			const isSubscriptionCart = subscriptionLines.length > 0 && oneTimeLines.length === 0;
-			if (subscriptionLines.length > 0 && oneTimeLines.length > 0) {
-				return new Response(
-					JSON.stringify({
-						error:
-							"Subscription and one-time items can't be purchased together. Place them as separate orders.",
-					}),
-					{ status: 409, headers: { "Content-Type": "application/json" } },
-				);
-			}
-			let transferDataPreview: { destination: string; amount?: number } | undefined;
-			let applicationFeePreview: number | undefined;
-			const hasVendorItems = recalculated.items.some((item) => item.vendorId);
-			// Recurring vendor splits are not implemented for any provider:
-			// Stripe's subscription path does not send transfer_data, and
-			// Flutterwave's Payment Plans do not guarantee subaccount payouts on
-			// renewal. Refuse rather than underpay the vendor.
-			if (isSubscriptionCart && hasVendorItems) {
-				return new Response(
-					JSON.stringify({
-						error:
-							"Subscription carts with vendor-owned items are not supported yet. Split the subscription from the vendor items.",
-						code: "subscription_vendor_items",
-					}),
-					{ status: 409, headers: { "Content-Type": "application/json" } },
-				);
-			}
-			if (provider.id === "stripe" && (await connectEnabled(ctx))) {
-				try {
-					const plan = await computeSplit(ctx, recalculated);
-					if (plan.mode === "single-vendor") {
-						const g = plan.vendorGroups[0];
-						if (g) {
-							transferDataPreview = { destination: g.stripeAccountId };
-							applicationFeePreview = g.applicationFee.amount;
-						}
-					}
-				} catch {
-					// Split errors are returned later on the Connect path; capability
-					// check only needs to know whether Connect was requested.
-				}
-			}
-			const unsupported = unsupportedHostedCheckoutFeatures(provider, {
-				coupons: recalculated.discountTotal.amount > 0 && !isSubscriptionCart,
-				connect: Boolean(transferDataPreview) || applicationFeePreview !== undefined,
-				subscriptions: isSubscriptionCart,
-				splits: provider.id !== "stripe" && hasVendorItems,
-			});
-			if (unsupported.length > 0) {
-				return new Response(
-					JSON.stringify({
-						error: `Payment provider "${provider.id}" does not support: ${unsupported.join(", ")}. Remove those cart features or use a provider that declares them.`,
-						unsupported,
-					}),
-					{ status: 409, headers: { "Content-Type": "application/json" } },
-				);
-			}
-
-			// Non-Stripe split: core computes exact per-vendor minor amounts
-			// from trusted cart prices and the vendor's payout account. The
-			// provider only routes them.
-			let allocations: PaymentProviderSplitAllocation[] | undefined;
-			let platformRemainderMinor: number | undefined;
-			let sellerSplits: SellerSplit[] | undefined;
-			if (provider.id !== "stripe" && hasVendorItems) {
-				try {
-					const plan = await computeProviderSplit(ctx, recalculated, provider.id);
-					allocations = plan.allocations;
-					platformRemainderMinor = plan.platformRemainderMinor;
-					sellerSplits = plan.sellers;
-				} catch (err) {
-					return new Response(
-						JSON.stringify({
-							error: err instanceof Error ? err.message : "Vendor split computation failed",
-						}),
-						{ status: 409, headers: { "Content-Type": "application/json" } },
+				if (stockEntries.length > 0) {
+					await createLock(
+						ctx,
+						newLock(orderDraftId, sessionId, stockEntries, { ttlMs: LOCK_TTL_MS }),
 					);
+					reserved = true;
 				}
-			}
 
-			// Tax mode "stripe_tax" means defer tax calculation to Stripe.
-			// Stripe Tax requires line items to declare tax_behavior so it
-			// knows whether the price is pre- or post-tax. We default to
-			// "exclusive" (add tax on top), which is the common online
-			// store shape.
-			const stripeTaxEnabled = policy.taxMode === "stripe_tax" && !recalculated.inclusiveTax;
-
-			// Build Checkout Session line items from the re-priced cart.
-			// Product lines use unit prices (pre-discount). Shipping is passed
-			// as `shipping_options` (the Stripe provider turns it into a
-			// recurring line item in subscription mode, where Stripe refuses
-			// `shipping_options`). Flat/table tax is appended as its own
-			// line item (stripe_tax uses automatic_tax instead). Merchant
-			// coupon discounts are applied via a one-time Stripe Coupon so
-			// the hosted total matches cart.total.
-			//
-			// A subscription's lines describe what every renewal charges
-			// (`renewal`: the cart without its coupons), so tax and shipping
-			// recur with the product. The coupon then takes the first
-			// payment down to the cart total.
-			const renewal = isSubscriptionCart
-				? await renewalCartFor(ctx, recalculated, policy)
-				: undefined;
-			const renewalInterval = subscriptionLines[0]?.subscriptionConfig
-				? {
-						interval: subscriptionLines[0].subscriptionConfig.interval,
-						intervalCount: subscriptionLines[0].subscriptionConfig.intervalCount,
-					}
-				: undefined;
-			const linesSource = renewal ?? recalculated;
-			const lineItems: CheckoutLineItem[] = recalculated.items.map((line) => ({
-				amount: line.unitPrice.amount,
-				currency: line.unitPrice.currency.toLowerCase(),
-				name: line.title,
-				quantity: line.quantity,
-				metadata: {
-					productId: line.productId,
-					...(line.variantId ? { variantId: line.variantId } : {}),
-				},
-				...(line.subscriptionConfig
-					? {
-							recurring: {
-								interval: line.subscriptionConfig.interval,
-								intervalCount: line.subscriptionConfig.intervalCount,
-							},
-						}
-					: {}),
-				...(stripeTaxEnabled ? { taxBehavior: "exclusive" as const } : {}),
-			}));
-
-			if (!stripeTaxEnabled && !linesSource.inclusiveTax && linesSource.taxTotal.amount > 0) {
-				const taxLabel =
-					linesSource.taxLines
-						.map((l) => l.label)
-						.filter(Boolean)
-						.join(", ") || "Tax";
-				lineItems.push({
-					amount: linesSource.taxTotal.amount,
-					currency: recalculated.currency.toLowerCase(),
-					name: taxLabel,
-					quantity: 1,
-					metadata: { kind: "tax" },
-					...(renewal && renewalInterval ? { recurring: renewalInterval } : {}),
+				await ctx.kv.set(`${DRAFT_PREFIX}${orderDraftId}`, {
+					cart: recalculated,
+					ttlMs: DRAFT_TTL_MS,
+					createdAt: new Date().toISOString(),
+					providerId: provider.id,
 				});
-			}
+				reserved = true;
 
-			// A provider is given one shipping amount to charge. With vendors'
-			// fees in the cart that is the whole shipping total, under a plain
-			// label; the cart and the order keep the per-seller amounts.
-			const shippingOptions: CheckoutShippingOption[] = linesSource.vendorShipping?.length
-				? [
-						{
-							displayName: "Shipping",
-							amount: linesSource.shippingTotal.amount,
-							currency: linesSource.shippingTotal.currency.toLowerCase(),
-							...(linesSource.shippingMethod
-								? { metadata: { shippingMethodId: linesSource.shippingMethod.id } }
-								: {}),
-						},
-					]
-				: linesSource.shippingMethod
-					? [
-							{
-								displayName: linesSource.shippingMethod.label,
-								amount: linesSource.shippingMethod.amount.amount,
-								currency: linesSource.shippingMethod.amount.currency.toLowerCase(),
-								metadata: { shippingMethodId: linesSource.shippingMethod.id },
-							},
-						]
-					: [];
-
-			// Use getPublicSiteUrl() to ensure we never use localhost or stale
-			// database options (emdash:site_url) for Stripe redirect URLs.
-			// Production deployments must set SITE_URL environment variable.
-			const siteUrl = getPublicSiteUrl(ctx);
-
-			// Pass `{CHECKOUT_SESSION_ID}` literally — Stripe substitutes
-			// it server-side on redirect.
-			const successUrl = `${siteUrl}/thank-you/${encodeURIComponent(orderDraftId)}?session_id={CHECKOUT_SESSION_ID}`;
-			const cancelUrl = `${siteUrl}/checkout?canceled=1`;
-
-			// Vendor split (Connect). Reuses the single-vendor path from
-			// create-intent. Multi-vendor carts are rejected the same way.
-			let transferData: { destination: string; amount?: number } | undefined;
-			let applicationFeeAmount: number | undefined;
-			if (provider.id === "stripe" && (await connectEnabled(ctx))) {
-				try {
-					const plan = await computeSplit(ctx, recalculated);
-					if (plan.mode === "single-vendor") {
-						const g = plan.vendorGroups[0];
-						if (!g) {
-							return new Response(JSON.stringify({ error: "Split plan missing vendor group" }), {
-								status: 500,
-								headers: { "Content-Type": "application/json" },
-							});
-						}
-						// No transfer amount: the vendor receives the charge less the fee.
-						transferData = { destination: g.stripeAccountId };
-						applicationFeeAmount = g.applicationFee.amount;
-						sellerSplits = plan.sellers;
-					} else if (plan.mode === "multi-vendor") {
-						return new Response(
-							JSON.stringify({
-								...SEVERAL_SELLERS,
-								vendors: plan.vendorGroups.map((g) => g.vendorId),
-							}),
-							{ status: 501, headers: { "Content-Type": "application/json" } },
-						);
-					}
-				} catch (err) {
-					return new Response(
-						JSON.stringify({
-							error: err instanceof Error ? err.message : "Vendor split failed",
-						}),
-						{ status: 409, headers: { "Content-Type": "application/json" } },
-					);
-				}
-			}
-
-			const metadata: Record<string, string> = {
-				orderDraftId,
-				sessionId,
-				siteUrl: ctx.site.url,
-				checkoutMode: "hosted",
-				kind: isSubscriptionCart ? "subscription" : "payment",
-			};
-
-			// Subscriptions need a single trial window across the whole
-			// cart (Checkout doesn't allow per-line trials for
-			// price_data). We use the longest trial declared by any sub
-			// item — most carts have one line anyway.
-			const subscriptionTrialPeriodDays = isSubscriptionCart
-				? subscriptionLines
-						.map((l) => l.subscriptionConfig?.trialDays ?? 0)
-						.reduce((max, v) => (v > max ? v : max), 0)
-				: 0;
-
-			// Rough product id hint so webhooks can correlate the
-			// created Subscription row back to our content entry without
-			// parsing line items. When multiple sub lines exist (not
-			// common in v1 but possible), the first is stored; finer
-			// mapping is still available via line_items expand.
-			const subscriptionMetadata = isSubscriptionCart
-				? {
-						orderDraftId,
-						sessionId,
-						dashcommerceProductId: subscriptionLines[0]?.productId ?? "",
-						...(subscriptionLines[0]?.variantId
-							? { dashcommerceVariantId: subscriptionLines[0].variantId }
-							: {}),
-					}
-				: undefined;
-
-			// A subscription's lines add up to the renewal amount, so its
-			// first-payment coupon is whatever takes that down to the cart
-			// total: the cart discount plus the tax and shipping it saved.
-			// Trials are left as they were (no coupon).
-			let couponAmountOff = 0;
-			let couponName = recalculated.coupons.map((c) => c.code).join("+") || "Cart discount";
-			if (!isSubscriptionCart) {
-				couponAmountOff = recalculated.discountTotal.amount;
-			} else if (renewal && subscriptionTrialPeriodDays === 0) {
-				couponAmountOff = renewal.total.amount - recalculated.total.amount;
-				couponName =
-					renewal.taxTotal.amount > recalculated.taxTotal.amount
-						? "First payment discount (incl. tax)"
-						: "First payment discount";
-				if (couponAmountOff < 0) {
-					ctx.log.warn("Subscription renewal is less than the first payment", {
-						orderDraftId,
-						renewal: renewal.total.amount,
-						total: recalculated.total.amount,
-					});
-					couponAmountOff = 0;
-				}
-			}
-
-			let stripeDiscountCouponId: string | undefined;
-			if (provider.id === "stripe" && couponAmountOff > 0) {
-				const stripeCoupon = await createOneTimeCoupon(
-					ctx,
-					{
-						amountOff: couponAmountOff,
-						currency: recalculated.currency,
-						name: couponName,
-					},
-					client,
-					`coupon:${orderDraftId}`,
-				);
-				stripeDiscountCouponId = stripeCoupon.id;
-			}
-
-			const initCheckout: InitCheckoutInput = {
-				orderDraftId,
-				amount: recalculated.total.amount,
-				...(renewal ? { renewalAmount: renewal.total.amount } : {}),
-				currency: recalculated.currency,
-				customer: {
-					email: recalculated.customerEmail ?? "",
-				},
-				lineItems: lineItems.map((li) => ({
-					name: li.name,
-					amount: li.amount,
-					currency: li.currency,
-					quantity: li.quantity,
-					...(li.metadata ? { metadata: li.metadata } : {}),
-					...(li.recurring ? { recurring: li.recurring } : {}),
-					...(li.taxBehavior ? { taxBehavior: li.taxBehavior } : {}),
-				})),
-				successUrl,
-				cancelUrl,
-				mode: isSubscriptionCart ? "subscription" : "payment",
-				billingAddressCollection: "auto",
-				allowPromotionCodes: false,
-				clientReferenceId: orderDraftId,
-				metadata,
-				...(allocations ? { allocations } : {}),
-				...(platformRemainderMinor !== undefined ? { platformRemainderMinor } : {}),
-				...(hasPhysical && recalculated.shippingAddress
-					? {
-							shippingAddressCollection: {
-								allowedCountries: [recalculated.shippingAddress.country],
-							},
-						}
-					: {}),
-				...(shippingOptions.length > 0
-					? {
-							shippingOptions: shippingOptions.map((s) => ({
-								id: s.metadata?.shippingMethodId,
-								label: s.displayName,
-								amount: s.amount,
-								currency: s.currency,
-								...(s.metadata ? { metadata: s.metadata } : {}),
-							})),
-						}
-					: {}),
-				...(stripeTaxEnabled ? { automaticTax: true } : {}),
-				...(subscriptionMetadata ? { subscriptionMetadata } : {}),
-				...(subscriptionTrialPeriodDays > 0 ? { subscriptionTrialPeriodDays } : {}),
-				...(stripeDiscountCouponId ? { discounts: [{ coupon: stripeDiscountCouponId }] } : {}),
-				...(!isSubscriptionCart
-					? {
-							paymentIntentMetadata: {
-								orderDraftId,
-								sessionId,
-								checkoutMode: "hosted",
-							},
-							...(recalculated.customerEmail
-								? { paymentIntentReceiptEmail: recalculated.customerEmail }
-								: {}),
-							...(transferData ? { transferData } : {}),
-							...(applicationFeeAmount !== undefined ? { applicationFeeAmount } : {}),
-						}
-					: {}),
-			};
-
-			let checkoutResult: Awaited<ReturnType<typeof provider.initCheckout>>;
-			try {
-				checkoutResult = await provider.initCheckout(
-					ctx,
-					{ ...initCheckout, checkoutStyle: onPage ? "on_page" : "hosted" },
-					creds,
-				);
-			} catch (err) {
-				if (isSplitNotPossibleError(err)) {
-					ctx.log.warn("Payment provider could not send the vendor split", {
-						providerId: provider.id,
-						reason: err instanceof Error ? err.message : String(err),
-					});
+				// Decide session mode. Stripe Checkout requires a session to
+				// be entirely one-off (`payment`) or entirely recurring
+				// (`subscription`) — a mixed cart needs the Invoice/Checkout
+				// "add adjustable line items" feature which we don't ship in
+				// v1.0. Gate mixed carts with a 409 and ask the customer to
+				// split.
+				const subscriptionLines = recalculated.items.filter((l) => !!l.subscriptionConfig);
+				const oneTimeLines = recalculated.items.filter((l) => !l.subscriptionConfig);
+				const isSubscriptionCart = subscriptionLines.length > 0 && oneTimeLines.length === 0;
+				if (subscriptionLines.length > 0 && oneTimeLines.length > 0) {
 					return new Response(
 						JSON.stringify({
 							error:
-								"This order can't be paid in one checkout right now. Try buying the items separately, or contact the shop.",
-							code: "split_not_possible",
+								"Subscription and one-time items can't be purchased together. Place them as separate orders.",
 						}),
 						{ status: 409, headers: { "Content-Type": "application/json" } },
 					);
 				}
-				if (!isCurrencyNotSupportedError(err)) throw err;
-				ctx.log.warn("Payment provider refused the cart's currency", {
-					providerId: provider.id,
-					currency: err.currency,
-				});
-				return new Response(
-					JSON.stringify({
-						error: `This shop can't take payments in ${err.currency} right now. Choose another currency, or contact the shop.`,
-						code: "currency_not_supported",
-						currency: err.currency,
-					}),
-					{ status: 400, headers: { "Content-Type": "application/json" } },
-				);
-			}
-			const snapshot: CheckoutDraftSnapshot = {
-				cart: sellerSplits ? { ...recalculated, sellerSplits } : recalculated,
-				ttlMs: DRAFT_TTL_MS,
-				createdAt: new Date().toISOString(),
-				providerId: provider.id,
-				checkoutReference: checkoutResult.checkoutReference,
-				providerSplitRequested: Boolean(allocations?.length),
-			};
-			if (onPage) {
-				if (checkoutResult.kind !== "on_page") {
+				let transferDataPreview: { destination: string; amount?: number } | undefined;
+				let applicationFeePreview: number | undefined;
+				const hasVendorItems = recalculated.items.some((item) => item.vendorId);
+				// Recurring vendor splits are not implemented for any provider:
+				// Stripe's subscription path does not send transfer_data, and
+				// Flutterwave's Payment Plans do not guarantee subaccount payouts on
+				// renewal. Refuse rather than underpay the vendor.
+				if (isSubscriptionCart && hasVendorItems) {
 					return new Response(
-						JSON.stringify({ error: `${provider.label} did not return on-page checkout data` }),
+						JSON.stringify({
+							error:
+								"Subscription carts with vendor-owned items are not supported yet. Split the subscription from the vendor items.",
+							code: "subscription_vendor_items",
+						}),
+						{ status: 409, headers: { "Content-Type": "application/json" } },
+					);
+				}
+				if (provider.id === "stripe" && (await connectEnabled(ctx))) {
+					try {
+						const plan = await computeSplit(ctx, recalculated);
+						if (plan.mode === "single-vendor") {
+							const g = plan.vendorGroups[0];
+							if (g) {
+								transferDataPreview = { destination: g.stripeAccountId };
+								applicationFeePreview = g.applicationFee.amount;
+							}
+						}
+					} catch {
+						// Split errors are returned later on the Connect path; capability
+						// check only needs to know whether Connect was requested.
+					}
+				}
+				const unsupported = unsupportedHostedCheckoutFeatures(provider, {
+					coupons: recalculated.discountTotal.amount > 0 && !isSubscriptionCart,
+					connect: Boolean(transferDataPreview) || applicationFeePreview !== undefined,
+					subscriptions: isSubscriptionCart,
+					splits: provider.id !== "stripe" && hasVendorItems,
+				});
+				if (unsupported.length > 0) {
+					return new Response(
+						JSON.stringify({
+							error: `Payment provider "${provider.id}" does not support: ${unsupported.join(", ")}. Remove those cart features or use a provider that declares them.`,
+							unsupported,
+						}),
+						{ status: 409, headers: { "Content-Type": "application/json" } },
+					);
+				}
+
+				// Non-Stripe split: core computes exact per-vendor minor amounts
+				// from trusted cart prices and the vendor's payout account. The
+				// provider only routes them.
+				let allocations: PaymentProviderSplitAllocation[] | undefined;
+				let platformRemainderMinor: number | undefined;
+				let sellerSplits: SellerSplit[] | undefined;
+				if (provider.id !== "stripe" && hasVendorItems) {
+					try {
+						const plan = await computeProviderSplit(ctx, recalculated, provider.id);
+						allocations = plan.allocations;
+						platformRemainderMinor = plan.platformRemainderMinor;
+						sellerSplits = plan.sellers;
+					} catch (err) {
+						return new Response(
+							JSON.stringify({
+								error: err instanceof Error ? err.message : "Vendor split computation failed",
+							}),
+							{ status: 409, headers: { "Content-Type": "application/json" } },
+						);
+					}
+				}
+
+				// Tax mode "stripe_tax" means defer tax calculation to Stripe.
+				// Stripe Tax requires line items to declare tax_behavior so it
+				// knows whether the price is pre- or post-tax. We default to
+				// "exclusive" (add tax on top), which is the common online
+				// store shape.
+				const stripeTaxEnabled = policy.taxMode === "stripe_tax" && !recalculated.inclusiveTax;
+
+				// Build Checkout Session line items from the re-priced cart.
+				// Product lines use unit prices (pre-discount). Shipping is passed
+				// as `shipping_options` (the Stripe provider turns it into a
+				// recurring line item in subscription mode, where Stripe refuses
+				// `shipping_options`). Flat/table tax is appended as its own
+				// line item (stripe_tax uses automatic_tax instead). Merchant
+				// coupon discounts are applied via a one-time Stripe Coupon so
+				// the hosted total matches cart.total.
+				//
+				// A subscription's lines describe what every renewal charges
+				// (`renewal`: the cart without its coupons), so tax and shipping
+				// recur with the product. The coupon then takes the first
+				// payment down to the cart total.
+				const renewal = isSubscriptionCart
+					? await renewalCartFor(ctx, recalculated, policy)
+					: undefined;
+				const renewalInterval = subscriptionLines[0]?.subscriptionConfig
+					? {
+							interval: subscriptionLines[0].subscriptionConfig.interval,
+							intervalCount: subscriptionLines[0].subscriptionConfig.intervalCount,
+						}
+					: undefined;
+				const linesSource = renewal ?? recalculated;
+				const lineItems: CheckoutLineItem[] = recalculated.items.map((line) => ({
+					amount: line.unitPrice.amount,
+					currency: line.unitPrice.currency.toLowerCase(),
+					name: line.title,
+					quantity: line.quantity,
+					metadata: {
+						productId: line.productId,
+						...(line.variantId ? { variantId: line.variantId } : {}),
+					},
+					...(line.subscriptionConfig
+						? {
+								recurring: {
+									interval: line.subscriptionConfig.interval,
+									intervalCount: line.subscriptionConfig.intervalCount,
+								},
+							}
+						: {}),
+					...(stripeTaxEnabled ? { taxBehavior: "exclusive" as const } : {}),
+				}));
+
+				if (!stripeTaxEnabled && !linesSource.inclusiveTax && linesSource.taxTotal.amount > 0) {
+					const taxLabel =
+						linesSource.taxLines
+							.map((l) => l.label)
+							.filter(Boolean)
+							.join(", ") || "Tax";
+					lineItems.push({
+						amount: linesSource.taxTotal.amount,
+						currency: recalculated.currency.toLowerCase(),
+						name: taxLabel,
+						quantity: 1,
+						metadata: { kind: "tax" },
+						...(renewal && renewalInterval ? { recurring: renewalInterval } : {}),
+					});
+				}
+
+				// A provider is given one shipping amount to charge. With vendors'
+				// fees in the cart that is the whole shipping total, under a plain
+				// label; the cart and the order keep the per-seller amounts.
+				const shippingOptions: CheckoutShippingOption[] = linesSource.vendorShipping?.length
+					? [
+							{
+								displayName: "Shipping",
+								amount: linesSource.shippingTotal.amount,
+								currency: linesSource.shippingTotal.currency.toLowerCase(),
+								...(linesSource.shippingMethod
+									? { metadata: { shippingMethodId: linesSource.shippingMethod.id } }
+									: {}),
+							},
+						]
+					: linesSource.shippingMethod
+						? [
+								{
+									displayName: linesSource.shippingMethod.label,
+									amount: linesSource.shippingMethod.amount.amount,
+									currency: linesSource.shippingMethod.amount.currency.toLowerCase(),
+									metadata: { shippingMethodId: linesSource.shippingMethod.id },
+								},
+							]
+						: [];
+
+				// Use getPublicSiteUrl() to ensure we never use localhost or stale
+				// database options (emdash:site_url) for Stripe redirect URLs.
+				// Production deployments must set SITE_URL environment variable.
+				const siteUrl = getPublicSiteUrl(ctx);
+
+				// Pass `{CHECKOUT_SESSION_ID}` literally — Stripe substitutes
+				// it server-side on redirect.
+				const successUrl = `${siteUrl}/thank-you/${encodeURIComponent(orderDraftId)}?session_id={CHECKOUT_SESSION_ID}`;
+				const cancelUrl = `${siteUrl}/checkout?canceled=1`;
+
+				// Vendor split (Connect). Reuses the single-vendor path from
+				// create-intent. Multi-vendor carts are rejected the same way.
+				let transferData: { destination: string; amount?: number } | undefined;
+				let applicationFeeAmount: number | undefined;
+				if (provider.id === "stripe" && (await connectEnabled(ctx))) {
+					try {
+						const plan = await computeSplit(ctx, recalculated);
+						if (plan.mode === "single-vendor") {
+							const g = plan.vendorGroups[0];
+							if (!g) {
+								return new Response(JSON.stringify({ error: "Split plan missing vendor group" }), {
+									status: 500,
+									headers: { "Content-Type": "application/json" },
+								});
+							}
+							// No transfer amount: the vendor receives the charge less the fee.
+							transferData = { destination: g.stripeAccountId };
+							applicationFeeAmount = g.applicationFee.amount;
+							sellerSplits = plan.sellers;
+						} else if (plan.mode === "multi-vendor") {
+							return new Response(
+								JSON.stringify({
+									...SEVERAL_SELLERS,
+									vendors: plan.vendorGroups.map((g) => g.vendorId),
+								}),
+								{ status: 501, headers: { "Content-Type": "application/json" } },
+							);
+						}
+					} catch (err) {
+						return new Response(
+							JSON.stringify({
+								error: err instanceof Error ? err.message : "Vendor split failed",
+							}),
+							{ status: 409, headers: { "Content-Type": "application/json" } },
+						);
+					}
+				}
+
+				const metadata: Record<string, string> = {
+					orderDraftId,
+					sessionId,
+					siteUrl: ctx.site.url,
+					checkoutMode: "hosted",
+					kind: isSubscriptionCart ? "subscription" : "payment",
+				};
+
+				// Subscriptions need a single trial window across the whole
+				// cart (Checkout doesn't allow per-line trials for
+				// price_data). We use the longest trial declared by any sub
+				// item — most carts have one line anyway.
+				const subscriptionTrialPeriodDays = isSubscriptionCart
+					? subscriptionLines
+							.map((l) => l.subscriptionConfig?.trialDays ?? 0)
+							.reduce((max, v) => (v > max ? v : max), 0)
+					: 0;
+
+				// Rough product id hint so webhooks can correlate the
+				// created Subscription row back to our content entry without
+				// parsing line items. When multiple sub lines exist (not
+				// common in v1 but possible), the first is stored; finer
+				// mapping is still available via line_items expand.
+				const subscriptionMetadata = isSubscriptionCart
+					? {
+							orderDraftId,
+							sessionId,
+							dashcommerceProductId: subscriptionLines[0]?.productId ?? "",
+							...(subscriptionLines[0]?.variantId
+								? { dashcommerceVariantId: subscriptionLines[0].variantId }
+								: {}),
+						}
+					: undefined;
+
+				// A subscription's lines add up to the renewal amount, so its
+				// first-payment coupon is whatever takes that down to the cart
+				// total: the cart discount plus the tax and shipping it saved.
+				// Trials are left as they were (no coupon).
+				let couponAmountOff = 0;
+				let couponName = recalculated.coupons.map((c) => c.code).join("+") || "Cart discount";
+				if (!isSubscriptionCart) {
+					couponAmountOff = recalculated.discountTotal.amount;
+				} else if (renewal && subscriptionTrialPeriodDays === 0) {
+					couponAmountOff = renewal.total.amount - recalculated.total.amount;
+					couponName =
+						renewal.taxTotal.amount > recalculated.taxTotal.amount
+							? "First payment discount (incl. tax)"
+							: "First payment discount";
+					if (couponAmountOff < 0) {
+						ctx.log.warn("Subscription renewal is less than the first payment", {
+							orderDraftId,
+							renewal: renewal.total.amount,
+							total: recalculated.total.amount,
+						});
+						couponAmountOff = 0;
+					}
+				}
+
+				let stripeDiscountCouponId: string | undefined;
+				if (provider.id === "stripe" && couponAmountOff > 0) {
+					const stripeCoupon = await createOneTimeCoupon(
+						ctx,
+						{
+							amountOff: couponAmountOff,
+							currency: recalculated.currency,
+							name: couponName,
+						},
+						client,
+						`coupon:${orderDraftId}`,
+					);
+					stripeDiscountCouponId = stripeCoupon.id;
+				}
+
+				const initCheckout: InitCheckoutInput = {
+					orderDraftId,
+					amount: recalculated.total.amount,
+					...(renewal ? { renewalAmount: renewal.total.amount } : {}),
+					currency: recalculated.currency,
+					customer: {
+						email: recalculated.customerEmail ?? "",
+					},
+					lineItems: lineItems.map((li) => ({
+						name: li.name,
+						amount: li.amount,
+						currency: li.currency,
+						quantity: li.quantity,
+						...(li.metadata ? { metadata: li.metadata } : {}),
+						...(li.recurring ? { recurring: li.recurring } : {}),
+						...(li.taxBehavior ? { taxBehavior: li.taxBehavior } : {}),
+					})),
+					successUrl,
+					cancelUrl,
+					mode: isSubscriptionCart ? "subscription" : "payment",
+					billingAddressCollection: "auto",
+					allowPromotionCodes: false,
+					clientReferenceId: orderDraftId,
+					metadata,
+					...(allocations ? { allocations } : {}),
+					...(platformRemainderMinor !== undefined ? { platformRemainderMinor } : {}),
+					...(hasPhysical && recalculated.shippingAddress
+						? {
+								shippingAddressCollection: {
+									allowedCountries: [recalculated.shippingAddress.country],
+								},
+							}
+						: {}),
+					...(shippingOptions.length > 0
+						? {
+								shippingOptions: shippingOptions.map((s) => ({
+									id: s.metadata?.shippingMethodId,
+									label: s.displayName,
+									amount: s.amount,
+									currency: s.currency,
+									...(s.metadata ? { metadata: s.metadata } : {}),
+								})),
+							}
+						: {}),
+					...(stripeTaxEnabled ? { automaticTax: true } : {}),
+					...(subscriptionMetadata ? { subscriptionMetadata } : {}),
+					...(subscriptionTrialPeriodDays > 0 ? { subscriptionTrialPeriodDays } : {}),
+					...(stripeDiscountCouponId ? { discounts: [{ coupon: stripeDiscountCouponId }] } : {}),
+					...(!isSubscriptionCart
+						? {
+								paymentIntentMetadata: {
+									orderDraftId,
+									sessionId,
+									checkoutMode: "hosted",
+								},
+								...(recalculated.customerEmail
+									? { paymentIntentReceiptEmail: recalculated.customerEmail }
+									: {}),
+								...(transferData ? { transferData } : {}),
+								...(applicationFeeAmount !== undefined ? { applicationFeeAmount } : {}),
+							}
+						: {}),
+				};
+
+				let checkoutResult: Awaited<ReturnType<typeof provider.initCheckout>>;
+				try {
+					checkoutResult = await provider.initCheckout(
+						ctx,
+						{ ...initCheckout, checkoutStyle: onPage ? "on_page" : "hosted" },
+						creds,
+					);
+				} catch (err) {
+					if (isSplitNotPossibleError(err)) {
+						ctx.log.warn("Payment provider could not send the vendor split", {
+							providerId: provider.id,
+							reason: err instanceof Error ? err.message : String(err),
+						});
+						return new Response(
+							JSON.stringify({
+								error:
+									"This order can't be paid in one checkout right now. Try buying the items separately, or contact the shop.",
+								code: "split_not_possible",
+							}),
+							{ status: 409, headers: { "Content-Type": "application/json" } },
+						);
+					}
+					if (!isCurrencyNotSupportedError(err)) throw err;
+					ctx.log.warn("Payment provider refused the cart's currency", {
+						providerId: provider.id,
+						currency: err.currency,
+					});
+					return new Response(
+						JSON.stringify({
+							error: `This shop can't take payments in ${err.currency} right now. Choose another currency, or contact the shop.`,
+							code: "currency_not_supported",
+							currency: err.currency,
+						}),
+						{ status: 400, headers: { "Content-Type": "application/json" } },
+					);
+				}
+				const snapshot: CheckoutDraftSnapshot = {
+					cart: sellerSplits ? { ...recalculated, sellerSplits } : recalculated,
+					ttlMs: DRAFT_TTL_MS,
+					createdAt: new Date().toISOString(),
+					providerId: provider.id,
+					checkoutReference: checkoutResult.checkoutReference,
+					providerSplitRequested: Boolean(allocations?.length),
+				};
+				if (onPage) {
+					if (checkoutResult.kind !== "on_page") {
+						return new Response(
+							JSON.stringify({ error: `${provider.label} did not return on-page checkout data` }),
+							{ status: 502, headers: { "Content-Type": "application/json" } },
+						);
+					}
+					await ctx.kv.set(draftKey(orderDraftId), snapshot);
+					reserved = false;
+					return new Response(
+						JSON.stringify({
+							kind: "on_page",
+							providerId: provider.id,
+							client: checkoutResult.client,
+							returnUrl: `${siteUrl}/thank-you/${encodeURIComponent(orderDraftId)}`,
+							sessionId: checkoutResult.checkoutReference,
+							orderDraftId,
+							total: recalculated.total,
+							currency: recalculated.currency,
+						}),
+						{ status: 200, headers: { "Content-Type": "application/json" } },
+					);
+				}
+				if (checkoutResult.kind !== "redirect" || !checkoutResult.redirectUrl) {
+					return new Response(
+						JSON.stringify({
+							error:
+								provider.id === "stripe"
+									? "Stripe did not return a hosted URL"
+									: `Payment provider "${provider.id}" did not return a hosted URL`,
+						}),
 						{ status: 502, headers: { "Content-Type": "application/json" } },
 					);
 				}
+
 				await ctx.kv.set(draftKey(orderDraftId), snapshot);
 				reserved = false;
+
 				return new Response(
 					JSON.stringify({
-						kind: "on_page",
-						providerId: provider.id,
-						client: checkoutResult.client,
-						returnUrl: `${siteUrl}/thank-you/${encodeURIComponent(orderDraftId)}`,
+						kind: "redirect",
+						url: checkoutResult.redirectUrl,
 						sessionId: checkoutResult.checkoutReference,
 						orderDraftId,
 						total: recalculated.total,
@@ -1204,33 +1227,6 @@ export const checkoutRoutes = {
 					}),
 					{ status: 200, headers: { "Content-Type": "application/json" } },
 				);
-			}
-			if (checkoutResult.kind !== "redirect" || !checkoutResult.redirectUrl) {
-				return new Response(
-					JSON.stringify({
-						error:
-							provider.id === "stripe"
-								? "Stripe did not return a hosted URL"
-								: `Payment provider "${provider.id}" did not return a hosted URL`,
-					}),
-					{ status: 502, headers: { "Content-Type": "application/json" } },
-				);
-			}
-
-			await ctx.kv.set(draftKey(orderDraftId), snapshot);
-			reserved = false;
-
-			return new Response(
-				JSON.stringify({
-					kind: "redirect",
-					url: checkoutResult.redirectUrl,
-					sessionId: checkoutResult.checkoutReference,
-					orderDraftId,
-					total: recalculated.total,
-					currency: recalculated.currency,
-				}),
-				{ status: 200, headers: { "Content-Type": "application/json" } },
-			);
 			} finally {
 				if (reserved) await releaseCheckoutReservation(ctx, orderDraftId);
 			}

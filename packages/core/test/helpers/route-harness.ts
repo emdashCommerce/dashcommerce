@@ -164,6 +164,22 @@ export function makeRouteContext(
 				},
 			},
 		],
+		[
+			"prod_free",
+			{
+				id: "prod_free",
+				status: "published",
+				data: {
+					title: "Free skin",
+					type: "simple",
+					prices: { KES: { amount: 0 } },
+					is_virtual: true,
+					is_downloadable: true,
+					downloadable_files: [{ name: "skin.zip", url: "https://files.example/skin.zip" }],
+					manage_stock: false,
+				},
+			},
+		],
 	]);
 
 	const logs: Array<{ level: string; msg: string; meta?: unknown }> = [];
@@ -296,4 +312,10 @@ export const ADMIN_USER = {
 	role: 50,
 	createdAt: "2026-01-01T00:00:00.000Z",
 };
-export const EDITOR_USER = { ...ADMIN_USER, id: "user_editor", email: "editor@example.com", name: "Editor", role: 40 };
+export const EDITOR_USER = {
+	...ADMIN_USER,
+	id: "user_editor",
+	email: "editor@example.com",
+	name: "Editor",
+	role: 40,
+};
