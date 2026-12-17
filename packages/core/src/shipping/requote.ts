@@ -51,6 +51,13 @@ export async function requoteShipping(
 	if (!cart.shippingAddress) {
 		return { ...cart, shippingMethod: undefined };
 	}
+	// Quoted from the lines the platform ships, so a vendor's items do not
+	// change a weight-based or free-over-threshold rate. With nothing of its
+	// own left to ship, a method chosen earlier no longer applies.
+	const items = await platformShippedItems(ctx, cart.items);
+	if (!items.some((item) => !item.isDigital)) {
+		return { ...cart, shippingMethod: undefined };
+	}
 
 	const zonesStore = (
 		ctx.storage as unknown as {
@@ -88,8 +95,5 @@ export async function requoteShipping(
 				(m.enabled === true || (m.enabled as unknown) === 1),
 		);
 
-	// Quoted from the lines the platform ships, so a vendor's items do not
-	// change a weight-based or free-over-threshold rate.
-	const items = await platformShippedItems(ctx, cart.items);
 	return { ...cart, shippingMethod: requoteShippingMethod({ ...cart, items }, methods).shippingMethod };
 }

@@ -302,6 +302,26 @@ describe("a cart of one vendor's physical items", () => {
 		]);
 	});
 
+	it("is not charged a shipping method left over from items no longer in the cart", async () => {
+		const s = store(MOCK, [vendor("v1")]);
+		platformShipsToKenya(s.getCol);
+		s.digital.add("prod_ticket:v1");
+		await s.add("prod_ticket:v1");
+		await s.shipTo("KE");
+		// As if the shopper had picked the courier for a physical item, then removed it.
+		const cart = (await s.ctx.kv.get<CartState>("cart:s1")) as CartState;
+		await s.ctx.kv.set("cart:s1", {
+			...cart,
+			shippingMethod: { id: "courier", label: "Courier", amount: { amount: 500, currency: "KES" } },
+		});
+
+		const session = await s.createSession();
+
+		expect(session.status).toBe(200);
+		expect(s.seen[0]?.amount).toBe(PRICE);
+		expect(s.seen[0]?.shippingOptions ?? []).toEqual([]);
+	});
+
 	it("cannot reach payment with a blank ship-to country, on either checkout route", async () => {
 		for (const country of ["", "  "]) {
 			resetPaymentProviders();
