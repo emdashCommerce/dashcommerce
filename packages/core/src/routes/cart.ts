@@ -39,8 +39,7 @@ import { normalizeProductFields } from "../products/normalize";
 import { resolvePrice } from "../products/pricing";
 import { isVariantOfProduct } from "../products/variant-guard";
 import { getVariant } from "../products/variants";
-import { calculateRates } from "../shipping/calculate";
-import { pickZone } from "../shipping/calculate";
+import { calculateRates, pickZone, resolveShippingRates } from "../shipping/calculate";
 import type {
 	CartLineItem,
 	CartState,
@@ -87,10 +86,7 @@ function jsonResponse(body: unknown, init: ResponseInit = {}): Response {
 }
 
 /** Attach Set-Cookie when `resolveSessionId` minted a new id (no cookie on the request). */
-function withSessionCookie(
-	setCookie: string | undefined,
-	init: ResponseInit = {},
-): ResponseInit {
+function withSessionCookie(setCookie: string | undefined, init: ResponseInit = {}): ResponseInit {
 	if (!setCookie) return init;
 	return {
 		...init,
@@ -206,9 +202,7 @@ async function loadProduct(ctx: PluginContext, idOrSlug: string) {
 		// catalogues should be passing the ULID (the UI already has it
 		// from the entry envelope).
 		const list = await content.list("products", { limit: 200 });
-		const hit = list.items.find(
-			(r) => r.slug === idOrSlug || r.id === idOrSlug,
-		);
+		const hit = list.items.find((r) => r.slug === idOrSlug || r.id === idOrSlug);
 		record = hit ?? null;
 	}
 	if (!record || record.status !== "published") return null;
@@ -310,7 +304,10 @@ export const cartRoutes = {
 				.sort(([a], [b]) => a.localeCompare(b))
 				.flatMap(([country, configured]) => {
 					const supportsRegion = (region: string) => {
-						const zone = pickZone({ country, region, city: "", line1: "", firstName: "", lastName: "", postalCode: "" }, zones);
+						const zone = pickZone(
+							{ country, region, city: "", line1: "", firstName: "", lastName: "", postalCode: "" },
+							zones,
+						);
 						return zone !== null && available.has(zone.id);
 					};
 					const anyRegion = supportsRegion("");
@@ -372,9 +369,7 @@ export const cartRoutes = {
 			// emdash stores commerce fields under their snake_case slugs.
 			// Normalize into our camelCase ProductFields shape before any
 			// downstream read.
-			const fields = normalizeProductFields(
-				product.data as Record<string, unknown>,
-			);
+			const fields = normalizeProductFields(product.data as Record<string, unknown>);
 
 			if (fields.vendorId) {
 				const vendor = await getVendor(ctx, fields.vendorId);
@@ -416,11 +411,8 @@ export const cartRoutes = {
 			});
 			if (!priced) {
 				const available = Object.keys(fields.prices ?? {});
-				const enabled =
-					(await ctx.kv.get<string[]>("settings:enabledCurrencies")) ?? [];
-				const switchable = available.filter(
-					(c) => enabled.length === 0 || enabled.includes(c),
-				);
+				const enabled = (await ctx.kv.get<string[]>("settings:enabledCurrencies")) ?? [];
+				const switchable = available.filter((c) => enabled.length === 0 || enabled.includes(c));
 				const hint =
 					switchable.length > 0
 						? `Try switching the storefront currency to ${switchable.join(", ")}.`
@@ -484,15 +476,11 @@ export const cartRoutes = {
 					title: fields.title,
 					isDigital: !requiresShipping(fields),
 					...(fields.vendorId ? { vendorId: fields.vendorId } : {}),
-					...(fields.subscriptionConfig
-						? { subscriptionConfig: fields.subscriptionConfig }
-						: {}),
+					...(fields.subscriptionConfig ? { subscriptionConfig: fields.subscriptionConfig } : {}),
 					...(fields.shippingClassSlug !== null
 						? { shippingClassSlug: fields.shippingClassSlug }
 						: {}),
-					...(weightGrams !== null && weightGrams !== undefined
-						? { weightGrams }
-						: {}),
+					...(weightGrams !== null && weightGrams !== undefined ? { weightGrams } : {}),
 					...(imageMediaId ? { imageMediaId } : {}),
 				};
 				items = [...cart.items, newItem];
@@ -534,10 +522,7 @@ export const cartRoutes = {
 				vendorShipping: undefined,
 				unshippableLineIds: undefined,
 			};
-			const saved = await save(
-				ctx,
-				recalculate(emptied, await readPricingPolicy(ctx)),
-			);
+			const saved = await save(ctx, recalculate(emptied, await readPricingPolicy(ctx)));
 			return cartResponse(saved, setCookie);
 		},
 	},
@@ -553,10 +538,7 @@ export const cartRoutes = {
 			// operator has explicitly enabled in settings.
 			const enabled = (await ctx.kv.get<string[]>("settings:enabledCurrencies")) ?? [];
 			if (enabled.length > 0 && !enabled.includes(code)) {
-				return errorResponse(
-					`Currency ${code} is not enabled for this store`,
-					400,
-				);
+				return errorResponse(`Currency ${code} is not enabled for this store`, 400);
 			}
 
 			const { sessionId, setCookie } = resolveSessionId(routeCtx.request);
@@ -644,11 +626,7 @@ export const cartRoutes = {
 			const itemsIdx = parts.lastIndexOf("items");
 			const itemIdx = parts.lastIndexOf("item");
 			const pathLineId =
-				itemIdx !== -1
-					? parts[itemIdx + 1]
-					: itemsIdx !== -1
-						? parts[itemsIdx + 1]
-						: undefined;
+				itemIdx !== -1 ? parts[itemIdx + 1] : itemsIdx !== -1 ? parts[itemsIdx + 1] : undefined;
 			const lineId = qsLineId ?? pathLineId;
 			if (!lineId) return errorResponse("lineId required", 400);
 
@@ -669,19 +647,9 @@ export const cartRoutes = {
 					if (line) {
 						const product = await loadProduct(ctx, line.productId);
 						if (product) {
-							const fields = normalizeProductFields(
-								product.data as Record<string, unknown>,
-							);
-							const variant = line.variantId
-								? await getVariant(ctx, line.variantId)
-								: null;
-							const available = await availableToSell(
-								ctx,
-								product.id,
-								fields,
-								variant,
-								product,
-							);
+							const fields = normalizeProductFields(product.data as Record<string, unknown>);
+							const variant = line.variantId ? await getVariant(ctx, line.variantId) : null;
+							const available = await availableToSell(ctx, product.id, fields, variant, product);
 							if (available !== null && qty > available) {
 								return jsonResponse(
 									{
@@ -738,7 +706,11 @@ export const cartRoutes = {
 
 			const couponsStore = (
 				ctx.storage as unknown as {
-					coupons: { query(opts: { where: Record<string, string>; limit: number }): Promise<{ items: Array<{ id: string; data: Coupon }> }> };
+					coupons: {
+						query(opts: { where: Record<string, string>; limit: number }): Promise<{
+							items: Array<{ id: string; data: Coupon }>;
+						}>;
+					};
 				}
 			).coupons;
 			const result = await couponsStore.query({
@@ -759,10 +731,7 @@ export const cartRoutes = {
 				const applied = resolveDiscount(coupon, cart, undefined, marketplace);
 				const nextCart: CartState = {
 					...cart,
-					coupons: [
-						...cart.coupons.filter((c) => c.code !== applied.code),
-						applied,
-					],
+					coupons: [...cart.coupons.filter((c) => c.code !== applied.code), applied],
 				};
 				const updated = recalculate(
 					await refreshVendorShipping(ctx, nextCart),
@@ -804,9 +773,7 @@ export const cartRoutes = {
 			const cart = await getOrCreate(ctx, sessionId, await defaultCurrency(ctx));
 			const nextCart: CartState = {
 				...cart,
-				coupons: cart.coupons.filter(
-					(c) => c.code.toUpperCase() !== code.toUpperCase(),
-				),
+				coupons: cart.coupons.filter((c) => c.code.toUpperCase() !== code.toUpperCase()),
 			};
 			const updated = recalculate(
 				await refreshVendorShipping(ctx, nextCart),
@@ -887,7 +854,8 @@ export const cartRoutes = {
 	 * match wins by `order`), then calls `calculateRates` with the
 	 * zone's methods and the lines the platform ships. `required` is false
 	 * when it ships none of them, as in a cart of vendors' items that each
-	 * carry their own fee: checkout then needs no method.
+	 * carry their own fee: checkout then needs no method. Registered live
+	 * rate providers quote the platform lines they claim.
 	 */
 	"cart/shipping-methods": {
 		public: true,
@@ -907,42 +875,39 @@ export const cartRoutes = {
 					};
 				}
 			).shipping_zones;
-		const methodsStore = (
-			ctx.storage as unknown as {
-				shipping_methods: {
-					query(opts: {
-						where?: Record<string, string | number>;
-						limit: number;
-					}): Promise<{ items: Array<{ id: string; data: ShippingMethod }> }>;
-				};
+			const methodsStore = (
+				ctx.storage as unknown as {
+					shipping_methods: {
+						query(opts: {
+							where?: Record<string, string | number>;
+							limit: number;
+						}): Promise<{ items: Array<{ id: string; data: ShippingMethod }> }>;
+					};
+				}
+			).shipping_methods;
+
+			const zones = (await zonesStore.query({ limit: 200 })).items.map((r) => ({
+				...r.data,
+				id: r.id,
+			}));
+			const items = await platformShippedItems(ctx, cart.items);
+			const required = items.some((item) => !item.isDigital);
+			const zone = pickZone(cart.shippingAddress, zones);
+			// When every physical line is a vendor's there is nothing for the
+			// platform to quote.
+			if (!zone || (!required && cart.items.some((item) => !item.isDigital))) {
+				return jsonResponse({ options: [], required }, withSessionCookie(setCookie));
 			}
-		).shipping_methods;
+			// Fetch all methods and filter in JS — EmDash's .where builds SQLite-style
+			// SQL that breaks on Postgres (syntax error near "="). This fetch+filter
+			// approach works across both databases.
+			const methods = (await methodsStore.query({ limit: 200 })).items
+				.map((r) => ({ ...r.data, id: r.id }))
+				.filter(
+					(m) => m.zoneId === zone.id && (m.enabled === true || (m.enabled as unknown) === 1),
+				);
 
-		const zones = (await zonesStore.query({ limit: 200 })).items.map((r) => ({
-			...r.data,
-			id: r.id,
-		}));
-		const items = await platformShippedItems(ctx, cart.items);
-		const required = items.some((item) => !item.isDigital);
-		const zone = pickZone(cart.shippingAddress, zones);
-		// When every physical line is a vendor's there is nothing for the
-		// platform to quote.
-		if (!zone || (!required && cart.items.some((item) => !item.isDigital))) {
-			return jsonResponse({ options: [], required }, withSessionCookie(setCookie));
-		}
-		// Fetch all methods and filter in JS — EmDash's .where builds SQLite-style
-		// SQL that breaks on Postgres (syntax error near "="). This fetch+filter
-		// approach works across both databases.
-		const methods = (await methodsStore.query({ limit: 200 })).items
-			.map((r) => ({ ...r.data, id: r.id }))
-			.filter((m) => m.zoneId === zone.id && (m.enabled === true || (m.enabled as unknown) === 1));
-
-			const options = calculateRates({
-				items,
-				currency: cart.currency,
-				methods,
-				couponsGiveFreeShipping: cart.coupons.some((c) => c.freeShipping && !c.vendorId),
-			});
+			const options = await resolveShippingRates({ ctx, cart: { ...cart, items }, methods });
 			return jsonResponse({ options, required }, withSessionCookie(setCookie));
 		},
 	},
@@ -970,36 +935,37 @@ export const cartRoutes = {
 					};
 				}
 			).shipping_zones;
-		const methodsStore = (
-			ctx.storage as unknown as {
-				shipping_methods: {
-					get(id: string): Promise<ShippingMethod | null>;
-					query(opts: {
-						where?: Record<string, string | number>;
-						limit: number;
-					}): Promise<{ items: Array<{ id: string; data: ShippingMethod }> }>;
-				};
+			const methodsStore = (
+				ctx.storage as unknown as {
+					shipping_methods: {
+						get(id: string): Promise<ShippingMethod | null>;
+						query(opts: {
+							where?: Record<string, string | number>;
+							limit: number;
+						}): Promise<{ items: Array<{ id: string; data: ShippingMethod }> }>;
+					};
+				}
+			).shipping_methods;
+			const zones = (await zonesStore.query({ limit: 200 })).items.map((r) => ({
+				...r.data,
+				id: r.id,
+			}));
+			const zone = pickZone(cart.shippingAddress, zones);
+			if (!zone) {
+				return errorResponse("No shipping zone matches the address", 409, setCookie);
 			}
-		).shipping_methods;
-		const zones = (await zonesStore.query({ limit: 200 })).items.map((r) => ({
-			...r.data,
-			id: r.id,
-		}));
-		const zone = pickZone(cart.shippingAddress, zones);
-		if (!zone) {
-			return errorResponse("No shipping zone matches the address", 409, setCookie);
-		}
-		// Fetch all methods and filter in JS — EmDash's .where builds SQLite-style
-		// SQL that breaks on Postgres (syntax error near "="). This fetch+filter
-		// approach works across both databases.
-		const methods = (await methodsStore.query({ limit: 200 })).items
-			.map((r) => ({ ...r.data, id: r.id }))
-			.filter((m) => m.zoneId === zone.id && (m.enabled === true || (m.enabled as unknown) === 1));
-			const options = calculateRates({
-				items: await platformShippedItems(ctx, cart.items),
-				currency: cart.currency,
+			// Fetch all methods and filter in JS — EmDash's .where builds SQLite-style
+			// SQL that breaks on Postgres (syntax error near "="). This fetch+filter
+			// approach works across both databases.
+			const methods = (await methodsStore.query({ limit: 200 })).items
+				.map((r) => ({ ...r.data, id: r.id }))
+				.filter(
+					(m) => m.zoneId === zone.id && (m.enabled === true || (m.enabled as unknown) === 1),
+				);
+			const options = await resolveShippingRates({
+				ctx,
+				cart: { ...cart, items: await platformShippedItems(ctx, cart.items) },
 				methods,
-				couponsGiveFreeShipping: cart.coupons.some((c) => c.freeShipping && !c.vendorId),
 			});
 			const chosen = options.find((o) => o.methodId === body.methodId);
 			if (!chosen) {
@@ -1047,10 +1013,10 @@ export const cartRoutes = {
 			}
 			const verified = await verifyRestoreToken(ctx, token);
 			if (!verified.ok || !verified.sessionId) {
-				return new Response(
-					JSON.stringify({ error: `Invalid token: ${verified.reason}` }),
-					{ status: 401, headers: { "Content-Type": "application/json" } },
-				);
+				return new Response(JSON.stringify({ error: `Invalid token: ${verified.reason}` }), {
+					status: 401,
+					headers: { "Content-Type": "application/json" },
+				});
 			}
 			const cart = await getCart(ctx, verified.sessionId);
 			if (!cart) {
