@@ -46,9 +46,7 @@ describe("shipping options in the hosted checkout", () => {
 			astro.indexOf("function renderMethods"),
 			astro.indexOf("methList.querySelectorAll"),
 		);
-		expect(render).toContain(
-			'label.querySelector(".hc-method-name > span")!.textContent = opt.label;',
-		);
+		expect(render).toContain('label.querySelector(".hc-method-name")!.prepend(opt.label);');
 		// The markup template takes no values at all.
 		expect(render).not.toContain("${");
 	});
