@@ -696,7 +696,7 @@ export const STOREFRONT_TEXT_GROUPS: readonly StorefrontTextGroup[] = [
 			},
 			{
 				key: "email.receipt.thanksHtml",
-				label: "Receipt thanks (HTML)",
+				label: "Receipt thanks (HTML email)",
 				default: "Thanks for your order. Your payment of {total} has been received — we'll email again when it ships.",
 			},
 			{ key: "email.receipt.items", label: "Items heading", default: "Items" },
@@ -775,7 +775,7 @@ export const STOREFRONT_TEXT_GROUPS: readonly StorefrontTextGroup[] = [
 			},
 			{
 				key: "email.dunning.bodyHtml",
-				label: "Dunning body (HTML)",
+				label: "Dunning body (HTML email)",
 				default: "We couldn't collect your most recent subscription payment of {amount}. Stripe will retry automatically, but the fastest fix is to update your card.",
 			},
 			{ key: "email.dunning.attempt", label: "Attempt line", default: "Attempt: {count}" },
@@ -803,7 +803,7 @@ export const STOREFRONT_TEXT_GROUPS: readonly StorefrontTextGroup[] = [
 			},
 			{
 				key: "email.review.bodyHtml",
-				label: "Review request body (HTML)",
+				label: "Review request body (HTML email)",
 				default: "Thanks again for your recent order. If you have a minute, we'd love to hear your thoughts.",
 			},
 			{ key: "email.review.cta", label: "Leave a review", default: "Leave a review" },

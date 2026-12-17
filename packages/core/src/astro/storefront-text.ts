@@ -37,6 +37,14 @@ export function interpolate(template: string, vars?: StorefrontTextVars): string
 	});
 }
 
+/**
+ * JSON for an inline `<script type="application/json">`. `<` is written as
+ * `\u003c` so no value can close the script tag; it parses back unchanged.
+ */
+export function scriptJson(value: unknown): string {
+	return JSON.stringify(value).replace(/</g, "\\u003c");
+}
+
 export function t(
 	key: string,
 	overrides?: StorefrontTextMap | null,

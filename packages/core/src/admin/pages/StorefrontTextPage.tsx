@@ -16,6 +16,8 @@ import { T } from "../theme";
 
 interface SettingsShape {
 	storefrontText?: StorefrontTextMap | null;
+	/** True for an Admin. Editors can read the text but not save it. */
+	_canManagePayments?: boolean;
 }
 
 function savedMap(saved: SettingsShape | null): StorefrontTextMap {
@@ -110,6 +112,7 @@ export function StorefrontTextPage() {
 	if (!saved) return <Loading />;
 
 	const overrideCount = Object.keys(draft).length;
+	const canSave = saved._canManagePayments === true;
 
 	return (
 		<div style={{ display: "flex", flexDirection: "column", gap: 16, maxWidth: 820 }}>
@@ -126,13 +129,14 @@ export function StorefrontTextPage() {
 						: `${overrideCount} override${overrideCount === 1 ? "" : "s"} saved in this draft.`}
 				</p>
 				<div style={{ display: "flex", gap: 8, marginTop: 16, flexWrap: "wrap" }}>
-					<Button variant="primary" disabled={!dirty || saving} onClick={() => void save()}>
+					<Button variant="primary" disabled={!canSave || !dirty || saving} onClick={() => void save()}>
 						{saving ? "Saving…" : "Save"}
 					</Button>
 					<Button disabled={!dirty || saving} onClick={discard}>
 						Discard
 					</Button>
 				</div>
+				{!canSave && <Alert type="info">Only an admin can change storefront text.</Alert>}
 			</Card>
 
 			<nav

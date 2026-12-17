@@ -10,7 +10,12 @@
  */
 
 import type { PluginContext } from "emdash";
-import { loadStorefrontTextOverridesFromKv, t, type StorefrontTextMap } from "../astro/storefront-text";
+import {
+	interpolate,
+	loadStorefrontTextOverridesFromKv,
+	t,
+	type StorefrontTextMap,
+} from "../astro/storefront-text";
 import { taxRows } from "../astro/tax-rows";
 import type { Order, OrderItem } from "../types";
 import { formatMoney, greet } from "./format";
@@ -124,7 +129,7 @@ export function composeOrderReceipt(input: ComposeReceiptInput): ComposedEmail {
 	const body = `
 	<h1>${escapeHtml(t("email.receipt.heading", text, vars))}</h1>
 	<p>${escapeHtml(greet(order.billingAddress.firstName, text))}</p>
-	<p>${t("email.receipt.thanksHtml", text, { total: `<strong>${escapeHtml(formatMoney(order.total))}</strong>` })}</p>
+	<p>${interpolate(escapeHtml(t("email.receipt.thanksHtml", text)), { total: `<strong>${escapeHtml(formatMoney(order.total))}</strong>` })}</p>
 
 	<h2>${escapeHtml(t("email.receipt.items", text))}</h2>
 	<table class="lines" role="presentation">${itemsRows}</table>
