@@ -2099,7 +2099,7 @@ async function widgetRevenue(ctx: PluginContext): Promise<Response> {
 					seven[order.currency] = (seven[order.currency] ?? 0) + net;
 				}
 			}
-			cursor = page.hasMore ? page.cursor ?? undefined : undefined;
+			cursor = page.hasMore ? (page.cursor ?? undefined) : undefined;
 		} while (cursor);
 	}
 
@@ -2130,8 +2130,7 @@ async function widgetLowStock(ctx: PluginContext): Promise<Response> {
 			const belowThresholdAt = row?.belowThresholdAt ?? data.belowThresholdAt ?? null;
 			const threshold = data.lowStockThreshold;
 			const low =
-				(threshold != null && live != null && live < threshold) ||
-				belowThresholdAt != null;
+				(threshold != null && live != null && live < threshold) || belowThresholdAt != null;
 			if (!low) return null;
 			return {
 				productId: it.id,
@@ -2189,21 +2188,14 @@ async function widgetFailedSubscriptions(ctx: PluginContext): Promise<Response> 
  * this is how a merchant restocks back to the published baseline
  * (sold 3 of 10, restock to 10).
  */
-async function postSetStock(
-	ctx: PluginContext,
-	routeCtx: RouteContext,
-): Promise<Response> {
+async function postSetStock(ctx: PluginContext, routeCtx: RouteContext): Promise<Response> {
 	const body = (routeCtx.input ?? {}) as {
 		productId?: string;
 		variantId?: string;
 		quantity?: number;
 	};
 	if (!body.productId) return json({ error: "productId required" }, 400);
-	if (
-		typeof body.quantity !== "number" ||
-		!Number.isInteger(body.quantity) ||
-		body.quantity < 0
-	) {
+	if (typeof body.quantity !== "number" || !Number.isInteger(body.quantity) || body.quantity < 0) {
 		return json({ error: "quantity must be a non-negative integer" }, 400);
 	}
 
@@ -2244,10 +2236,7 @@ async function postSetStock(
 			delta: result.delta,
 		});
 	} catch (err) {
-		return json(
-			{ error: err instanceof Error ? err.message : "Could not set stock" },
-			400,
-		);
+		return json({ error: err instanceof Error ? err.message : "Could not set stock" }, 400);
 	}
 }
 
@@ -2688,6 +2677,7 @@ export const adminApiRoutes = {
 				_secrets: secrets,
 				_providers: await providerSettingsRows(ctx),
 				_canManagePayments: isAdmin(routeCtx),
+				_emailConfigured: !!ctx.email,
 			});
 		},
 	},

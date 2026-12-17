@@ -39,6 +39,7 @@ type Group =
 	| "reviews"
 	| "downloads"
 	| "marketing"
+	| "accounts"
 	| "connect"
 	| "stripe";
 
@@ -77,6 +78,11 @@ const GROUPS: GroupSpec[] = [
 			"Controls how long signed download URLs stay valid and how many times each link can be used.",
 	},
 	{
+		id: "accounts",
+		title: "Customer accounts",
+		description: "Buyers sign in with a link sent to their email. No passwords.",
+	},
+	{
 		id: "marketing",
 		title: "Marketing",
 		description: "Abandoned-cart cadence and recovery token lifetime.",
@@ -98,6 +104,7 @@ interface SettingsShape {
 	taxAppliesToShipping: boolean | null;
 	reviewsRequireApproval: boolean | null;
 	reviewsRequirePurchase: boolean | null;
+	customerAccountsEnabled: boolean | null;
 	downloadTokenTtlHours: number | null;
 	downloadMaxUses: number | null;
 	downloadGrantExpiryDays: number | null;
@@ -117,6 +124,8 @@ interface SettingsShape {
 	_providers?: ProviderRow[];
 	/** False for non-admins. Absent from older servers: treat as allowed. */
 	_canManagePayments?: boolean;
+	/** Whether EmDash has an email provider. Absent from older servers. */
+	_emailConfigured?: boolean;
 }
 
 interface SecretMeta {
@@ -252,10 +261,7 @@ export function SettingsPage() {
 					| undefined;
 				if (body?.errors) {
 					setErrors(body.errors);
-					toast.error(
-						"Some fields need attention",
-						"Review the highlighted inputs.",
-					);
+					toast.error("Some fields need attention", "Review the highlighted inputs.");
 					return;
 				}
 				if (body?.error) {
@@ -263,10 +269,7 @@ export function SettingsPage() {
 					return;
 				}
 			}
-			toast.error(
-				"Save failed",
-				err instanceof Error ? err.message : "Unknown error",
-			);
+			toast.error("Save failed", err instanceof Error ? err.message : "Unknown error");
 		} finally {
 			setSaving(false);
 		}
@@ -293,8 +296,7 @@ export function SettingsPage() {
 	if (!saved) return <Loading />;
 
 	const connectEnabled = !!effective("connectEnabled");
-	const enabledCurrencies =
-		(effective("enabledCurrencies") as string[] | null | undefined) ?? [];
+	const enabledCurrencies = (effective("enabledCurrencies") as string[] | null | undefined) ?? [];
 
 	const showProviderPicker = (saved._providers?.length ?? 0) > 1;
 	// With a choice of providers, a new store starts with none selected;
@@ -303,8 +305,7 @@ export function SettingsPage() {
 	const selectedProviderId = selectedProvider(saved, draft, showProviderPicker);
 	const activeProviderId = selectedProviderId ?? "stripe";
 	const activeProvider = saved._providers?.find((p) => p.id === activeProviderId);
-	const needsStripeKey =
-		selectedProviderId === "stripe" && !saved._secrets?.stripeSecretKey?.isSet;
+	const needsStripeKey = selectedProviderId === "stripe" && !saved._secrets?.stripeSecretKey?.isSet;
 	const needsProviderKey =
 		selectedProviderId !== null &&
 		selectedProviderId !== "stripe" &&
@@ -323,7 +324,10 @@ export function SettingsPage() {
 		if (group.id === "provider") return showProviderPicker ? group : null;
 		if (stripeActive) return group;
 		// Nothing chosen yet: no provider-specific cards until the merchant picks.
-		if (needsProviderChoice && (group.id === "stripe" || (group.id === "connect" && !connectEnabled))) {
+		if (
+			needsProviderChoice &&
+			(group.id === "stripe" || (group.id === "connect" && !connectEnabled))
+		) {
 			return null;
 		}
 		if (group.id === "stripe") {
@@ -342,18 +346,12 @@ export function SettingsPage() {
 	const visibleGroups = GROUPS.map(groupView).filter((g): g is GroupSpec => g !== null);
 
 	return (
-		<div
-			style={{ display: "flex", flexDirection: "column", gap: 16, paddingBottom: 80 }}
-		>
+		<div style={{ display: "flex", flexDirection: "column", gap: 16, paddingBottom: 80 }}>
 			{needsStripeKey && (
 				<Alert type="warning" title="Finish setup">
-					Add a Stripe secret key below to start accepting payments. Test keys
-					start with <code>sk_test_</code>. Grab them at{" "}
-					<a
-						href="https://dashboard.stripe.com/test/apikeys"
-						target="_blank"
-						rel="noreferrer"
-					>
+					Add a Stripe secret key below to start accepting payments. Test keys start with{" "}
+					<code>sk_test_</code>. Grab them at{" "}
+					<a href="https://dashboard.stripe.com/test/apikeys" target="_blank" rel="noreferrer">
 						dashboard.stripe.com/test/apikeys
 					</a>
 					.
@@ -362,21 +360,20 @@ export function SettingsPage() {
 
 			{needsProviderChoice && (
 				<Alert type="warning" title="Payments aren't set up yet">
-					Choose a payment provider under Payments. Customers can't check out until one
-					is set up.
+					Choose a payment provider under Payments. Customers can't check out until one is set up.
 				</Alert>
 			)}
 
 			{needsProviderKey && activeProvider && (
 				<Alert type="warning" title="Finish setup">
-					Add your {activeProvider.label} secret key under Payment provider to start
-					accepting payments.
+					Add your {activeProvider.label} secret key under Payment provider to start accepting
+					payments.
 				</Alert>
 			)}
 
 			<Alert type="info" title="Tax settings live in Tax">
-				Tax mode and rates are configured on the dedicated Tax page to keep
-				flat-rate, table, and Stripe Tax controls in one place.
+				Tax mode and rates are configured on the dedicated Tax page to keep flat-rate, table, and
+				Stripe Tax controls in one place.
 			</Alert>
 
 			{visibleGroups.map((group) => (
@@ -584,24 +581,23 @@ function GroupBody({
 							</FormField>
 						) : (
 							<p style={{ color: T.textMuted, margin: "0 0 0.75rem", fontSize: "0.9em" }}>
-								Customers pay on {selected.label}'s hosted page and come back to your
-								store.
+								Customers pay on {selected.label}'s hosted page and come back to your store.
 							</p>
 						)}
 						{!selected.checkoutStyles?.includes("on_page") &&
 							eff("checkoutMode", saved, draft) === "embedded" && (
-							<Alert type="warning" title="Checkout is set to embedded">
-								{selected.label} doesn't offer on-page checkout, so checkout will
-								refuse payments until it is set to hosted.{" "}
-								<Button
-									variant="secondary"
-									onClick={() => setField("checkoutMode", "hosted")}
-									disabled={disabled}
-								>
-									Switch to hosted
-								</Button>
-							</Alert>
-						)}
+								<Alert type="warning" title="Checkout is set to embedded">
+									{selected.label} doesn't offer on-page checkout, so checkout will refuse payments
+									until it is set to hosted.{" "}
+									<Button
+										variant="secondary"
+										onClick={() => setField("checkoutMode", "hosted")}
+										disabled={disabled}
+									>
+										Switch to hosted
+									</Button>
+								</Alert>
+							)}
 						<SecretField
 							keyName={`${selected.id}SecretKey`}
 							label={selected.credentialFields?.secretKey?.label ?? `${selected.label} secret key`}
@@ -630,9 +626,7 @@ function GroupBody({
 						{selected.credentialFields?.publicKey && (
 							<SecretField
 								keyName={`${selected.id}PublicKey`}
-								label={
-									selected.credentialFields.publicKey.label ?? `${selected.label} public key`
-								}
+								label={selected.credentialFields.publicKey.label ?? `${selected.label} public key`}
 								description={credentialDescription(selected.credentialFields.publicKey)}
 								meta={selected.secrets?.publicKey}
 								saved={saved}
@@ -658,23 +652,21 @@ function GroupBody({
 		return (
 			<>
 				{stripeActive && (
-				<FormField
-					label="Checkout flow"
-					description="Hosted redirects the customer to a Stripe-hosted page (less PCI scope, mobile-friendly, minimal UI to maintain). Embedded keeps the payment form on your storefront using Stripe Elements."
-					error={errors.checkoutMode}
-				>
-					<Select
-						value={checkoutModeValue}
-						options={[
-							{ value: "hosted", label: "Hosted by Stripe (recommended)" },
-							{ value: "embedded", label: "Embedded (Stripe Elements on-site)" },
-						]}
-						onChange={(e) =>
-							setField("checkoutMode", e.currentTarget.value as CheckoutMode)
-						}
-						disabled={disabled}
-					/>
-				</FormField>
+					<FormField
+						label="Checkout flow"
+						description="Hosted redirects the customer to a Stripe-hosted page (less PCI scope, mobile-friendly, minimal UI to maintain). Embedded keeps the payment form on your storefront using Stripe Elements."
+						error={errors.checkoutMode}
+					>
+						<Select
+							value={checkoutModeValue}
+							options={[
+								{ value: "hosted", label: "Hosted by Stripe (recommended)" },
+								{ value: "embedded", label: "Embedded (Stripe Elements on-site)" },
+							]}
+							onChange={(e) => setField("checkoutMode", e.currentTarget.value as CheckoutMode)}
+							disabled={disabled}
+						/>
+					</FormField>
 				)}
 				<SecretField
 					keyName="stripeSecretKey"
@@ -796,6 +788,30 @@ function GroupBody({
 		);
 	}
 
+	if (group === "accounts") {
+		const enabled = !!eff("customerAccountsEnabled", saved, draft);
+		return (
+			<>
+				<FormField
+					description="Let buyers sign in with an emailed link to see their orders, downloads and addresses."
+					error={errors.customerAccountsEnabled}
+				>
+					<Toggle
+						label="Customer accounts"
+						checked={enabled}
+						onChange={(v) => setField("customerAccountsEnabled", v)}
+						disabled={disabled}
+					/>
+				</FormField>
+				{enabled && saved._emailConfigured === false && (
+					<Alert type="warning">
+						Sign-in links need an email provider. Set one up under EmDash → Settings → Email.
+					</Alert>
+				)}
+			</>
+		);
+	}
+
 	if (group === "marketing") {
 		return (
 			<>
@@ -911,9 +927,7 @@ function SecretField({
 		<FormField
 			label={label}
 			description={
-				meta?.isSet
-					? `Leave blank to keep current (${meta.hint ?? "set"}).`
-					: description
+				meta?.isSet ? `Leave blank to keep current (${meta.hint ?? "set"}).` : description
 			}
 			error={errors[keyName]}
 		>
@@ -1068,18 +1082,10 @@ function StickyBar({
 						: "All changes saved"}
 			</span>
 			<div style={{ display: "flex", gap: 8 }}>
-				<Button
-					variant="secondary"
-					onClick={onDiscard}
-					disabled={!isDirty || saving}
-				>
+				<Button variant="secondary" onClick={onDiscard} disabled={!isDirty || saving}>
 					Discard
 				</Button>
-				<Button
-					variant="primary"
-					onClick={onSave}
-					disabled={!isDirty || saving}
-				>
+				<Button variant="primary" onClick={onSave} disabled={!isDirty || saving}>
 					{saving ? "Saving…" : "Save all"}
 				</Button>
 			</div>

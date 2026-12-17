@@ -5,20 +5,11 @@
  */
 
 import { useEffect, useMemo, useState } from "react";
-import {
-	Alert,
-	Button,
-	Card,
-	Input,
-	Loading,
-	Select,
-	Table,
-	usePluginAPI,
-} from "../kit";
+import { Alert, Button, Card, Input, Loading, Select, Table, usePluginAPI } from "../kit";
 import { EmptyState } from "../ui/EmptyState";
 import type { Customer } from "../../types";
 import { listBody, useListControls } from "../hooks/useListControls";
-import { CustomerDetailPage } from "./CustomerDetailPage";
+import { CustomerDetailPage, formatDay } from "./CustomerDetailPage";
 import { T } from "../theme";
 
 // Emdash's admin shell only mounts pages by exact path match, so parametric
@@ -44,10 +35,13 @@ const GUEST_OPTIONS: { value: CustomersFilters["guest"]; label: string }[] = [
 
 const INITIAL: CustomersFilters = { search: "", guest: "", from: "", to: "" };
 
+/** "Since 17 Dec 2026" once the buyer has signed in to a store account, else a dash. */
+export function accountSinceLabel(c: Customer, locale?: string): string {
+	return c.accountCreatedAt ? `Since ${formatDay(c.accountCreatedAt, locale)}` : "—";
+}
+
 export function CustomersPage() {
-	const [detailId, setDetailId] = useState<string | null>(() =>
-		customerIdFromHash(),
-	);
+	const [detailId, setDetailId] = useState<string | null>(() => customerIdFromHash());
 
 	useEffect(() => {
 		const onHash = () => setDetailId(customerIdFromHash());
@@ -80,12 +74,9 @@ function CustomersList() {
 			limit: 50,
 		});
 
-	const activeFilters = [
-		filters.search.trim(),
-		filters.guest,
-		filters.from,
-		filters.to,
-	].filter((v) => v !== "" && v !== undefined).length;
+	const activeFilters = [filters.search.trim(), filters.guest, filters.from, filters.to].filter(
+		(v) => v !== "" && v !== undefined,
+	).length;
 
 	const body = listBody({ itemCount: items.length, loading, error });
 
@@ -109,12 +100,7 @@ function CustomersList() {
 					label="Account"
 					value={filters.guest}
 					options={GUEST_OPTIONS}
-					onChange={(e) =>
-						setFilter(
-							"guest",
-							e.currentTarget.value as CustomersFilters["guest"],
-						)
-					}
+					onChange={(e) => setFilter("guest", e.currentTarget.value as CustomersFilters["guest"])}
 				/>
 				<Input
 					label="Joined from"
@@ -156,9 +142,7 @@ function CustomersList() {
 
 			{body === "none" ? null : body === "empty" ? (
 				<EmptyState
-					title={
-						activeFilters > 0 ? "No customers match" : "No customers yet"
-					}
+					title={activeFilters > 0 ? "No customers match" : "No customers yet"}
 					description={
 						activeFilters > 0
 							? "Try widening your filters."
@@ -178,13 +162,12 @@ function CustomersList() {
 							{
 								key: "name",
 								header: "Name",
-								render: (c) =>
-									`${c.firstName ?? ""} ${c.lastName ?? ""}`.trim() || "—",
+								render: (c) => `${c.firstName ?? ""} ${c.lastName ?? ""}`.trim() || "—",
 							},
 							{
 								key: "acc",
 								header: "Account",
-								render: (c) => (c.userId ? "Registered" : "Guest"),
+								render: (c) => accountSinceLabel(c),
 							},
 							{ key: "orders", header: "Orders", render: (c) => c.ordersCount },
 							{
