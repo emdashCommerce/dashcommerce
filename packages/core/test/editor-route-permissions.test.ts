@@ -63,6 +63,7 @@ const ADMIN_ONLY_ROUTES = [
 	"admin/skins/upload",
 	"admin/skins/upload-zip",
 	"admin/skins/delete",
+	"admin/skins/font-preview",
 	"admin/skins/activate",
 	"admin/skins/colors",
 ];
