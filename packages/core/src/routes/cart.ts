@@ -54,7 +54,12 @@ import type {
 import { randomId } from "../util/ids";
 import { requiresShipping } from "../products/types";
 import { getVendor } from "../vendors/onboarding";
-import { SELLER_UNAVAILABLE, vendorSellBlock } from "../vendors/readiness";
+import {
+	ONE_SELLER_PER_CART,
+	SELLER_UNAVAILABLE,
+	oneSellerPerCart,
+	vendorSellBlock,
+} from "../vendors/readiness";
 import {
 	platformShippedItems,
 	refreshVendorShipping,
@@ -373,6 +378,12 @@ export const cartRoutes = {
 				if (await vendorSellBlock(ctx, vendor, requiresShipping(fields))) {
 					return jsonResponse(SELLER_UNAVAILABLE, withSessionCookie(setCookie, { status: 409 }));
 				}
+			}
+			if (
+				cart.items.some((item) => (item.vendorId || null) !== (fields.vendorId || null)) &&
+				(await oneSellerPerCart(ctx))
+			) {
+				return jsonResponse(ONE_SELLER_PER_CART, withSessionCookie(setCookie, { status: 409 }));
 			}
 
 			// Resolve product id to the content ULID so variant.productId checks

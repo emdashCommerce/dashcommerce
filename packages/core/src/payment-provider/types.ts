@@ -376,6 +376,12 @@ export interface PaymentProviderCapabilities {
 	 * the merchant to use the provider's dashboard.
 	 */
 	splitRefunds?: boolean;
+	/**
+	 * True when one checkout can pay several sellers: more than one vendor, or
+	 * a vendor and the platform's own lines. Missing means the same as
+	 * `splits`. Where it is false a marketplace cart holds one seller's lines.
+	 */
+	multiSellerCheckout?: boolean;
 }
 
 /** How the admin settings form shows and validates one credential. */

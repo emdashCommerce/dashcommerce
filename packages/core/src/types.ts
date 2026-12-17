@@ -186,6 +186,11 @@ export interface CartState {
 	vendorShipping?: VendorShippingFee[];
 	/** Physical lines whose vendor does not ship to the cart's country. */
 	unshippableLineIds?: string[];
+	/**
+	 * How the payment is divided between the sellers. Only on the snapshot
+	 * checkout keeps for the order; a stored cart's copy is never read.
+	 */
+	sellerSplits?: SellerSplit[];
 	taxLines: TaxLine[];
 	subtotal: Money;
 	discountTotal: Money;
@@ -223,6 +228,34 @@ export interface VendorSplit {
 	platformFee: Money; // our cut
 	stripeTransferId?: string;
 	stripePaymentIntentId?: string; // when multi-PI model is used
+}
+
+/**
+ * One seller's part of an order: a vendor's lines, or the platform's own.
+ * The sellers' `itemsSubtotal − discount + shipping + tax` add up to the
+ * amount charged.
+ */
+export interface SellerSplit {
+	/** Unset for the platform's own lines. */
+	vendorId?: string;
+	itemsSubtotal: Money;
+	/** This seller's part of the cart's discounts. */
+	discount: Money;
+	shipping: Money;
+	/**
+	 * Tax added on top for this seller. Zero when prices include tax, and when
+	 * Stripe Tax works the tax out after core has divided the payment.
+	 */
+	tax: Money;
+	platformFeePercent: number;
+	/** `platformFeePercent` of `itemsSubtotal − discount`. Zero for the platform. */
+	platformFee: Money;
+	/** `itemsSubtotal − discount + shipping + tax − platformFee`. Zero for the platform. */
+	vendorAmount: Money;
+	/** The vendor's payout account with the provider that took the payment. */
+	accountReference?: string;
+	/** The provider's transfer to that account, once known. */
+	transferId?: string;
 }
 
 /** One vendor's share of a split payment, as the provider settled it. */
@@ -270,7 +303,10 @@ export interface Order {
 	refundedTotal: Money;
 	taxLines: TaxLine[];
 	couponCodes: string[];
+	/** @deprecated Never written. Read `sellerSplits`. */
 	vendorSplits?: VendorSplit[];
+	/** What each seller was due when the payment was started. Set when a vendor has lines. */
+	sellerSplits?: SellerSplit[];
 	/** Checkout sent split allocations to the payment provider. */
 	providerSplitRequested?: boolean;
 	/** Provider-reported settlement of a split payment, for reconciliation. */

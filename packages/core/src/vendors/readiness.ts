@@ -7,7 +7,7 @@
  */
 
 import type { PluginContext } from "emdash";
-import { DEFAULT_PAYMENT_PROVIDER_ID } from "../payment-provider/registry";
+import { DEFAULT_PAYMENT_PROVIDER_ID, getPaymentProvider } from "../payment-provider/registry";
 import type { Vendor } from "../types";
 import { connectEnabled } from "./split";
 
@@ -21,6 +21,27 @@ export const SELLER_UNAVAILABLE = {
 	code: "seller_unavailable",
 	error: "This item's seller is not taking orders right now.",
 } as const;
+
+/** What a shopper is told when their cart may hold one seller's items only. */
+export const ONE_SELLER_PER_CART = {
+	code: "one_seller_per_cart",
+	error:
+		"This shop takes one seller per order, and your cart has items from another seller. Check out that cart first, or start a new cart with this item.",
+} as const;
+
+/**
+ * Whether a cart may hold one seller's lines only: one vendor's, or the
+ * platform's own. True on a marketplace whose active provider cannot pay
+ * several sellers from one checkout. A provider that splits one payment can,
+ * unless it says otherwise.
+ */
+export async function oneSellerPerCart(ctx: PluginContext): Promise<boolean> {
+	const providerId =
+		(await ctx.kv.get<string>("settings:paymentProvider")) ?? DEFAULT_PAYMENT_PROVIDER_ID;
+	if (providerId === "stripe" && !(await connectEnabled(ctx))) return false;
+	const capabilities = getPaymentProvider(providerId)?.capabilities;
+	return !(capabilities?.multiSellerCheckout ?? capabilities?.splits);
+}
 
 /**
  * Why `vendor`'s products cannot be sold, or null when they can. `vendor`

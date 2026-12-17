@@ -36,6 +36,7 @@ export default function AddToCartIsland({
 	const [adding, setAdding] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [mismatch, setMismatch] = useState<CurrencyMismatch | null>(null);
+	const [otherSeller, setOtherSeller] = useState(false);
 	const [selected, setSelected] = useState<Record<string, string>>({});
 	const [quantity, setQuantity] = useState(1);
 	const [soldOut, setSoldOut] = useState(false);
@@ -85,6 +86,21 @@ export default function AddToCartIsland({
 		await add();
 	}
 
+	async function startNewCartAndRetry() {
+		setError(null);
+		const res = await fetch("/_emdash/api/plugins/dashcommerce/cart/clear", {
+			method: "POST",
+			credentials: "include",
+		});
+		if (!res.ok) {
+			const body = (await res.json().catch(() => ({}))) as { error?: unknown };
+			setError(extractErrorMessage(body, "Could not start a new cart"));
+			return;
+		}
+		window.dispatchEvent(new CustomEvent("dashcommerce:cart-updated"));
+		await add();
+	}
+
 	const matchedVariant = useMemo(() => {
 		if (variantId) return variants.find((v) => v.id === variantId) ?? null;
 		if (variants.length === 0) return null;
@@ -105,6 +121,7 @@ export default function AddToCartIsland({
 		}
 		setError(null);
 		setMismatch(null);
+		setOtherSeller(false);
 		setAdding(true);
 		try {
 			const res = await fetch(
@@ -154,6 +171,7 @@ export default function AddToCartIsland({
 					setError(extractErrorMessage(body, "Product not priced in your currency."));
 					return;
 				}
+				setOtherSeller(body.code === "one_seller_per_cart");
 				setError(extractErrorMessage(body, `Could not add to cart (${res.status})`));
 				return;
 			}
@@ -231,6 +249,17 @@ export default function AddToCartIsland({
 							Switch to {c} &amp; add
 						</button>
 					))}
+				</div>
+			)}
+			{otherSeller && (
+				<div className="dc-currency-mismatch">
+					<button
+						type="button"
+						className="dc-currency-mismatch__btn"
+						onClick={startNewCartAndRetry}
+					>
+						Start a new cart
+					</button>
 				</div>
 			)}
 			<style>{`

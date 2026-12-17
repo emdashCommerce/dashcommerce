@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { money, zero } from "../src/money";
+import { money } from "../src/money";
 import type { CartLineItem, CartState, Vendor } from "../src/types";
 import { computeProviderSplit } from "../src/vendors/provider-split";
 
@@ -41,11 +41,13 @@ function line(productId: string, unit: number, vendorId?: string): CartLineItem 
 
 function cart(
 	items: CartLineItem[],
-	opts: { tax?: number; shipping?: number; total?: number } = {},
+	opts: { tax?: number; vendorShipping?: Record<string, number>; discount?: number } = {},
 ): CartState {
 	const subtotal = items.reduce((sum, item) => sum + item.lineSubtotal.amount, 0);
 	const tax = opts.tax ?? 0;
-	const shipping = opts.shipping ?? 0;
+	const vendorShipping = Object.entries(opts.vendorShipping ?? {});
+	const shipping = vendorShipping.reduce((sum, [, amount]) => sum + amount, 0);
+	const discount = opts.discount ?? 0;
 	return {
 		sessionId: "sess",
 		currency: "KES",
@@ -53,10 +55,15 @@ function cart(
 		coupons: [],
 		taxLines: [],
 		subtotal: money("KES", subtotal),
-		discountTotal: zero("KES"),
+		vendorShipping: vendorShipping.map(([vendorId, amount]) => ({
+			vendorId,
+			vendorName: `Vendor ${vendorId}`,
+			amount: money("KES", amount),
+		})),
+		discountTotal: money("KES", discount),
 		shippingTotal: money("KES", shipping),
 		taxTotal: money("KES", tax),
-		total: money("KES", opts.total ?? subtotal + tax + shipping),
+		total: money("KES", subtotal - discount + tax + shipping),
 		createdAt: "2026-01-01T00:00:00Z",
 		updatedAt: "2026-01-01T00:00:00Z",
 	} as unknown as CartState;
@@ -120,19 +127,20 @@ describe("computeProviderSplit", () => {
 		expect(plan.platformRemainderMinor).toBe(1_500);
 	});
 
-	it("keeps tax, shipping and platform items in the remainder", async () => {
+	it("pays a vendor their shipping and tax, and keeps the platform's items and tax in the remainder", async () => {
 		const ctx = stubCtx({ vendors: { v1: vendor("v1") }, globalFee: 10 });
 		const plan = await computeProviderSplit(
 			ctx,
 			cart([line("a", 10_000, "v1"), line("platform", 2_000)], {
 				tax: 500,
-				shipping: 1_000,
+				vendorShipping: { v1: 1_000 },
 			}),
 			"flutterwave",
 		);
-		expect(plan.allocations[0]?.amountMinor).toBe(9_000);
-		// total 13_500 - 9_000
-		expect(plan.platformRemainderMinor).toBe(4_500);
+		// 10_000 items + 1_000 shipping + 417 of the tax - 1_000 fee
+		expect(plan.allocations[0]?.amountMinor).toBe(10_417);
+		// total 13_500 - 10_417: the platform's 2_000 item, 83 tax and the 1_000 fee
+		expect(plan.platformRemainderMinor).toBe(3_083);
 	});
 
 	it("uses a vendor's fee override", async () => {
@@ -209,25 +217,34 @@ describe("computeProviderSplit", () => {
 		).rejects.toThrow(/share must be positive/);
 	});
 
-	it("lets the platform absorb a cart-wide discount", async () => {
+	it("takes a discount off the vendor's items before the fee", async () => {
 		const ctx = stubCtx({ vendors: { v1: vendor("v1") }, globalFee: 10 });
-		// 10,000 line, 10% fee, 500 discount: the vendor still gets 9,000 and
-		// the platform remainder falls from 1,000 to 500.
+		// 10,000 line, 500 discount, 10% fee on the 9,500 left.
 		const plan = await computeProviderSplit(
 			ctx,
-			cart([line("a", 10_000, "v1")], { total: 9_500 }),
+			cart([line("a", 10_000, "v1")], { discount: 500 }),
 			"flutterwave",
 		);
-		expect(plan.allocations[0]?.amountMinor).toBe(9_000);
+		expect(plan.allocations[0]?.amountMinor).toBe(8_550);
+		expect(plan.platformRemainderMinor).toBe(950);
+	});
+
+	it("takes a large discount off the vendor too, where it used to be refused", async () => {
+		const ctx = stubCtx({ vendors: { v1: vendor("v1") }, globalFee: 10 });
+		const plan = await computeProviderSplit(
+			ctx,
+			cart([line("a", 10_000, "v1")], { discount: 5_000 }),
+			"flutterwave",
+		);
+		expect(plan.allocations[0]?.amountMinor).toBe(4_500);
 		expect(plan.platformRemainderMinor).toBe(500);
 	});
 
-	it("refuses a discount larger than the platform's share", async () => {
+	it("refuses a cart whose amounts do not add up to its total", async () => {
 		const ctx = stubCtx({ vendors: { v1: vendor("v1") }, globalFee: 10 });
-		// 10,000 line, 9,000 vendor share, but a 5,000 total: the discount is
-		// larger than the platform remainder, so checkout must not proceed.
-		await expect(
-			computeProviderSplit(ctx, cart([line("a", 10_000, "v1")], { total: 5_000 }), "flutterwave"),
-		).rejects.toThrow(/discounted cart total/);
+		const short = { ...cart([line("a", 10_000, "v1")]), total: money("KES", 5_000) };
+		await expect(computeProviderSplit(ctx, short, "flutterwave")).rejects.toThrow(
+			/do not add up to the cart total/,
+		);
 	});
 });

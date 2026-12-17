@@ -115,7 +115,7 @@ Verified against Flutterwave's real test API with a Nigerian test account (KES w
 3. Fill in the business name, email and mobile (prefilled from the vendor), and choose the account's default split type and value. DashCommerce overrides this per payment with the exact vendor amount, so it is only the fallback for payments made outside DashCommerce.
 4. Press **Create payout account**. The `RS_…` id, resolved name, bank and last four digits are stored on the vendor; the full account number is not.
 5. If you already created the subaccount in Flutterwave, paste its `RS_…` id instead and set the status to **Active**.
-6. Checkout computes each vendor's line subtotal minus the platform fee. Tax, shipping and platform-owned items stay with the platform. A vendor with no active account, a non-positive share, or a settlement currency that differs from the cart's blocks checkout with a readable 409.
+6. Checkout computes what each vendor is paid: their items less their part of any discount, plus their shipping and their tax, less the platform fee. The fee is charged on the discounted item price. The platform keeps that fee and its own products' money. A vendor with no active account, a non-positive share, or a settlement currency that differs from the cart's blocks checkout with a readable 409.
 7. Flutterwave's `flat_subaccount` pays each vendor that exact amount. Flutterwave's transaction fee and the NGN 50 stamp duty (over NGN 10,000) come out of the platform remainder, not the vendor shares. If the settlement is less than the sum of the vendor amounts, Flutterwave does not split that payment and sends the whole settlement to your main account — check the dashboard for those.
 
 ### Subscriptions
