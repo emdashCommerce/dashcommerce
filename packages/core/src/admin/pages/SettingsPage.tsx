@@ -34,7 +34,15 @@ import { APPLICATION_MODE_LABELS } from "../vendor-applications";
 import { T } from "../theme";
 import { ProviderCards } from "./ProviderCards";
 
-type Group = "store" | "provider" | "reviews" | "downloads" | "marketing" | "connect" | "stripe";
+type Group =
+	| "store"
+	| "provider"
+	| "reviews"
+	| "downloads"
+	| "marketing"
+	| "connect"
+	| "vendors"
+	| "stripe";
 
 interface GroupSpec {
 	id: Group;
@@ -81,6 +89,11 @@ const GROUPS: GroupSpec[] = [
 		description:
 			"Enable to onboard vendors and split payouts on each sale. Disable to run as a single seller.",
 	},
+	{
+		id: "vendors",
+		title: "New vendors",
+		description: "How sellers join from the Sell with us page.",
+	},
 ];
 
 export type SettingsTab =
@@ -95,7 +108,7 @@ export type SettingsTab =
 export const TABS: Array<{ id: SettingsTab; label: string; groups: Group[] }> = [
 	{ id: "general", label: "General", groups: ["store"] },
 	{ id: "payments", label: "Payments", groups: ["provider", "stripe"] },
-	{ id: "connect", label: "Multi-vendor", groups: ["connect"] },
+	{ id: "connect", label: "Multi-vendor", groups: ["connect", "vendors"] },
 	{ id: "reviews", label: "Reviews", groups: ["reviews"] },
 	{ id: "downloads", label: "Downloads", groups: ["downloads"] },
 	{ id: "marketing", label: "Marketing", groups: ["marketing"] },
@@ -120,6 +133,14 @@ export function tabForKey(key: string): SettingsTab {
 	if (key.startsWith("download")) return "downloads";
 	if (key.startsWith("abandonedCart")) return "marketing";
 	return "payments";
+}
+
+/**
+ * Whether the store takes vendor applications, so the "New vendors" setting
+ * matters: the same rule as `isMarketplace` in vendors/readiness.ts.
+ */
+export function vendorSignupShown(activeProviderId: string, connectEnabled: boolean): boolean {
+	return activeProviderId !== "stripe" || connectEnabled;
 }
 
 export interface TabMark {
@@ -372,6 +393,9 @@ export function SettingsPage() {
 	 */
 	function groupView(group: GroupSpec): GroupSpec | null {
 		if (group.id === "provider") return showProviderPicker ? group : null;
+		if (group.id === "vendors") {
+			return vendorSignupShown(activeProviderId, connectEnabled) ? group : null;
+		}
 		if (stripeActive) return group;
 		// Nothing chosen yet: no provider-specific cards until the merchant picks.
 		if (
@@ -903,6 +927,28 @@ export function GroupBody({
 		);
 	}
 
+	if (group === "vendors") {
+		return (
+			<FormField
+				label="Applications"
+				description="Approve: you approve each application on the Vendors page. Anyone: the settings link is emailed as soon as they apply."
+				error={errors.vendorApplications}
+			>
+				<Select
+					value={(eff("vendorApplications", saved, draft) as string | null) ?? "approve"}
+					options={Object.entries(APPLICATION_MODE_LABELS).map(([value, label]) => ({
+						value,
+						label,
+					}))}
+					onChange={(e) =>
+						setField("vendorApplications", e.currentTarget.value as VendorApplicationMode)
+					}
+					disabled={disabled}
+				/>
+			</FormField>
+		);
+	}
+
 	if (group === "connect") {
 		return (
 			<>
@@ -935,23 +981,6 @@ export function GroupBody({
 						suffix="%"
 						disabled={disabled || !connectEnabled}
 						{...(errors.connectPlatformFeePercent ? { invalid: true } : {})}
-					/>
-				</FormField>
-				<FormField
-					label="New vendors"
-					description="How sellers join from the Sell with us page. Approve: you approve each application on the Vendors page. Anyone: the settings link is emailed as soon as they apply."
-					error={errors.vendorApplications}
-				>
-					<Select
-						value={(eff("vendorApplications", saved, draft) as string | null) ?? "approve"}
-						options={Object.entries(APPLICATION_MODE_LABELS).map(([value, label]) => ({
-							value,
-							label,
-						}))}
-						onChange={(e) =>
-							setField("vendorApplications", e.currentTarget.value as VendorApplicationMode)
-						}
-						disabled={disabled || !connectEnabled}
 					/>
 				</FormField>
 				{connectEnabled && (
