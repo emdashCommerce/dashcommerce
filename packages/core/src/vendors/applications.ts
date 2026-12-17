@@ -229,9 +229,9 @@ export function clientAddress(request: Request): string | null {
 
 async function limitKeys(ctx: PluginContext, address: string | null) {
 	const day = `state:vendorApply:day:${new Date().toISOString().slice(0, 10)}`;
-	if (!address) return { day, address: null };
+	// Requests that name no address share one allowance rather than having none.
 	const secret = await getOrCreateSigningSecret(ctx, LIMIT_SECRET_KEY);
-	return { day, address: `state:vendorApply:ip:${await hmacHex(secret, address)}` };
+	return { day, address: `state:vendorApply:ip:${await hmacHex(secret, address ?? "unknown")}` };
 }
 
 // shortcut: KV read-then-write, so a burst can pass a limit by a few. Fine for spam control.
@@ -244,12 +244,10 @@ export async function applicationLimitError(
 	if (((await ctx.kv.get<number>(keys.day)) ?? 0) >= PER_STORE_PER_DAY) {
 		return "We're getting a lot of applications today. Please try again tomorrow.";
 	}
-	if (keys.address) {
-		const since = Date.now() - HOUR_MS;
-		const recent = ((await ctx.kv.get<number[]>(keys.address)) ?? []).filter((t) => t > since);
-		if (recent.length >= PER_ADDRESS_PER_HOUR) {
-			return "Too many applications from your network. Please try again in an hour.";
-		}
+	const since = Date.now() - HOUR_MS;
+	const recent = ((await ctx.kv.get<number[]>(keys.address)) ?? []).filter((t) => t > since);
+	if (recent.length >= PER_ADDRESS_PER_HOUR) {
+		return "Too many applications from your network. Please try again in an hour.";
 	}
 	return null;
 }
@@ -258,11 +256,9 @@ export async function applicationLimitError(
 export async function countApplication(ctx: PluginContext, address: string | null): Promise<void> {
 	const keys = await limitKeys(ctx, address);
 	await ctx.kv.set(keys.day, ((await ctx.kv.get<number>(keys.day)) ?? 0) + 1);
-	if (keys.address) {
-		const since = Date.now() - HOUR_MS;
-		const recent = ((await ctx.kv.get<number[]>(keys.address)) ?? []).filter((t) => t > since);
-		await ctx.kv.set(keys.address, [...recent, Date.now()]);
-	}
+	const since = Date.now() - HOUR_MS;
+	const recent = ((await ctx.kv.get<number[]>(keys.address)) ?? []).filter((t) => t > since);
+	await ctx.kv.set(keys.address, [...recent, Date.now()]);
 }
 
 /** Whether `email` already belongs to a vendor or to an application of any status. */

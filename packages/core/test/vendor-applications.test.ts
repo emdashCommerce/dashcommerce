@@ -481,9 +481,10 @@ describe("limits on applying", () => {
 		expect((await apply(s, as(7), from(7))).status).toBe(202);
 	});
 
-	it("does not limit a request with no address", async () => {
+	it("puts requests with no address in one shared allowance", async () => {
 		const s = store(MOCK, PAYS_KE_NG);
-		for (let n = 0; n < 10; n++) expect((await apply(s, as(n))).status).toBe(202);
+		for (let n = 0; n < 5; n++) expect((await apply(s, as(n))).status).toBe(202);
+		expect((await apply(s, as(5))).status).toBe(429);
 	});
 
 	it("takes a hundred a day across the store", async () => {

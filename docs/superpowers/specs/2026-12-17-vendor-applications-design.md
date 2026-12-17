@@ -110,7 +110,7 @@ These live in a new `src/routes/vendor-apply.ts`, built like `vendor-settings.ts
 All limits are kept in KV, like the customer portal's rate limit:
 
 - **Honeypot:** a text field named `company`, hidden from people and from screen readers (`aria-hidden`, `tabindex="-1"`, `autocomplete="off"`, and positioned off-screen, not `display:none`).
-- **Per IP address:** at most 5 applications an hour. The IP is the **last** `x-forwarded-for` entry, the one the host's edge proxy adds, because the first can be anything the client sent. *My call:* check on staging which entry Railway's proxy adds, and adjust if needed. The store-wide cap is the backstop either way. It is hashed with the store's signing secret before it is used as a KV key. With no IP header, this check is skipped.
+- **Per IP address:** at most 5 applications an hour. The IP is the **last** `x-forwarded-for` entry, the one the host's edge proxy adds, because the first can be anything the client sent. *My call:* check on staging which entry Railway's proxy adds, and adjust if needed. The store-wide cap is the backstop either way. It is hashed with the store's signing secret before it is used as a KV key. Requests with no header share one allowance of 5 an hour. (Changed during the build after a security review: skipping the check let a client avoid it by sending no header.)
 - **Store-wide:** at most 100 new applications a day. This bounds the emails the form can cause, in open mode too. Over it: 429 "We're getting a lot of applications today. Please try again tomorrow."
 - **Per email:** one application ever. This is the duplicate rule in step 5.
 
