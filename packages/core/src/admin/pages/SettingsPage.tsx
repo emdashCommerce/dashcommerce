@@ -29,7 +29,8 @@ import {
 	toast,
 	usePluginAPI,
 } from "../kit";
-import type { CheckoutMode, TaxMode } from "../../settings/schema";
+import type { CheckoutMode, TaxMode, VendorApplicationMode } from "../../settings/schema";
+import { APPLICATION_MODE_LABELS } from "../vendor-applications";
 import { T } from "../theme";
 import { ProviderCards } from "./ProviderCards";
 
@@ -108,7 +109,13 @@ const GENERAL_KEYS = new Set(["storeCountry", "enabledCurrencies", "defaultCurre
  */
 export function tabForKey(key: string): SettingsTab {
 	if (GENERAL_KEYS.has(key)) return "general";
-	if (key.startsWith("connect") || key.startsWith("stripeConnect")) return "connect";
+	if (
+		key.startsWith("connect") ||
+		key.startsWith("stripeConnect") ||
+		key === "vendorApplications"
+	) {
+		return "connect";
+	}
 	if (key.startsWith("reviews")) return "reviews";
 	if (key.startsWith("download")) return "downloads";
 	if (key.startsWith("abandonedCart")) return "marketing";
@@ -150,6 +157,7 @@ interface SettingsShape {
 	abandonedCartTokenTtlDays: number | null;
 	connectEnabled: boolean | null;
 	connectPlatformFeePercent: number | null;
+	vendorApplications: VendorApplicationMode | null;
 	// Secrets are never sent down (server omits them), but the draft
 	// accepts strings when the operator types a new value to commit.
 	stripeSecretKey: string | null;
@@ -927,6 +935,23 @@ export function GroupBody({
 						suffix="%"
 						disabled={disabled || !connectEnabled}
 						{...(errors.connectPlatformFeePercent ? { invalid: true } : {})}
+					/>
+				</FormField>
+				<FormField
+					label="New vendors"
+					description="How sellers join from the Sell with us page. Approve: you approve each application on the Vendors page. Anyone: the settings link is emailed as soon as they apply."
+					error={errors.vendorApplications}
+				>
+					<Select
+						value={(eff("vendorApplications", saved, draft) as string | null) ?? "approve"}
+						options={Object.entries(APPLICATION_MODE_LABELS).map(([value, label]) => ({
+							value,
+							label,
+						}))}
+						onChange={(e) =>
+							setField("vendorApplications", e.currentTarget.value as VendorApplicationMode)
+						}
+						disabled={disabled || !connectEnabled}
 					/>
 				</FormField>
 				{connectEnabled && (
