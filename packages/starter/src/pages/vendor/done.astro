@@ -1,0 +1,24 @@
+---
+/**
+ * Where Stripe sends a vendor after Connect onboarding. Core's Vendors page
+ * builds the link with this path (returnUrl), so it must stay /vendor/done.
+ * The vendor's status itself arrives by webhook; this page only says so.
+ */
+import NoticePage from "../../components/NoticePage.astro";
+
+export const prerender = false;
+---
+
+<NoticePage
+  eyebrow="Vendor setup"
+  title="You're set up with Stripe"
+  description="Your Stripe details are in."
+>
+  <p>
+    Thanks. Stripe has your details and may take a few minutes to check them. Your shop can
+    sell as soon as Stripe confirms. If Stripe needs anything else, it will ask you by email.
+  </p>
+  <Fragment slot="actions">
+    <a class="btn-primary" href="/">Go to the store</a>
+  </Fragment>
+</NoticePage>

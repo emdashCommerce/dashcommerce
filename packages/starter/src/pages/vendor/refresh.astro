@@ -1,0 +1,25 @@
+---
+/**
+ * Where Stripe sends a vendor whose onboarding link has expired or was
+ * already used. Core's Vendors page builds the link with this path
+ * (refreshUrl), so it must stay /vendor/refresh. Only the store can make a
+ * new link, so the page says to ask for one.
+ */
+import NoticePage from "../../components/NoticePage.astro";
+
+export const prerender = false;
+---
+
+<NoticePage
+  eyebrow="Vendor setup"
+  title="This setup link has expired"
+  description="Ask the store for a new Stripe setup link."
+>
+  <p>
+    Stripe setup links work once and expire after a few minutes. Ask the store for a new link,
+    and anything you already entered is kept.
+  </p>
+  <Fragment slot="actions">
+    <a class="btn-primary" href="/">Go to the store</a>
+  </Fragment>
+</NoticePage>
