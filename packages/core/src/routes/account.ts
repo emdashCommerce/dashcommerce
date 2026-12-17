@@ -88,6 +88,7 @@ async function reserve(
 	ctx: PluginContext,
 	key: string,
 	allow: (current: unknown) => unknown | null,
+	retries = 5,
 ): Promise<boolean> {
 	const kv = ctx.kv;
 	if (typeof kv.getVersioned !== "function" || typeof kv.compareAndSet !== "function") {
@@ -97,10 +98,15 @@ async function reserve(
 		await kv.set(key, nextValue);
 		return true;
 	}
-	const current = await kv.getVersioned<unknown>(key);
-	const nextValue = allow(current?.value ?? null);
-	if (nextValue === null) return false;
-	return (await kv.compareAndSet(key, current?.revision ?? null, nextValue)).applied;
+	// A lost race re-reads and tries again, so a busy counter never refuses
+	// someone who is under the limit. `retries: 0` makes losing the race a refusal.
+	for (let attempt = 0; attempt <= retries; attempt++) {
+		const current = await kv.getVersioned<unknown>(key);
+		const nextValue = allow(current?.value ?? null);
+		if (nextValue === null) return false;
+		if ((await kv.compareAndSet(key, current?.revision ?? null, nextValue)).applied) return true;
+	}
+	return false;
 }
 
 const countUpTo = (limit: number) => (current: unknown) => {
@@ -128,20 +134,25 @@ async function handleSignInLink(routeCtx: RouteContext, _ctx?: PluginContext): P
 			ctx.log.warn("Sign-in links refused: requests with no client IP share one hourly limit");
 		return sent;
 	}
-	const now = Date.now();
-	const cooledDown = await reserve(ctx, `state:signInSentAt:${email}`, (current) => {
-		const last = typeof current === "string" ? Date.parse(current) : Number.NaN;
-		return Number.isFinite(last) && now - last < EMAIL_COOLDOWN_MS
-			? null
-			: new Date(now).toISOString();
-	});
-	if (!cooledDown) return sent;
 	if (!(await reserve(ctx, `state:signInAll:${hour}`, countUpTo(STORE_LIMIT_PER_HOUR)))) {
 		ctx.log.warn("Sign-in links refused: the store sent its hourly maximum", {
 			limit: STORE_LIMIT_PER_HOUR,
 		});
 		return sent;
 	}
+	const now = Date.now();
+	const cooledDown = await reserve(
+		ctx,
+		`state:signInSentAt:${email}`,
+		(current) => {
+			const last = typeof current === "string" ? Date.parse(current) : Number.NaN;
+			return Number.isFinite(last) && now - last < EMAIL_COOLDOWN_MS
+				? null
+				: new Date(now).toISOString();
+		},
+		0,
+	);
+	if (!cooledDown) return sent;
 
 	const token = newToken();
 	await ctx.kv.set(`state:signIn:${await hashToken(token)}`, {

@@ -80,6 +80,20 @@ describe("account/sign-in-link", () => {
 		expect(h.logs.some((l) => l.level === "warn" && l.msg.includes("hourly maximum"))).toBe(true);
 	});
 
+	it("two different buyers at the same moment both get links", async () => {
+		const h = accountsHarness();
+		await Promise.all([
+			h.call(route, { input: { email: "one@example.com" } }),
+			h.call(route, { input: { email: "two@example.com" } }),
+			h.call(route, { input: { email: "three@example.com" } }),
+		]);
+		expect(h.sent.map((m) => m.to).sort()).toEqual([
+			"one@example.com",
+			"three@example.com",
+			"two@example.com",
+		]);
+	});
+
 	it("two requests at the same moment send one email", async () => {
 		const h = accountsHarness();
 		await Promise.all([
