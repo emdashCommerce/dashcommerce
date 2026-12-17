@@ -1,5 +1,0 @@
----
-"@dashcommerce/core": minor
----
-
-Vendors can apply to sell from the storefront. Mount `<VendorApplication />` (from `@dashcommerce/core/astro/components/VendorApplication.astro`) on a "Sell with us" page: it asks for the shop's name, email, the country they'll be paid in, what they sell and a link to their website or social page. Applications appear in a new **Applications** section on the Vendors page, where the operator approves, declines or deletes them. Approving creates the vendor and emails them their settings link, where they set up payouts and shipping. A new **New vendors** setting on the Multi-vendor tab chooses how sellers join: **Approve each application** (the default), **Anyone can sign up** (the settings link is emailed at once) or **Closed**. The form takes applications only on a marketplace, and it is guarded against spam: a hidden field, at most 5 applications an hour from one network and 100 a day for the store, and the same answer whether or not an email is already known.

@@ -1,5 +1,201 @@
 # Changelog — @dashcommerce/core
 
+## 0.10.0
+
+### Minor Changes
+
+- [#231](https://github.com/emdashCommerce/dashcommerce/pull/231) [`d58979f`](https://github.com/emdashCommerce/dashcommerce/commit/d58979f2736b275cfc11200960e3e387a55f554e) Thanks [@cavewebs](https://github.com/cavewebs)! - Fixes from a walkthrough of the admin on a test store.
+
+  - **New products start as a simple, in-stock product.** The products collection wrote its field defaults under `default`, but EmDash reads `defaultValue`, so every default was dropped. A new product opened with an empty Product Type and Stock Status, and saving failed with "Stock Status is required". `defineProductsCollection()` and the starter seed now use `defaultValue`. Plugins can't change field definitions, and EmDash's field editor has no default setting, so an existing store keeps its empty defaults until each field is updated once through EmDash's schema API (`PUT /_emdash/api/schema/collections/products/fields/<slug>` with `{"defaultValue": …}`, as an Admin): `type` `simple`, `stock_status` `instock`, `backorders` `no`, `manage_stock` `true`, `tax_class` `standard`, `featured`, `is_downloadable` and `is_virtual` `false`, `button_text` `Buy now`.
+  - **The price box takes a normal price.** It shows the currency symbol, so typing 24 meant $24 but was stored as $0.24. It now takes 24.99 and stores 2499, using each currency's decimals (JPY has none, KWD has three). Stored prices are unchanged.
+  - **Country lists read A to Z by name**, at checkout and in the admin, instead of by ISO code.
+  - **A "Live stock" section in the product editor** (EmDash 1.8+). Stock Quantity is the starting count; orders and refunds move a live count kept apart from it, so the editor still showed 20 after one sale left 19. The section shows the live count, and each variant's by SKU. The public `stock` route now includes each variant's `sku`.
+  - **The Customers list no longer labels buyers Guest.** Shoppers buy with their email and nothing links a customer to a login, so every buyer showed as Guest. The Account column and its filter are gone, and `admin/customers` ignores the old `guest` parameter.
+
+- [#231](https://github.com/emdashCommerce/dashcommerce/pull/231) [`36af4d0`](https://github.com/emdashCommerce/dashcommerce/commit/36af4d003573108c641dccd4abee3cff00b04368) Thanks [@cavewebs](https://github.com/cavewebs)! - Buyer accounts. Buyers sign in to the store with a one-time link emailed to them, with no password, and stay signed in on that browser for 30 days. The account page lists their orders with details, downloads, subscriptions and saved addresses, has a profile form, and opens Stripe's billing portal directly. Orders placed before signing up under the same email show up automatically, and checkout fills in a signed-in buyer's email and default address.
+
+  Off by default: turn on "Customer accounts" under Settings → Customer accounts. Sign-in links need an email provider (EmDash → Settings → Email); the settings page warns when none is set.
+
+  The session cookie is `dashcommerce_account` (HttpOnly, SameSite=Lax, Secure on https). The storefront's `/account/verify` page sets it; plugin routes only read it. New pages in the starter: `src/pages/account/verify.astro` and `src/pages/account/sign-out.astro`; `account/index.astro` and `checkout.astro` changed. Sites built from an older starter need those copied over.
+
+  Behind a proxy such as Railway, set `EMDASH_TRUSTED_PROXY_HEADERS` to the header that carries the client IP, so sign-in requests are limited per IP. Without it, links are limited per email (one a minute) and per store (1,000 an hour).
+
+  Also: a Stripe hosted checkout whose email differs in letter case from an existing customer now links to that customer instead of creating a second one.
+
+- [#231](https://github.com/emdashCommerce/dashcommerce/pull/231) [`10ecfe7`](https://github.com/emdashCommerce/dashcommerce/commit/10ecfe752b9e5070a0cb52fe07b44dbafafe6638) Thanks [@cavewebs](https://github.com/cavewebs)! - Add an integration events outbox and authorised extension routes so a sibling plugin (print-on-demand) can read paid orders, list variants, and mark an order fulfilled with tracking.
+
+  Core writes idempotent `order.paid`, `order.cancelled` and `order.refunded` rows. Extensions authenticate with `X-DashCommerce-Extension-Secret` stored in Settings. EmDash plugins cannot call each other in-process; the HTTP routes are the contract. Existing stores without a secret or tracking fields are unchanged.
+
+- [#231](https://github.com/emdashCommerce/dashcommerce/pull/231) [`452a643`](https://github.com/emdashCommerce/dashcommerce/commit/452a643255eb7cde7a16874192f7f58e7597d741) Thanks [@cavewebs](https://github.com/cavewebs)! - The Settings page is split into tabs: **General**, **Payments**, **Multi-vendor**, **Reviews**, **Downloads** and **Marketing**. Save all still saves every tab's changes at once. A tab with unsaved changes shows how many, and a tab with a field that needs attention shows a red count, so nothing on a closed tab goes unnoticed. After a save that fails on a closed tab, that tab opens. The "Finish setup" and "Payments aren't set up yet" notices have a **Go to Payments** button. Arrow keys, Home and End move between tabs.
+
+- [#231](https://github.com/emdashCommerce/dashcommerce/pull/231) [`f15db5d`](https://github.com/emdashCommerce/dashcommerce/commit/f15db5d6667e7fabd53447b8b79cdddfcb3489d6) Thanks [@cavewebs](https://github.com/cavewebs)! - Let a sibling plugin register a live shipping rate provider for the cart items it owns (print-on-demand). Mixed carts add those quotes to the merchant's own rates. Timeouts fall back to the merchant flat rate. Successful quotes are cached per cart hash. Stores with no provider are unchanged.
+
+- [#231](https://github.com/emdashCommerce/dashcommerce/pull/231) [`0888d78`](https://github.com/emdashCommerce/dashcommerce/commit/0888d780c9e21c34c4caea199dab272421b07264) Thanks [@cavewebs](https://github.com/cavewebs)! - Brand fonts: store admins pick a heading and a body Google Font per skin in Appearance → Customize, with a preview, and the storefront loads them.
+
+- [#231](https://github.com/emdashCommerce/dashcommerce/pull/231) [`d968e71`](https://github.com/emdashCommerce/dashcommerce/commit/d968e71a79c8b71e9f8fc3aad363d7302b69b5e9) Thanks [@cavewebs](https://github.com/cavewebs)! - Let store admins restyle a skin from Appearance: pick a named colour scheme, or set brand colours per token.
+
+  Skins may declare optional `colors` and `schemes` on `dashcommerce-skin.json` in the v2 sidecar shape (`{ token, label, default }` and `{ id, name, values }`). Scheme id `default` is the skin's own look, so existing stores do not change until a merchant saves a scheme or override. Values are hex, rgb() or hsl() only. `SkinHead` emits a small scoped `html[data-skin]{--token:…}` block after the skin CSS. Built-in Calm, Bold and Precision each ship four schemes.
+
+- [#231](https://github.com/emdashCommerce/dashcommerce/pull/231) [`de230f7`](https://github.com/emdashCommerce/dashcommerce/commit/de230f70bf07333cccb848c3a36d4ac74d47a441) Thanks [@cavewebs](https://github.com/cavewebs)! - Add a Storefront text admin screen and `t()` helper so merchants can change customer-facing chrome without editing templates. Existing shops keep the English defaults until they save overrides.
+
+- [#231](https://github.com/emdashCommerce/dashcommerce/pull/231) [`52609d1`](https://github.com/emdashCommerce/dashcommerce/commit/52609d1f855002a650eed70a8ff768e5c5e5e5ad) Thanks [@cavewebs](https://github.com/cavewebs)! - A second webhook secret for Stripe Connect. Stripe sends a vendor's `account.updated` (they finished onboarding and can sell) and `payout.*` (their payout emails) only through a "Connected accounts" destination, which signs with its own `whsec_`. Until now those events failed the signature check, so a vendor became ready only when an Admin pressed Refresh on the Vendors page.
+
+  - New setting `stripeConnectWebhookSecret`, under Settings → Multi-vendor while "Enable multi-vendor marketplace" is ticked. Like the other secrets it is write-only, masked when read back, and only an Admin can change it.
+  - `checkout/webhook` tries the main Stripe webhook secret first, then the Connect secret, and accepts the event if either verifies. An event only the Connect secret verifies is acted on only if it is `account.updated` about the connected account it came from or a `payout.*` from a connected account; anything else is answered 200 and ignored, since vendors can cause events on their own accounts. A signature neither secret verifies still gets a 400, and a redelivered event is still recorded once.
+  - The Vendors page says whether vendor status updates automatically or needs Refresh after onboarding.
+
+  To set it up, add a destination in Stripe with **Events from: Connected accounts**, the events `account.updated`, `payout.paid`, `payout.failed`, `payout.canceled` and `payout.updated`, and the same webhook URL, then paste its signing secret into the new field.
+
+- [#231](https://github.com/emdashCommerce/dashcommerce/pull/231) [`c125298`](https://github.com/emdashCommerce/dashcommerce/commit/c125298f74922ed85156294af15d970761090647) Thanks [@cavewebs](https://github.com/cavewebs)! - Add product variant admin CRUD, a public variants list, and a storefront picker so variable products (sizes, colours) can be bought.
+
+  Merchants manage variants under **Variants**. The product page shows option selects, updates price/stock/image for the chosen combination, and sends `variantId` to the cart. Out-of-stock options are disabled. Existing simple products are unchanged.
+
+- [#231](https://github.com/emdashCommerce/dashcommerce/pull/231) [`839e9d7`](https://github.com/emdashCommerce/dashcommerce/commit/839e9d79cf6ea194f8e476c0fd11c5656e0b01e0) Thanks [@cavewebs](https://github.com/cavewebs)! - Vendors can apply to sell from the storefront. Mount `<VendorApplication />` (from `@dashcommerce/core/astro/components/VendorApplication.astro`) on a "Sell with us" page: it asks for the shop's name, email, the country they'll be paid in, what they sell and a link to their website or social page. Applications appear in a new **Applications** section on the Vendors page, where the operator approves, declines or deletes them. Approving creates the vendor and emails them their settings link, where they set up payouts and shipping. A new **New vendors** setting on the Multi-vendor tab chooses how sellers join: **Approve each application** (the default), **Anyone can sign up** (the settings link is emailed at once) or **Closed**. The form takes applications only on a marketplace, and it is guarded against spam: a hidden field, at most 5 applications an hour from one network and 100 a day for the store, and the same answer whether or not an email is already known.
+
+- [#231](https://github.com/emdashCommerce/dashcommerce/pull/231) [`5f5f016`](https://github.com/emdashCommerce/dashcommerce/commit/5f5f0168285ee336bf24d284c22beda0f0a6e8b0) Thanks [@cavewebs](https://github.com/cavewebs)! - A coupon now has an owner, and on a marketplace it discounts only its owner's products.
+
+  **Action needed on a marketplace store: your existing coupons stop discounting vendors' products.** Every coupon you have today belongs to the store. After this upgrade a store coupon takes its discount from your own products only, and the cart refuses it ("Coupon does not apply to any item in cart.") when it holds vendors' products only. To keep discounting a vendor's products, create a coupon owned by that vendor: Coupons, New coupon, Owner. A coupon has one owner, so a promotion across several vendors needs one coupon per vendor, each with its own code.
+
+  The rules:
+
+  - A vendor's coupon discounts only that vendor's products. The vendor bears it: it comes off their payout, and your fee on those products falls with it, because your fee is charged on the discounted price.
+  - The store's coupon (no owner) discounts only your own products.
+  - A coupon never takes money from another seller. A fixed amount larger than its owner's products in the cart stops at those products.
+  - A percentage, a fixed amount, and the minimum and maximum spend are all measured against the owner's products in the cart, not the whole cart. A product coupon's included and excluded products work as before, within the owner's products.
+  - A vendor's free-shipping coupon takes that vendor's shipping fee to zero and touches nobody else's shipping. The fee stays in the cart and on the order as a zero. Your own free-shipping coupon frees only your shipping method, as before.
+  - A cart that has products but none of a coupon's owner's refuses the coupon, and a coupon already on a cart is removed when its owner's last product leaves.
+  - A shopper can use coupons from different owners in one cart, each coming off its own seller, unless a coupon is set not to combine with others.
+  - Only an Admin can choose a coupon's owner, or edit or delete a coupon a vendor owns; an Editor gets a 403. Editors still create and edit the store's own coupons. Vendors cannot create coupons themselves yet: you create them on a vendor's behalf, and there are no limits for you to set on them.
+
+  How a payment is divided now reads what each coupon took off each product, instead of sharing the cart's whole discount over every product by price. A product coupon no longer reduces what other sellers are paid. If several coupons together take more off one seller than that seller's products cost, a checkout that pays a vendor is refused with a 409 before anything is charged, where the excess used to come off the other sellers.
+
+  A store on Stripe with Connect off has no marketplace. The store's own coupons apply to every eligible product as before, whoever owns the product. A coupon owned by a vendor is refused there, because the store would bear it. A vendor's settings link does not work there either.
+
+  For developers: `Coupon.vendorId` is the owner. An applied coupon on a cart carries `vendorId` (on a marketplace) and `lineDiscounts`, the minor units it takes off each line by line id; they add up to its `discountAmount` and are worked out again from the stored coupon whenever the cart changes and at checkout.
+
+- [#231](https://github.com/emdashCommerce/dashcommerce/pull/231) [`4cfc44b`](https://github.com/emdashCommerce/dashcommerce/commit/4cfc44b43abf2524c07ddf3ccddb3ca8f0a825d7) Thanks [@cavewebs](https://github.com/cavewebs)! - A vendor now has a payout country, chosen before their payout account is created and checked with the payment provider.
+
+  - Providers can implement `listPayoutCountries(ctx, credentials)` to say which countries the store's account can pay vendors in. Stripe reads its supported countries from Stripe, and Paystack reports the countries of the store's own Paystack account. A provider that does not implement it, or returns `null`, accepts any country as before.
+  - Core refuses a Stripe Connect account, a provider payout account or a typed-in account id in a country the provider does not list, and records the country on the vendor as `payoutCountry`. The country cannot change while the vendor has a payout account.
+  - Stripe Connect onboarding now needs a country for a new vendor. Sending a fresh link to a vendor who already has a Stripe account is unchanged.
+  - Adding a vendor with an existing provider account id, or typing in a new one when editing a vendor, now needs `payoutCountry`. The Vendors page has a Payout country field for both.
+  - Vendors onboarded before this keep working. A Stripe vendor's country is filled in from their account the next time it is refreshed, and an existing typed-in account can be saved again without a country.
+
+- [#231](https://github.com/emdashCommerce/dashcommerce/pull/231) [`88f3cfc`](https://github.com/emdashCommerce/dashcommerce/commit/88f3cfc0609340e812accc7e470f7b2b12702fc1) Thanks [@cavewebs](https://github.com/cavewebs)! - A vendor's products can only be bought while the vendor is ready to sell, and the operator can suspend a vendor.
+
+  - A vendor is ready when they are not suspended and have an active payout account with the store's active payment provider: on Stripe Connect a connected account that can take charges, on a split provider an active payout account with that provider.
+  - `cart/items` answers 409 with code `seller_unavailable` for a product whose vendor is not ready. The message does not name the vendor or say why.
+  - Checkout asks again for every line, so a vendor suspended after an item went into the cart cannot be paid. The line is reported as `seller unavailable` in the cart validation errors.
+  - `PATCH admin/vendors/item` takes `suspended: true | false` (Admin only), and the Edit vendor form has a Selling field for it.
+  - `GET admin/vendors` returns `sellBlock` on each vendor: `null`, `suspended`, `no_payout_account` or `missing`.
+
+  A store on Stripe with Connect off is unchanged: it has no marketplace, and the platform sells vendor products itself. A suspended vendor's products are refused there too.
+
+- [#231](https://github.com/emdashCommerce/dashcommerce/pull/231) [`0c126b4`](https://github.com/emdashCommerce/dashcommerce/commit/0c126b4d4921a285aed68ee2cffcd9003e72a5f4) Thanks [@cavewebs](https://github.com/cavewebs)! - Vendors can now manage their own selling settings through a link you send them, and they are emailed their part of every new order.
+
+  **The settings link.** There is still no vendor login. An Admin sends a vendor a link with `POST /admin/vendors/settings-link` and the vendor's id. The answer carries the link so you can copy it, and the link is emailed to the vendor when the store can send mail. This change is the server side only: the page the link opens (`/vendor/settings`) and the button on the Vendors page come with the next change, so do not send links before you have that page. With the link a vendor can:
+
+  - choose the country they are paid in, from the countries your payment provider pays in, until they have a payout account;
+  - on Stripe Connect, start or continue Stripe's payout onboarding. With any other provider you still add the vendor's payout account on the Vendors page;
+  - set where they ship and what it costs;
+  - create coupons for their own products and switch them off and on. A coupon code can exist once in the store, so a code somebody already uses is refused.
+
+  What a vendor cannot do with it: see or change another vendor, your own coupons, their platform fee, their payout account or any store setting.
+
+  A link works for 7 days and for one vendor. Sending a vendor a new link stops every link you sent them before, so send a new one if a link reaches the wrong person. A suspended vendor's link stops working until you unsuspend them. Treat the link like a password for that vendor's settings: anyone who has it can change them until it expires or you replace it.
+
+  **The new-order email.** When an order is paid, each vendor with products on it gets one email: their own lines, the ship-to name and address when something of theirs ships, and what they are paid (items, discount, shipping, tax, your fee, and the amount paid to them). It never shows the shopper's email or phone, or other sellers' lines and amounts. If the order is on hold for your review, the email tells the vendor not to ship yet. Nothing is sent on a store without a marketplace or for an order of your own products only.
+
+  **Coupons are checked when they are created.** `POST /admin/coupons` now refuses a coupon it could not apply (an unknown discount type, a negative or non-numeric value, a percentage over 100) with a 400 instead of saving it. Coupons created on the Coupons page are unaffected.
+
+  For developers: the vendor routes are public and read the token from the `X-Vendor-Token` header only (`GET /vendor/settings`, `POST /vendor/settings/shipping-rules`, `/coupons`, `/coupon-status`, `/payout-country`, `/onboarding-link`). `GET /admin/vendors` items gain `shipsPhysical` (the vendor has at least one shipping rule) beside `sellBlock`. `Vendor.settingsLinkNonce` is part of what a link signs.
+
+- [#231](https://github.com/emdashCommerce/dashcommerce/pull/231) [`a304c7d`](https://github.com/emdashCommerce/dashcommerce/commit/a304c7dd571f047f214a205b65e0e0b48228b6dc) Thanks [@cavewebs](https://github.com/cavewebs)! - Vendors now have a settings page, and the Vendors page has the screens to go with it.
+
+  **Add the page to your store.** The settings link you send a vendor opens `/vendor/settings` on your site. A marketplace store needs that page before it sends links. Create `src/pages/vendor/settings.astro` and put this in it, inside your own layout:
+
+  ```astro
+  ---
+  import VendorSettings from "@dashcommerce/core/astro/components/VendorSettings.astro";
+  ---
+  <VendorSettings />
+  ```
+
+  Keep the path as it is: the link, and the way back from Stripe's payout onboarding, both go to `/vendor/settings`. Keep the page out of search engines and do not load third-party scripts on it.
+
+  **What a vendor sees there.**
+
+  - **Status**: whether they can sell, and what is missing if they cannot. A vendor with no shipping rules is told their physical products cannot be bought until they add where they ship.
+  - **Payouts**: they choose the country they are paid in, from the countries your payment provider pays in. On Stripe Connect a "Set up payouts" button then takes them to Stripe's onboarding and brings them back to the page. With any other provider the page tells them the store sets up their payout account, which you still do on the Vendors page.
+  - **Shipping**: a list of rules, each with its countries and one fee per order for each of your store's currencies. Fees are typed as amounts (5.00), not minor units. A country can be in one rule only. A currency left empty means they do not ship in it.
+  - **Coupons**: their coupons with what each does, its status and how often it was used, a button to switch each off and on, and a form for a new one: a percentage off their items, a fixed amount off their items, or free shipping on their items, with optional start and end dates and a usage limit.
+
+  A link that is wrong, expired or replaced shows one message asking the vendor to get a new link from you, and nothing else.
+
+  **On the Vendors page.**
+
+  - **Settings link**, on each vendor's row, sends that vendor a new link and shows it for you to copy, with when it expires and whether it was emailed. Only an Admin sees the button. Whoever holds the link can manage that vendor's shipping, coupons and payout setup, and sending a new link ends the old one.
+  - **Shipping rules** in the Edit vendor window, so you no longer need `PATCH admin/vendors/item` by hand to set them.
+  - A **Selling** column says why a vendor is not selling: "Selling", "Suspended" or "No payout account", with "no shipping rules (physical products cannot be bought)" added for a vendor who has none.
+
+  For developers: `VendorSettings.astro` takes no props and wraps `VendorSettingsIsland`. The page reads the token from the URL fragment, keeps it in `sessionStorage` under one key for the tab, removes it from the address bar, and sends it only as the `X-Vendor-Token` header. New storefront class names, for skins: `dc-vendor-settings`, `dc-vendor-settings__section`, `dc-vendor-settings__countries`, `dc-vendor-settings__table`, `dc-vendor-settings__error`, `dc-vendor-settings__ok`.
+
+- [#231](https://github.com/emdashCommerce/dashcommerce/pull/231) [`d47c566`](https://github.com/emdashCommerce/dashcommerce/commit/d47c566d511467a69e50d89d9d918f4b6ed42015) Thanks [@cavewebs](https://github.com/cavewebs)! - Each vendor now ships their own products and charges their own shipping fee.
+
+  - A vendor has shipping rules: a list of countries and one fee per order for each currency they sell in. A country in no rule is not shipped to. There is no "everywhere" rule.
+  - A cart with physical items from a vendor adds that vendor's fee once the shopper's country is known, whatever the quantity. A cart with items from three vendors has three fees. Digital items carry no fee.
+  - Your own shipping zones and methods now cover only your own products. The shopper still picks one of your methods when the cart has your products in it; a cart of vendors' items alone needs none. Your weight-based and free-over-an-amount rates are worked out from your own items only.
+  - The cart and checkout summaries show one shipping row per vendor, with the vendor's name.
+  - If a vendor does not ship to the shopper's country, or has no fee in the cart's currency, checkout is refused with code `vendor_does_not_ship` and the affected `lineIds`, before anything is reserved or charged. The cart lists the same lines as `unshippableLineIds` as soon as a country is set, and `HostedCheckoutForm` names them.
+  - `cart/delivery` only offers countries that every vendor in the cart ships to.
+  - The fees are worked out again from the vendor's rules at checkout, so a fee changed while an item sat in a cart is the one charged.
+  - Orders record each vendor's shipping fee as `vendorShipping`.
+
+  **Action needed on a marketplace store.** A vendor's physical product cannot be added to a cart until the vendor has at least one shipping rule (`cart/items` answers 409 `seller_unavailable`), and one already in a cart is refused at checkout. Add rules for every vendor who sells physical products when you upgrade. There is no screen for this yet: an admin sets them with `PATCH admin/vendors/item`, for example `{ "shippingRules": [{ "countries": ["KE", "UG"], "fee": { "KES": 30000 } }] }`. The list replaces the vendor's rules; `[]` clears them. Country codes are two upper-case letters, a country can be in only one rule, and each fee is a whole number of minor units in one of the store's enabled currencies.
+
+  A coupon of your own that gives free shipping still frees only your own shipping method, not a vendor's fee. Each vendor is paid their own shipping fee; see the entry on how a payment is divided.
+
+  A store on Stripe with Connect off is unchanged: it has no marketplace, and your own shipping covers every product.
+
+  `cart/shipping-methods` now also returns `required`, which is `false` when the cart needs none of your methods.
+
+- [#231](https://github.com/emdashCommerce/dashcommerce/pull/231) [`87fe80e`](https://github.com/emdashCommerce/dashcommerce/commit/87fe80e54aaf8a1af6c203012c540ec31b2da26d) Thanks [@cavewebs](https://github.com/cavewebs)! - One payment is now divided between you and your vendors the same way on every payment provider. **This changes what vendors are paid on existing marketplace stores. Read the two provider sections before you upgrade.**
+
+  The rule, for each vendor in an order:
+
+  - Your fee is your fee percent of the vendor's items after discounts, rounded to the nearest minor unit. Shipping and tax carry no fee.
+  - The vendor is paid their items, less their part of the discounts, plus their shipping fee, plus the tax on their part of the order, less your fee.
+  - You keep your fee and nothing else from a vendor's items. Your own products' money stays with you, with no fee and no payout.
+
+  A discount comes off the seller whose coupon it is; see the entry on coupon owners. Tax is shared in proportion to what each seller is taxed on. All amounts are whole minor units and always add up to the amount charged. Which fee percent applies has not changed: the vendor's own if it is above 0, otherwise the store's.
+
+  **Stripe Connect.** A vendor's order is still one destination charge, and the vendor still receives the charge less your application fee. The fee is now worked out on the discounted item price, where it used to be worked out on the full price. With no coupon nothing changes. With a coupon your fee is smaller and the vendor receives more. Example: items 100.00, a 10.00 coupon, 5.00 vendor shipping, 9.00 tax and a 10% fee is a 104.00 charge. Your fee was 10.00 and the vendor received 94.00; your fee is now 9.00 and the vendor receives 95.00. A vendor whose fee is 100% is now refused at checkout, as it already was on other providers.
+
+  **Paystack, Flutterwave and other providers that split one payment.** A vendor's share used to be their full item prices less your fee; you kept all shipping and all tax, and bore every discount. A vendor's share now includes their shipping fee and their tax, and their part of any discount comes off it. The same example: the vendor used to receive 90.00 and you kept 14.00; the vendor now receives 95.00 and you keep 9.00. On a cart of vendors' items only, your fee is all you keep, and the provider's own transaction fee comes out of it. If your fee is smaller than the provider's fee, Paystack refuses the payment (the shopper sees `split_not_possible`) and Flutterwave does not split it and settles the whole payment to your main account. Check that your fee percent covers your provider's fee before upgrading. A coupon larger than your share of an order used to be refused at checkout; it is now accepted, because it comes off the vendors' shares.
+
+  With Stripe Tax, core does not know the tax until Stripe has taken the payment. The vendor on a Stripe Connect order still receives it, because they receive the charge less your fee. The order records that tax as zero in its per-seller table.
+
+  Vendors' tax is now paid to them. Whether a vendor or you must report that tax depends on your marketplace's tax position; this release only changes where the money goes.
+
+  Also in this release:
+
+  - Orders with a vendor's items record the per-seller table as `sellerSplits`: for each seller the items, discount, shipping, tax, fee percent, fee, the amount paid to the vendor and the vendor's payout account. The admin order detail API returns it. There is no screen for it yet. `Order.vendorSplits` was never written and is deprecated.
+  - One seller per cart where the provider needs it. Stripe Connect pays one vendor per payment, so on a Stripe Connect store `cart/items` now answers 409 `one_seller_per_cart` when a shopper adds an item from a different seller than the items already in their cart (another vendor, or your own products next to a vendor's). The cart is left as it was. `AddToCartIsland` shows the message and a "Start a new cart" button that empties the cart and adds the item. A cart that already holds several sellers is still refused at checkout, now with the same code and a clearer message. Stores on Paystack, Flutterwave or another provider that splits one payment keep taking carts from several sellers, and a Stripe store with Connect off is unchanged.
+  - Provider authors: `capabilities.multiSellerCheckout` says whether one checkout can pay several sellers. Missing means the same as `capabilities.splits`.
+  - If a cart's amounts cannot be divided exactly between its sellers, checkout is refused with a 409 before anything is charged.
+
+### Patch Changes
+
+- [#231](https://github.com/emdashCommerce/dashcommerce/pull/231) [`7a40b98`](https://github.com/emdashCommerce/dashcommerce/commit/7a40b98ce672418979a75990cd443c9888eaed65) Thanks [@cavewebs](https://github.com/cavewebs)! - Admin pages that stacked many sections now use tabs: **Vendors** (Vendors, Applications, Add a vendor), **Reports** (Revenue, Subscriptions, Top products, Top customers) and **Customize skin** (Schemes, Brand colours, Fonts). Settings, Appearance and Storefront text share the same tab bar, with arrow-key movement. Storefront text saves and discards one tab at a time and uses the full page width. Dropdowns draw their chevron clear of the border.
+
+  EmDash 0.37 support is restored: the vendor-application limit and the download signing secret no longer call KV methods 0.37 lacks, and the sign-in pages use the configured site URL behind a proxy on EmDash before 1.8. The Lite plugin no longer bundles vendor code it does not use.
+
+- [#231](https://github.com/emdashCommerce/dashcommerce/pull/231) [`4a5646c`](https://github.com/emdashCommerce/dashcommerce/commit/4a5646c1a4d8942b66e6e0a9c81be9d7a04eba73) Thanks [@cavewebs](https://github.com/cavewebs)! - Refunds on Stripe Connect vendor orders now come out of the vendor's balance. A vendor order is a destination charge, so the vendor holds the money and the platform holds its fee. The refund now reverses that transfer and returns the platform fee in the same proportion, so a full refund leaves both sides where they started. Before this, Stripe took the whole refund from the platform's balance and the vendor kept their share.
+
+  Core asks Stripe whether the payment went to a vendor, so this also applies to orders placed before the upgrade. Orders without a vendor are refunded as before.
+
+- [#231](https://github.com/emdashCommerce/dashcommerce/pull/231) [`d62c3dc`](https://github.com/emdashCommerce/dashcommerce/commit/d62c3dcf3cddd2b199470b90f8d9d7b63924703e) Thanks [@cavewebs](https://github.com/cavewebs)! - "Test Stripe connection" checks the secret key typed on the Settings page before it is saved, instead of reporting "not set".
+
 ## 0.9.1
 
 ### Patch Changes
