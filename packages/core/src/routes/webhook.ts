@@ -88,6 +88,26 @@ import { findVendorByStripeAccountId, upsertVendorFromStripeAccount } from "../v
 import { recordPayoutFromStripe } from "../vendors/payouts";
 import { type CheckoutDraftSnapshot, draftKey } from "./checkout";
 
+/**
+ * An event a Stripe "Connected accounts" destination may deliver for us to
+ * act on: `account.updated` about the account it came from, or `payout.*`
+ * from a connected account.
+ */
+function isOwnConnectedAccountEvent(payload: string): boolean {
+	try {
+		const event = JSON.parse(payload) as {
+			type?: unknown;
+			account?: unknown;
+			data?: { object?: { id?: unknown } };
+		};
+		if (typeof event.account !== "string" || !event.account) return false;
+		if (event.type === "account.updated") return event.data?.object?.id === event.account;
+		return typeof event.type === "string" && event.type.startsWith("payout.");
+	} catch {
+		return false;
+	}
+}
+
 type StripeEventsStore = StorageCollection<StripeEventRecord>;
 function stripeEventsStore(ctx: PluginContext): StripeEventsStore {
 	return (ctx.storage as unknown as { stripe_events: StripeEventsStore }).stripe_events;
@@ -196,10 +216,7 @@ async function releaseEventRecord(
 	rowId: string | null,
 	err: unknown,
 ): Promise<void> {
-	if (
-		!rowId ||
-		(!(err instanceof ConfirmationFailure) && !(err instanceof RetryableWebhookError))
-	)
+	if (!rowId || (!(err instanceof ConfirmationFailure) && !(err instanceof RetryableWebhookError)))
 		return;
 	try {
 		await stripeEventsStore(ctx).delete(rowId);
@@ -1012,7 +1029,8 @@ async function linkProviderOrderSubscription(
 			}
 			return;
 		}
-		if (!subscription) throw new Error("Provider did not identify the subscription for this charge");
+		if (!subscription)
+			throw new Error("Provider did not identify the subscription for this charge");
 
 		const local =
 			(await findProviderSubscription(ctx, providerId, subscription.providerSubscriptionId)) ??
@@ -1377,13 +1395,23 @@ export const webhookRoutes = {
 					headers: { "Content-Type": "application/json" },
 				});
 			}
-			const verified = await provider.verifyWebhook({
-				rawBody: payload,
-				signatureHeader: sigHeader,
-				secret,
-				headers: req.headers,
-				credentials: creds,
-			});
+			const verify = (withSecret: string) =>
+				provider.verifyWebhook({
+					rawBody: payload,
+					signatureHeader: sigHeader,
+					secret: withSecret,
+					headers: req.headers,
+					credentials: creds,
+				});
+			let verified = await verify(secret);
+			// A Stripe "Connected accounts" destination (vendors' account.updated
+			// and payout.*) signs with its own secret.
+			const connectSecret =
+				!verified.ok && provider.id === "stripe"
+					? await ctx.kv.get<string>("settings:stripeConnectWebhookSecret")
+					: null;
+			const viaConnectSecret = !!connectSecret;
+			if (connectSecret) verified = await verify(connectSecret);
 			if (!verified.ok) {
 				ctx.log.warn("Webhook signature invalid", {
 					providerId: provider.id,
@@ -1391,6 +1419,16 @@ export const webhookRoutes = {
 				});
 				return new Response(JSON.stringify({ error: `Invalid signature: ${verified.reason}` }), {
 					status: 400,
+					headers: { "Content-Type": "application/json" },
+				});
+			}
+
+			// Vendors can cause events on their own connected accounts, so the
+			// Connect secret vouches only for an account's own status and payouts.
+			if (verified.ok && viaConnectSecret && !isOwnConnectedAccountEvent(payload)) {
+				ctx.log.warn("Ignored a Connect-signed event outside account.updated / payout.*");
+				return new Response(JSON.stringify({ received: true, ignored: true }), {
+					status: 200,
 					headers: { "Content-Type": "application/json" },
 				});
 			}
@@ -1425,12 +1463,7 @@ export const webhookRoutes = {
 			// the same resource. `providerEventId` is Stripe `event.id`.
 			let dedupRowId: string | null = null;
 			if (providerEventId) {
-				dedupRowId = await recordStripeEvent(
-				ctx,
-				providerEventId,
-				eventTypeForDedup,
-				provider.id,
-			);
+				dedupRowId = await recordStripeEvent(ctx, providerEventId, eventTypeForDedup, provider.id);
 				if (!dedupRowId) {
 					return new Response(JSON.stringify({ received: true, duplicate: true }), {
 						status: 200,
@@ -1581,7 +1614,10 @@ export const webhookRoutes = {
 					case "refund.failed": {
 						try {
 							const recorded = await recordStripeInvoiceRefund(
-								ctx, event.data.object as StripeRefund, event.id, event.created ?? 0,
+								ctx,
+								event.data.object as StripeRefund,
+								event.id,
+								event.created ?? 0,
 							);
 							return Response.json({ received: true, subscriptionInvoiceRefund: recorded });
 						} catch (err) {

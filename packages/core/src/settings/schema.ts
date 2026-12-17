@@ -79,6 +79,7 @@ export const SETTINGS_KEYS = [
 	"stripeSecretKey",
 	"stripePublishableKey",
 	"stripeWebhookSecret",
+	"stripeConnectWebhookSecret",
 	"checkoutMode",
 	"paymentProvider",
 	"storefrontSkin",
@@ -91,6 +92,7 @@ export type SettingsKey = (typeof SETTINGS_KEYS)[number];
 export const SECRET_SETTINGS_KEYS: ReadonlySet<string> = new Set<string>([
 	"stripeSecretKey",
 	"stripeWebhookSecret",
+	"stripeConnectWebhookSecret",
 ]);
 
 /** Sentinel the admin form writes when a secret is left untouched. */
@@ -184,6 +186,7 @@ export function validateSettingsKey(
 		case "stripePublishableKey":
 			return asStringWithPrefix(value, key, ["pk_test_", "pk_live_"]);
 		case "stripeWebhookSecret":
+		case "stripeConnectWebhookSecret":
 			return asStringWithPrefix(value, key, ["whsec_"]);
 		case "checkoutMode": {
 			if (typeof value !== "string" || !CHECKOUT_MODES.includes(value as CheckoutMode)) {

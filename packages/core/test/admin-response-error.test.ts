@@ -3,7 +3,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { responseErrorMessage } from "../src/admin/response-error";
+import { responseError, responseErrorMessage } from "../src/admin/response-error";
 
 const fallback = "Request failed with 409";
 const json = (body: unknown, status = 409) =>
@@ -40,5 +40,18 @@ describe("admin request error message", () => {
 		);
 		expect(await responseErrorMessage(json({ ok: false }), fallback)).toBe(fallback);
 		expect(await responseErrorMessage(json({ error: "   " }), fallback)).toBe(fallback);
+	});
+
+	it("keeps the body on the thrown error, so a form can mark each field", async () => {
+		const res = json(
+			{ error: "invalid_settings", errors: { stripeSecretKey: "Must start with sk_" } },
+			400,
+		);
+		const err = await responseError(res, "Request failed with 400");
+		expect(err.message).toBe("invalid_settings");
+		expect(err.body).toEqual({
+			error: "invalid_settings",
+			errors: { stripeSecretKey: "Must start with sk_" },
+		});
 	});
 });
