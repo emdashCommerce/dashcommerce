@@ -141,6 +141,16 @@ describe("free checkout", () => {
 		expect(harness.getCol("orders").size).toBe(1);
 	});
 
+	it("never turns the same cart into a second order, even after the first one finished", async () => {
+		const harness = makeRouteContext(settings);
+		const cart = freeCart("sess_again", { updatedAt: "2026-12-17T10:00:00.000Z" });
+		expect((await checkout(harness, cart)).status).toBe(200);
+		expect((await checkout(harness, cart)).status).toBe(409);
+		const changed = { ...cart, updatedAt: "2026-12-17T10:05:00.000Z" };
+		expect((await checkout(harness, changed)).status).toBe(200);
+		expect(harness.getCol("orders").size).toBe(2);
+	});
+
 	it("still charges a cart that costs something", async () => {
 		const harness = makeRouteContext(settings, async () =>
 			Response.json({ id: "cs_test_1", url: "https://checkout.stripe.com/c/cs_test_1" }),

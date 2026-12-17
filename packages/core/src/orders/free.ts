@@ -59,14 +59,17 @@ export async function placeFreeOrder(
 	}
 
 	const now = Date.now();
-	// One cart, one order: a second submission while the first is running is refused.
-	const claimKey = `state:freeOrder:claim:${cart.sessionId}`;
+	// One cart, one order: the claim is per cart version and stays after the order is placed,
+	// so a request that read the cart before it was cleared cannot place it again.
+	// shortcut: one small KV key is left per free order; add a sweep if free orders run to millions.
+	const claimKey = `state:freeOrder:claim:${cart.sessionId}:${cart.updatedAt}`;
 	const claimed = await updateKv<number>(ctx, claimKey, (at) =>
 		at !== null && at > now - CLAIM_MS ? null : now,
 	);
 	if (!claimed) {
 		return refuse(409, "This order is already being placed.", "free_order_in_progress");
 	}
+	let placedOrder = false;
 	try {
 		const secret = await getOrCreateSigningSecret(ctx, LIMIT_SECRET_KEY);
 		const hourly = (list: number[] | null, limit: number) => {
@@ -91,9 +94,12 @@ export async function placeFreeOrder(
 				"free_order_limit",
 			);
 		}
-		return await createFreeOrder(ctx, cart, email, shippingAddress, siteUrl);
+		const placed = await createFreeOrder(ctx, cart, email, shippingAddress, siteUrl);
+		placedOrder = true;
+		return placed;
 	} finally {
-		await ctx.kv.delete(claimKey);
+		// Refused or failed: release the claim so the shopper can try again.
+		if (!placedOrder) await ctx.kv.delete(claimKey);
 	}
 }
 
