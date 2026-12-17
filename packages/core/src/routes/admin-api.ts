@@ -231,6 +231,12 @@ const SKIN_SETTINGS_KEYS: ReadonlySet<string> = new Set<string>([
 	"allowSkinPreview",
 ]);
 
+/**
+ * The storefront's wording, including checkout and order emails: admin-only,
+ * so an Editor cannot reword what shoppers are told about paying.
+ */
+const STOREFRONT_TEXT_SETTINGS_KEYS: ReadonlySet<string> = new Set<string>(["storefrontText"]);
+
 /** Skin ids a `storefrontSkin` setting may name: built-in plus uploaded. */
 async function knownSkinIds(ctx: PluginContext): Promise<Set<string>> {
 	const ids = new Set(BUILTIN_SKIN_IDS);
@@ -2901,6 +2907,12 @@ export const adminApiRoutes = {
 				}
 				if (!isAdmin(routeCtx) && Object.keys(body).some((k) => SKIN_SETTINGS_KEYS.has(k))) {
 					return adminOnly("Only an admin can change the store's skin settings.");
+				}
+				if (
+					!isAdmin(routeCtx) &&
+					Object.keys(body).some((k) => STOREFRONT_TEXT_SETTINGS_KEYS.has(k))
+				) {
+					return adminOnly("Only an admin can change storefront text.");
 				}
 				const currentEnabled = await ctx.kv.get<string[]>("settings:enabledCurrencies");
 				const skinIds =

@@ -79,7 +79,7 @@ const newsletterCta = String(t.footer_newsletter_cta ?? tx("footer.newsletterCta
 const copyrightTemplate = String(
 	t.footer_copyright ?? tx("footer.copyright", sf),
 );
-const copyrightHtml = copyrightTemplate
+const copyright = copyrightTemplate
 	.replace("{year}", String(year))
 	.replace("{title}", meta.title);
 
@@ -197,7 +197,7 @@ const flashOk = newsletterFlash === "subscribed" || newsletterFlash === "pending
   <!-- Bottom bar -->
   <div class="footer-bottom">
     <div class="container footer-bottom-row">
-      <p set:html={copyrightHtml} />
+      <p>{copyright}</p>
       {legalItems.length > 0 && (
         <nav aria-label={tx("footer.legalAria", sf)}>
           {legalItems.map((link) => (

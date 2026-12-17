@@ -18,7 +18,7 @@
  * Pay button.
  */
 import { COUNTRY_TABLE } from "../countries";
-import { t } from "../storefront-text";
+import { scriptJson, t } from "../storefront-text";
 import { loadStorefrontTextOverrides } from "../storefront-text-load";
 
 export interface Props {
@@ -97,7 +97,7 @@ const hcText = {
   payHintRedirect: t("checkout.payHintRedirect", text, { provider: providerLabel }),
 };
 ---
-<script type="application/json" id="hc-text" set:html={JSON.stringify(hcText)} />
+<script type="application/json" id="hc-text" set:html={scriptJson(hcText)} />
 
 <section
   class="hc"
