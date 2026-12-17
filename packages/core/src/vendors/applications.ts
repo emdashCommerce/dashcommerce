@@ -243,8 +243,9 @@ async function updateKv<T>(
 	ctx: PluginContext,
 	key: string,
 	next: (current: T | null) => T | null,
+	attempts = 20,
 ): Promise<boolean> {
-	for (let attempt = 0; attempt < 20; attempt++) {
+	for (let attempt = 0; attempt < attempts; attempt++) {
 		const current = await ctx.kv.getVersioned<T>(key);
 		const value = next(current?.value ?? null);
 		if (value === null) return false;
@@ -255,11 +256,14 @@ async function updateKv<T>(
 
 const DAY_FULL = "We're getting a lot of applications today. Please try again tomorrow.";
 const ADDRESS_FULL = "Too many applications from your network. Please try again in an hour.";
+// A place handed back keeps trying well past a taken one: a lost release shrinks the allowance.
+const RELEASE_ATTEMPTS = 200;
 
 /**
  * Take a place under both limits before an application is checked, so a
- * burst of requests cannot all pass. Give it back with `release()` when no
- * application is saved.
+ * burst of requests cannot all pass. The address goes first, so a request
+ * over its own limit never touches the store's count. Give the places back
+ * with `release()` when no application is saved.
  */
 export async function reserveApplication(
 	ctx: PluginContext,
@@ -268,26 +272,32 @@ export async function reserveApplication(
 	const keys = await limitKeys(ctx, address);
 	const stamp = Date.now();
 	const recent = (list: number[] | null) => (list ?? []).filter((t) => t > Date.now() - HOUR_MS);
-	const dayTaken = await updateKv<number>(ctx, keys.day, (n) =>
-		(n ?? 0) >= PER_STORE_PER_DAY ? null : (n ?? 0) + 1,
-	);
-	if (!dayTaken) return { error: DAY_FULL };
-	const releaseDay = () => updateKv<number>(ctx, keys.day, (n) => Math.max(0, (n ?? 1) - 1));
-	const addressTaken = await updateKv<number[]>(ctx, keys.address, (list) =>
-		recent(list).length >= PER_ADDRESS_PER_HOUR ? null : [...recent(list), stamp],
-	);
-	if (!addressTaken) {
-		await releaseDay();
-		return { error: ADDRESS_FULL };
-	}
-	return {
-		release: async () => {
-			await releaseDay();
-			await updateKv<number[]>(ctx, keys.address, (list) => {
+	const releaseAddress = () =>
+		updateKv<number[]>(
+			ctx,
+			keys.address,
+			(list) => {
 				const kept = recent(list);
 				const at = kept.indexOf(stamp);
 				return at === -1 ? kept : [...kept.slice(0, at), ...kept.slice(at + 1)];
-			});
+			},
+			RELEASE_ATTEMPTS,
+		);
+	const addressTaken = await updateKv<number[]>(ctx, keys.address, (list) =>
+		recent(list).length >= PER_ADDRESS_PER_HOUR ? null : [...recent(list), stamp],
+	);
+	if (!addressTaken) return { error: ADDRESS_FULL };
+	const dayTaken = await updateKv<number>(ctx, keys.day, (n) =>
+		(n ?? 0) >= PER_STORE_PER_DAY ? null : (n ?? 0) + 1,
+	);
+	if (!dayTaken) {
+		await releaseAddress();
+		return { error: DAY_FULL };
+	}
+	return {
+		release: async () => {
+			await updateKv<number>(ctx, keys.day, (n) => Math.max(0, (n ?? 1) - 1), RELEASE_ATTEMPTS);
+			await releaseAddress();
 		},
 	};
 }
