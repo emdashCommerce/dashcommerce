@@ -178,9 +178,17 @@ describe("brand fonts on the storefront", () => {
 	it("links the brand fonts for the active skin only", async () => {
 		const stored = {
 			storefrontSkin: "calm",
-			storefrontSkinColors: { skinId: "calm", schemeId: "", overrides: {}, fonts: { heading: "Lato" } },
+			storefrontSkinColors: {
+				skinId: "calm",
+				schemeId: "",
+				overrides: {},
+				fonts: { heading: "Lato" },
+			},
 		};
-		const calm = await getActiveSkin({ url: new URL("https://s.example/"), cookies: jar() }, settings(stored));
+		const calm = await getActiveSkin(
+			{ url: new URL("https://s.example/"), cookies: jar() },
+			settings(stored),
+		);
 		expect(calm?.brandFontsHref).toContain("family=Lato:wght@400;500;600;700;800;900");
 		expect(calm?.colorsHref).not.toBeNull();
 		const bold = await getActiveSkin(

@@ -1,8 +1,9 @@
 /**
- * Appearance colour editor: pick a skin scheme or set brand colours.
- * Live preview is a token sample on this page; Save writes the store setting.
+ * Appearance editor: pick a skin scheme, set brand colours and brand fonts.
+ * Colours preview as a token sample on this page; fonts preview in a frame
+ * served by the plugin (the admin's policy blocks Google Fonts here).
  * For a skin that is not active nothing is saved until "Activate with these
- * colours", because the store keeps one colour choice (the active skin's).
+ * changes", because the store keeps one choice (the active skin's).
  */
 
 import { useEffect, useMemo, useState } from "react";
@@ -18,7 +19,8 @@ import {
 	toColorInputValue,
 	tokenRole,
 } from "../../astro/skin-colors";
-import { Alert, Button, Input, toast, usePluginAPI } from "../kit";
+import { Alert, Button, Input, pluginRoute, toast, usePluginAPI } from "../kit";
+import { FontPicker, GoogleFontsList, isPickableFont } from "./FontPicker";
 import { T } from "../theme";
 
 export interface SkinColorsSkin {
@@ -75,13 +77,31 @@ export function SkinColorsEditor({ skin, saved, isActive, canManage, disabled, o
 	const [overrides, setOverrides] = useState<Record<string, string>>({});
 	const [drafts, setDrafts] = useState<Record<string, string>>({});
 	const [busy, setBusy] = useState(false);
+	const [heading, setHeading] = useState("");
+	const [body, setBody] = useState("");
+	const [previewSrc, setPreviewSrc] = useState("");
 
 	useEffect(() => {
 		const match = saved?.skinId === skin.id;
 		setSchemeId(match && saved.schemeId ? saved.schemeId : (defaultScheme(schemes)?.id ?? ""));
 		setOverrides(match ? { ...saved.overrides } : {});
 		setDrafts({});
+		setHeading(match ? (saved.fonts?.heading ?? "") : "");
+		setBody(match ? (saved.fonts?.body ?? "") : "");
 	}, [skin.id, saved, schemes]);
+
+	// Redraw the font preview shortly after the picks settle.
+	useEffect(() => {
+		const q = new URLSearchParams({
+			heading: isPickableFont(heading) ? heading : "",
+			body: isPickableFont(body) ? body : "",
+		});
+		const t = setTimeout(
+			() => setPreviewSrc(`${pluginRoute("admin/skins/font-preview")}?${q}`),
+			300,
+		);
+		return () => clearTimeout(t);
+	}, [heading, body]);
 
 	const selection: SkinColorSelection = {
 		skinId: skin.id,
@@ -94,7 +114,11 @@ export function SkinColorsEditor({ skin, saved, isActive, canManage, disabled, o
 	);
 	const warnings = useMemo(() => contrastWarnings(colors, values), [colors, values]);
 	const fallbackSchemeId = defaultScheme(schemes)?.id ?? "";
+	const savedFonts = saved?.skinId === skin.id ? saved.fonts : undefined;
+	const fontsDirty = (savedFonts?.heading ?? "") !== heading || (savedFonts?.body ?? "") !== body;
+	const fontsOk = isPickableFont(heading) && isPickableFont(body);
 	const dirty =
+		fontsDirty ||
 		(saved?.skinId === skin.id ? saved.schemeId : fallbackSchemeId) !== schemeId ||
 		JSON.stringify(saved?.skinId === skin.id ? saved.overrides : {}) !== JSON.stringify(overrides);
 
@@ -112,32 +136,96 @@ export function SkinColorsEditor({ skin, saved, isActive, canManage, disabled, o
 	}
 	const live = `${skin.manifest.name} is now live`;
 
+	// Every save carries the fonts, so a scheme pick never drops them.
+	function persist(next: SkinColorSelection) {
+		const withFonts = { ...next, fonts: { heading, body } };
+		return isActive
+			? post("admin/skins/colors", withFonts, "Changes saved")
+			: post("admin/skins/colors", { ...withFonts, activate: true }, live);
+	}
+
+	const saveButton = (
+		<Button
+			variant="primary"
+			disabled={!canManage || disabled || busy || !fontsOk || (isActive && !dirty)}
+			onClick={() => persist(selection)}
+		>
+			{busy
+				? isActive
+					? "Saving…"
+					: "Activating…"
+				: isActive
+					? "Save changes"
+					: "Activate with these changes"}
+		</Button>
+	);
+
+	const fontsSection = (
+		<div style={{ display: "grid", gap: 12 }}>
+			<div style={{ fontWeight: 600 }}>Fonts</div>
+			<p style={{ margin: 0, color: T.textMuted, fontSize: "0.9em" }}>
+				Pick Google Fonts for headings and body text. The skin decides where each one appears.
+			</p>
+			<GoogleFontsList />
+			<div
+				style={{
+					display: "grid",
+					gap: 16,
+					gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
+				}}
+			>
+				<div style={{ display: "grid", gap: 10, alignContent: "start" }}>
+					<FontPicker
+						label="Headings"
+						value={heading}
+						onChange={setHeading}
+						disabled={!canManage || disabled}
+					/>
+					<FontPicker
+						label="Body text"
+						value={body}
+						onChange={setBody}
+						disabled={!canManage || disabled}
+					/>
+					<div>
+						<Button
+							disabled={!canManage || disabled || busy || (heading === "" && body === "")}
+							onClick={() => {
+								setHeading("");
+								setBody("");
+							}}
+						>
+							Use skin fonts
+						</Button>
+					</div>
+				</div>
+				{previewSrc && (
+					<iframe
+						title="Font preview"
+						src={previewSrc}
+						style={{
+							width: "100%",
+							height: 220,
+							border: `1px solid ${T.hairline}`,
+							borderRadius: 8,
+						}}
+					/>
+				)}
+			</div>
+		</div>
+	);
+
 	if (colors.length === 0) {
 		return (
-			<div style={{ display: "grid", gap: 12 }}>
+			<div style={{ display: "grid", gap: 16 }}>
 				<Alert type="info" title="No colour tokens">
 					This skin does not declare colour tokens, so schemes and brand colours are not available.
 					Skins that ship `colors` and `schemes` in dashcommerce-skin.json can be restyled here.
 				</Alert>
-				{!isActive && (
-					<div>
-						<Button
-							variant="primary"
-							disabled={!canManage || disabled || busy}
-							onClick={() => post("admin/skins/activate", { id: skin.id }, live)}
-						>
-							{busy ? "Activating…" : "Activate"}
-						</Button>
-					</div>
-				)}
+				{fontsSection}
+				<div>{saveButton}</div>
 			</div>
 		);
-	}
-
-	function persist(next: SkinColorSelection) {
-		return isActive
-			? post("admin/skins/colors", next, "Store colours saved")
-			: post("admin/skins/colors", { ...next, activate: true }, live);
 	}
 
 	function pickScheme(id: string) {
@@ -340,19 +428,7 @@ export function SkinColorsEditor({ skin, saved, isActive, canManage, disabled, o
 						);
 					})}
 					<div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-						<Button
-							variant="primary"
-							disabled={!canManage || disabled || busy || (isActive && !dirty)}
-							onClick={() => persist(selection)}
-						>
-							{busy
-								? isActive
-									? "Saving…"
-									: "Activating…"
-								: isActive
-									? "Save colours"
-									: "Activate with these colours"}
-						</Button>
+						{saveButton}
 						<Button
 							disabled={!canManage || disabled || busy || Object.keys(overrides).length === 0}
 							onClick={() => {
@@ -411,6 +487,8 @@ export function SkinColorsEditor({ skin, saved, isActive, canManage, disabled, o
 					</div>
 				</div>
 			</div>
+
+			{fontsSection}
 
 			{warnings.length > 0 && (
 				<Alert type="warning" title="Contrast">

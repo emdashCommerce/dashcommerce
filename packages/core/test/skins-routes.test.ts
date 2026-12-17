@@ -356,8 +356,12 @@ describe("brand fonts", () => {
 			user: ADMIN,
 		});
 		expect(res.status).toBe(200);
-		expect((h.kvStore.get("settings:storefrontSkinColors") as { fonts: unknown }).fonts).toEqual(fonts);
-		const css = await h.call("skins/colors", { url: "https://shop.example/x/skins/colors?id=calm" });
+		expect((h.kvStore.get("settings:storefrontSkinColors") as { fonts: unknown }).fonts).toEqual(
+			fonts,
+		);
+		const css = await h.call("skins/colors", {
+			url: "https://shop.example/x/skins/colors?id=calm",
+		});
 		expect(await css.text()).toContain('--font-display:"Playfair Display"');
 	});
 
@@ -405,7 +409,9 @@ describe("brand fonts", () => {
 			user: ADMIN,
 		});
 		expect(ok.status).toBe(200);
-		const css = await h.call("skins/colors", { url: "https://shop.example/x/skins/colors?id=plain" });
+		const css = await h.call("skins/colors", {
+			url: "https://shop.example/x/skins/colors?id=plain",
+		});
 		expect(await css.text()).toContain("--font-sans:");
 		const bad = await h.call("admin/skins/colors", {
 			input: { skinId: "plain", overrides: { "--bg": "#ffffff" } },
@@ -416,7 +422,8 @@ describe("brand fonts", () => {
 
 	it("font-preview is admin-only, escapes, and sends the locked-down headers", async () => {
 		const h = setup();
-		const url = "https://shop.example/x/admin/skins/font-preview?heading=Playfair%20Display&body=Nope";
+		const url =
+			"https://shop.example/x/admin/skins/font-preview?heading=Playfair%20Display&body=Nope";
 		const editor = await h.call("admin/skins/font-preview", { url, user: EDITOR });
 		expect(editor.status).toBe(403);
 		const res = await h.call("admin/skins/font-preview", { url, user: ADMIN });

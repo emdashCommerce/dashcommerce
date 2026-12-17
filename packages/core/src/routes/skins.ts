@@ -473,7 +473,10 @@ export const skinsRoutes = {
 					const v = (body.fonts as Record<string, unknown>)[slot];
 					if (v === undefined || v === null || v === "") continue;
 					if (!isGoogleFont(v)) {
-						return json({ error: `"${String(v).slice(0, 60)}" is not a Google font in the list.` }, 400);
+						return json(
+							{ error: `"${String(v).slice(0, 60)}" is not a Google font in the list.` },
+							400,
+						);
 					}
 					picked[slot] = v;
 				}
@@ -487,7 +490,7 @@ export const skinsRoutes = {
 				schemeId,
 				overrideCount: Object.keys(overrides).length,
 			});
-			// Activate with these colours: only after every check above passed.
+			// Activate with these changes: only after every check above passed.
 			const activate = body.activate === true;
 			if (activate) {
 				await ctx.kv.set(`settings:${STOREFRONT_SKIN_SETTING}`, body.skinId);

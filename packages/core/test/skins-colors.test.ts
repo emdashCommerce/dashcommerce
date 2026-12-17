@@ -201,7 +201,9 @@ describe("resolve and emit", () => {
 			overrides: {},
 			fonts: { body: "Lato" },
 		});
-		expect(css).toBe('html[data-skin="calm"]{--font-sans:"Lato",ui-sans-serif, system-ui, sans-serif}');
+		expect(css).toBe(
+			'html[data-skin="calm"]{--font-sans:"Lato",ui-sans-serif, system-ui, sans-serif}',
+		);
 	});
 
 	it("parseColorSelection keeps listed fonts and drops the rest", () => {
