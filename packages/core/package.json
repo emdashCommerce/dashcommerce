@@ -1,6 +1,6 @@
 {
 	"name": "@dashcommerce/core",
-	"version": "0.10.0-preview.8",
+	"version": "0.10.0-preview.9",
 	"description": "DashCommerce — full WooCommerce-equivalent commerce plugin for EmDash CMS",
 	"type": "module",
 	"main": "dist/index.js",
