@@ -599,14 +599,20 @@ const hcText = {
     options.forEach((opt, i) => {
       const label = document.createElement("label");
       label.className = "hc-method-option" + (i === 0 ? " is-selected" : "");
+      // Markup holds no data; the name is set as text because it is typed in the admin.
       label.innerHTML = `
-        <input type="radio" name="hc-method" value="${opt.methodId}"${i === 0 ? " checked" : ""} />
-        <div class="hc-method-name">
-          ${opt.label}
-          ${opt.deliveryEstimate ? `<div class="hc-method-delivery">${fmtEstimate(opt.deliveryEstimate)}</div>` : ""}
-        </div>
-        <div class="hc-method-price">${formatMoney(opt.amount)}</div>
+        <input type="radio" name="hc-method" />
+        <div class="hc-method-name"><span></span><div class="hc-method-delivery"></div></div>
+        <div class="hc-method-price"></div>
       `;
+      const radio = label.querySelector<HTMLInputElement>("input")!;
+      radio.value = opt.methodId;
+      radio.checked = i === 0;
+      label.querySelector(".hc-method-name > span")!.textContent = opt.label;
+      const delivery = label.querySelector(".hc-method-delivery")!;
+      if (opt.deliveryEstimate) delivery.textContent = fmtEstimate(opt.deliveryEstimate);
+      else delivery.remove();
+      label.querySelector(".hc-method-price")!.textContent = formatMoney(opt.amount);
       methList.appendChild(label);
     });
     methList.querySelectorAll<HTMLInputElement>('input[name="hc-method"]').forEach((input) => {

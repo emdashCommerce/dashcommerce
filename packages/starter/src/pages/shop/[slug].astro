@@ -8,7 +8,7 @@ import ProductDetails, { type ProductDetailsProduct } from "@dashcommerce/core/a
 import SandboxedProductInfo from "../../components/SandboxedProductInfo.astro";
 import { SANDBOXED } from "../../lib/edition";
 import { formatPrice } from "../../lib/price";
-import { loadStorefrontTextOverrides, shopperCurrency, t } from "@dashcommerce/core/astro";
+import { loadStorefrontTextOverrides, scriptJson, shopperCurrency, t } from "@dashcommerce/core/astro";
 
 export const prerender = false;
 
@@ -142,7 +142,8 @@ const descBlocks = toBlocks(d.description);
 const descPlain = blocksToPlain(descBlocks);
 
 // JSON-LD
-const jsonLd = JSON.stringify({
+// scriptJson: a product title must not close the JSON-LD script tag.
+const jsonLd = scriptJson({
   "@context": "https://schema.org/",
   "@type": "Product",
   name: d.title,

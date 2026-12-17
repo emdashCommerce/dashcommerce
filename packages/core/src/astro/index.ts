@@ -35,6 +35,7 @@ export {
 	createT,
 	interpolate,
 	parseStorefrontText,
+	scriptJson,
 	t,
 	validateStorefrontText,
 	type StorefrontTextMap,
