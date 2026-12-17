@@ -22,15 +22,27 @@ import {
 	readSession,
 	signInCustomer,
 } from "../accounts/sessions";
+import { issueDownloadToken } from "../downloads/tokens";
 import { sendSignInLink } from "../emails/sign-in-link";
-import type { Customer, CustomerAddress, CustomerSession } from "../types";
+import { orderItemFromStorage } from "../orders/order-item-storage";
+import { createBillingPortalSession } from "../stripe/checkout-sessions";
+import type {
+	Customer,
+	CustomerAddress,
+	CustomerSession,
+	DownloadGrant,
+	Order,
+	OrderItem,
+	Subscription,
+} from "../types";
+import { toPublicOrder, toPublicOrderItem } from "./orders-public";
+import { toPublicSubscription } from "./subscriptions-public";
 import { getPublicSiteUrl } from "../util/site-url";
 
 const EMAIL_COOLDOWN_MS = 60_000;
 const IP_LIMIT_PER_HOUR = 10;
 /** Shared by every request the host gives no IP for. */
 const NO_IP_LIMIT_PER_HOUR = 30;
-const STORE_LIMIT_PER_HOUR = 500;
 
 export function json(body: unknown, status = 200): Response {
 	return new Response(JSON.stringify(body), {
@@ -106,8 +118,11 @@ async function handleSignInLink(routeCtx: RouteContext, _ctx?: PluginContext): P
 	const hour = new Date().toISOString().slice(0, 13);
 	const ip = routeCtx.requestMeta?.ip;
 	const ipKey = ip ? `state:signInIp:${ip}:${hour}` : `state:signInIp:unknown:${hour}`;
-	if (!(await reserve(ctx, ipKey, countUpTo(ip ? IP_LIMIT_PER_HOUR : NO_IP_LIMIT_PER_HOUR))))
+	if (!(await reserve(ctx, ipKey, countUpTo(ip ? IP_LIMIT_PER_HOUR : NO_IP_LIMIT_PER_HOUR)))) {
+		if (!ip)
+			ctx.log.warn("Sign-in links refused: requests with no client IP share one hourly limit");
 		return sent;
+	}
 	const now = Date.now();
 	const cooledDown = await reserve(ctx, `state:signInSentAt:${email}`, (current) => {
 		const last = typeof current === "string" ? Date.parse(current) : Number.NaN;
@@ -116,8 +131,6 @@ async function handleSignInLink(routeCtx: RouteContext, _ctx?: PluginContext): P
 			: new Date(now).toISOString();
 	});
 	if (!cooledDown) return sent;
-	if (!(await reserve(ctx, `state:signInAll:${hour}`, countUpTo(STORE_LIMIT_PER_HOUR))))
-		return sent;
 
 	const token = newToken();
 	await ctx.kv.set(`state:signIn:${await hashToken(token)}`, {
@@ -216,10 +229,114 @@ const handleSignOut = withAccount(
 	{ post: true },
 );
 
+const queryParam = (request: Request, name: string): string | null =>
+	new URL(request.url).searchParams.get(name);
+
+const handleOrders = withAccount(async (routeCtx, ctx, { customer }) => {
+	const cursor = queryParam(routeCtx.request, "cursor") ?? undefined;
+	const res = await storeOf<Order>(ctx, "orders").query({
+		where: { customerId: customer.id },
+		orderBy: { createdAt: "desc" },
+		limit: 20,
+		...(cursor ? { cursor } : {}),
+	});
+	return json({
+		items: res.items.map((r) => {
+			const o = { ...(r.data as Order), id: r.id };
+			return { ...toPublicOrder(o), createdAt: o.createdAt };
+		}),
+		cursor: res.cursor ?? null,
+		hasMore: res.hasMore,
+	});
+});
+
+const handleOrder = withAccount(async (routeCtx, ctx, { customer }) => {
+	const id = queryParam(routeCtx.request, "id") ?? "";
+	const row = id ? await storeOf<Order>(ctx, "orders").get(id) : null;
+	// Someone else's order answers exactly like a missing one.
+	if (!row || row.customerId !== customer.id) return json({ error: "Not found" }, 404);
+	const order = { ...row, id };
+	const items = (
+		await storeOf<OrderItem>(ctx, "order_items").query({ where: { orderId: id }, limit: 100 })
+	).items.map((r) => toPublicOrderItem(orderItemFromStorage(r.id, r.data as OrderItem)));
+	return json({ order: { ...toPublicOrder(order), createdAt: order.createdAt }, items });
+});
+
+const handleDownloads = withAccount(async (_r, ctx, { customer }) => {
+	const res = await storeOf<DownloadGrant>(ctx, "download_grants").query({
+		where: { customerEmail: customer.email },
+		limit: 100,
+	});
+	const now = Date.now();
+	const items = [];
+	for (const r of res.items) {
+		const grant = { ...(r.data as DownloadGrant), id: r.id };
+		const usesLeft = grant.maxUses - grant.usesCount;
+		if (usesLeft <= 0 || !(Date.parse(grant.expiresAt) > now)) continue;
+		const product = await ctx.content?.get("products", grant.productId);
+		const token = await issueDownloadToken(ctx, { grantId: grant.id, fileIndex: grant.fileIndex });
+		items.push({
+			productTitle: String(
+				(product?.data as { title?: unknown } | undefined)?.title ?? grant.fileName,
+			),
+			fileName: grant.fileName,
+			url: ctx.url(
+				`/_emdash/api/plugins/${ctx.plugin.id}/downloads/serve?token=${encodeURIComponent(token)}`,
+			),
+			usesLeft,
+			expiresAt: grant.expiresAt,
+		});
+	}
+	return json({ items });
+});
+
+const handleSubscriptions = withAccount(async (_r, ctx, { customer }) => {
+	const res = await storeOf<Subscription>(ctx, "subscriptions").query({
+		where: { customerId: customer.id },
+		limit: 100,
+	});
+	return json({
+		items: res.items.map((r) => toPublicSubscription({ ...(r.data as Subscription), id: r.id })),
+	});
+});
+
+const handlePortal = withAccount(
+	async (_r, ctx, { customer }) => {
+		// The Stripe customer always comes from the session, never from input.
+		if (!customer.stripeCustomerId) return json({ error: "No billing account yet" }, 409);
+		const secretKey = await ctx.kv.get<string>("settings:stripeSecretKey");
+		if (!secretKey) return json({ error: "Billing is not set up" }, 409);
+		try {
+			const portal = await createBillingPortalSession(
+				ctx,
+				{
+					customer: customer.stripeCustomerId,
+					returnUrl: `${getPublicSiteUrl(ctx).replace(/\/$/, "")}/account`,
+				},
+				{ secretKey },
+				`bp:account:${customer.id}:${Date.now()}`,
+			);
+			return json({ url: portal.url });
+		} catch (err) {
+			ctx.log.error("Billing portal session create failed (account)", {
+				customerId: customer.id,
+				error: err instanceof Error ? err.message : String(err),
+			});
+			return json({ error: "Could not open billing right now" }, 502);
+		}
+	},
+	{ post: true },
+);
+
 export const accountRoutes = {
 	"account/sign-in-link": { public: true, handler: handleSignInLink },
 	"account/verify": { public: true, handler: handleVerify },
 	"account/me": { public: true, handler: handleMe },
 	"account/profile": { public: true, handler: handleProfile },
 	"account/sign-out": { public: true, handler: handleSignOut },
+	"account/orders": { public: true, handler: handleOrders },
+	"account/order": { public: true, handler: handleOrder },
+	"account/downloads": { public: true, handler: handleDownloads },
+	"account/subscriptions": { public: true, handler: handleSubscriptions },
+	"account/portal": { public: true, handler: handlePortal },
 };

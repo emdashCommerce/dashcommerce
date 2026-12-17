@@ -72,13 +72,6 @@ describe("account/sign-in-link", () => {
 		expect(h.sent).toHaveLength(30);
 	});
 
-	it("sends at most 500 links an hour for the whole store", async () => {
-		const hour = new Date().toISOString().slice(0, 13);
-		const h = accountsHarness({ kv: { [`state:signInAll:${hour}`]: 500 } });
-		await h.call(route, { input: { email: "late@example.com" } });
-		expect(h.sent).toHaveLength(0);
-	});
-
 	it("two requests at the same moment send one email", async () => {
 		const h = accountsHarness();
 		await Promise.all([

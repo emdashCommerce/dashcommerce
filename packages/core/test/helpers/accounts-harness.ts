@@ -53,6 +53,47 @@ export function accountsHarness(
 		revisions.set(key, next++);
 		return { applied: true, revision: String(revisions.get(key)) };
 	};
+	// Honour orderBy, limit and cursor like the real host, so paging is tested.
+	const rawStorage = (ctx as unknown as { storage: Record<string, Record<string, unknown>> })
+		.storage;
+	type Q = {
+		where?: Record<string, unknown>;
+		orderBy?: Record<string, "asc" | "desc">;
+		limit?: number;
+		cursor?: string;
+	};
+	(ctx as unknown as { storage: unknown }).storage = new Proxy(
+		{},
+		{
+			get(_t, name: string) {
+				const col = rawStorage[name] as Record<string, unknown> & {
+					query: (
+						q?: Q,
+					) => Promise<{ items: Array<{ id: string; data: Record<string, unknown> }> }>;
+				};
+				return {
+					...col,
+					async query(q: Q = {}) {
+						const { items } = await col.query({ where: q.where, orderBy: q.orderBy });
+						const [[field, dir] = []] = Object.entries(q.orderBy ?? {});
+						if (field) {
+							items.sort((x, y) => {
+								const a = String(x.data[field] ?? "");
+								const b = String(y.data[field] ?? "");
+								return dir === "desc" ? b.localeCompare(a) : a.localeCompare(b);
+							});
+						}
+						const start = q.cursor ? Number(q.cursor) : 0;
+						const limit = Math.min(q.limit ?? 50, 100);
+						const page = items.slice(start, start + limit);
+						const hasMore = start + limit < items.length;
+						return { items: page, hasMore, ...(hasMore ? { cursor: String(start + limit) } : {}) };
+					},
+				};
+			},
+		},
+	);
+	(ctx as unknown as { plugin: unknown }).plugin = { id: "dashcommerce" };
 	const sent: SentEmail[] = [];
 	if (opts.email !== false) {
 		(ctx as unknown as { email: unknown }).email = {
