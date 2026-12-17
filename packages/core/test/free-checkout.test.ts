@@ -5,6 +5,8 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import type { RouteContext } from "emdash";
 import sandbox from "../src/sandbox-entry";
 import { makeRouteContext, ticketCart } from "./helpers/route-harness";
@@ -162,5 +164,22 @@ describe("free checkout", () => {
 		expect(res.status).toBe(200);
 		expect(res.body.url).toBe("https://checkout.stripe.com/c/cs_test_1");
 		expect(harness.getCol("orders").size).toBe(0);
+	});
+});
+
+describe("hosted checkout form for a free cart", () => {
+	const form = readFileSync(
+		fileURLToPath(new URL("../src/astro/components/HostedCheckoutForm.astro", import.meta.url)),
+		"utf8",
+	);
+
+	it("renders the email and address fields even when the payment provider collects them", () => {
+		expect(form).not.toContain("{!collectsDetails && (");
+		expect(form).toContain('<form id="hc-details-form" class="hc-form" novalidate hidden={collectsDetails}>');
+	});
+
+	it("shows them and saves them to the cart when the cart is free", () => {
+		expect(form).toContain("detailsForm.hidden = false;");
+		expect(form).toContain("if ((collectsDetails && !freeOrder) || !detailsForm) return true;");
 	});
 });

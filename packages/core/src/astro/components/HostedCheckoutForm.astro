@@ -163,8 +163,8 @@ const hcText = {
       <h2 class="hc-step-title">{t("checkout.paySecurely", text)}</h2>
     </div>
     <p class="hc-step-hint">{payHint}</p>
-    {!collectsDetails && (
-      <form id="hc-details-form" class="hc-form" novalidate>
+    {/* Hidden when the provider's page collects these; a free cart never reaches that page. */}
+    <form id="hc-details-form" class="hc-form" novalidate hidden={collectsDetails}>
         <fieldset class="hc-fieldset">
           <legend class="hc-legend">{t("checkout.yourDetails", text)}</legend>
           <label class="hc-label">
@@ -207,7 +207,6 @@ const hcText = {
           </div>
         </fieldset>
       </form>
-    )}
     {hasProviderChoice && (
       <fieldset class="hc-fieldset hc-provider-choices">
         <legend class="hc-legend">{t("checkout.paymentProvider", text)}</legend>
@@ -266,6 +265,7 @@ const hcText = {
   }
 
   .hc-form { display: grid; gap: 1rem; max-width: 30rem; }
+  .hc-form[hidden] { display: none; }
   .hc-row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: .875rem; }
   .hc-fieldset {
     border: 0;
@@ -436,7 +436,7 @@ const hcText = {
    * form's own messages shown) when something required is missing.
    */
   async function saveCustomerDetails(): Promise<boolean> {
-    if (collectsDetails || !detailsForm) return true;
+    if ((collectsDetails && !freeOrder) || !detailsForm) return true;
     if (!detailsForm.reportValidity()) return false;
     const country = (digitalOnly ? fieldValue("hc-details-country") : fieldValue("hc-country")).toUpperCase();
     const address = {
@@ -504,6 +504,7 @@ const hcText = {
   let freeOrder = false;
   function applyFreeLayout() {
     freeOrder = true;
+    if (detailsForm) detailsForm.hidden = false;
     if (providerChoices) providerChoices.hidden = true;
     if (payStepHint) payStepHint.textContent = TXT.freeHint ?? "Nothing to pay.";
     const waiting = payBtn?.disabled ?? false;
