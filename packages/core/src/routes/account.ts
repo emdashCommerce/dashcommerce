@@ -7,7 +7,7 @@
  * /account/verify page does (see `astro/account.ts`).
  */
 
-import type { PluginContext, RouteContext } from "emdash";
+import type { PluginContext, RouteContext, StorageCollection } from "emdash";
 import {
 	accountsEnabled,
 	hashToken,
@@ -165,8 +165,10 @@ export function withAccount(handler: AccountHandler, opts: { post?: boolean } = 
 	};
 }
 
-export function storeOf<T>(ctx: PluginContext, name: string) {
-	return (ctx.storage as unknown as Record<string, import("emdash").StorageCollection<T>>)[name];
+export function storeOf<T>(ctx: PluginContext, name: string): StorageCollection<T> {
+	return (ctx.storage as unknown as Record<string, StorageCollection<T>>)[
+		name
+	] as StorageCollection<T>;
 }
 
 async function addressesOf(ctx: PluginContext, customerId: string): Promise<CustomerAddress[]> {
