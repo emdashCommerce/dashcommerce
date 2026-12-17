@@ -117,10 +117,9 @@ export async function shippingCartHash(
 		.sort((a, b) => `${a.productId}:${a.variantId}`.localeCompare(`${b.productId}:${b.variantId}`));
 	const payload = JSON.stringify({
 		currency: cart.currency,
-		country: address.country,
-		region: address.region ?? "",
-		postalCode: address.postalCode ?? "",
-		freeShipping: cart.coupons.some((c) => c.freeShipping),
+		// The whole address and the same coupon rule providers are quoted with.
+		address,
+		freeShipping: cart.coupons.some((c) => c.freeShipping && !c.vendorId),
 		lines,
 		providers: listShippingRateProviders()
 			.map((p) => p.id)

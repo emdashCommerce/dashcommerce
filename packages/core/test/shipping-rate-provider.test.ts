@@ -10,6 +10,7 @@ import {
 	mixMethodId,
 	registerShippingRateProvider,
 	resetShippingRateProviders,
+	shippingCartHash,
 	type ShippingRateProvider,
 } from "../src/shipping/rate-provider";
 import { requoteShipping } from "../src/shipping/requote";
@@ -161,6 +162,44 @@ describe("shipping rate providers", () => {
 		} as unknown as CartState;
 		await resolveShippingRates({ ctx: ctx(), cart: c, methods: [flat("standard", 500)] });
 		expect(told).toEqual([false]);
+	});
+
+	it("offers nothing when the store has no method for its own physical lines", async () => {
+		registerShippingRateProvider(
+			podProvider({
+				quote: async () => [{ methodId: "ground", label: "Ground", amount: usd(800) }],
+			}),
+		);
+		const options = await resolveShippingRates({
+			ctx: ctx(),
+			cart: cart([
+				line({ lineId: "m", productId: "prod_hat" }),
+				line({ lineId: "p", productId: "prod_pod", variantId: "var_m" }),
+			]),
+			methods: [],
+		});
+		expect(options).toEqual([]);
+	});
+
+	it("keys cached quotes on what the provider is told", async () => {
+		const base = cart([line({ lineId: "p", productId: "prod_pod" })]);
+		const vendorCoupon = {
+			...base,
+			coupons: [{ code: "V", freeShipping: true, vendorId: "v1" }],
+		} as unknown as CartState;
+		const storeCoupon = {
+			...base,
+			coupons: [{ code: "S", freeShipping: true }],
+		} as unknown as CartState;
+		// A vendor's coupon does not change the platform's quote; the store's does.
+		expect(await shippingCartHash(vendorCoupon, addr())).toBe(await shippingCartHash(base, addr()));
+		expect(await shippingCartHash(storeCoupon, addr())).not.toBe(
+			await shippingCartHash(base, addr()),
+		);
+		// Providers get the whole address, so every part of it changes the key.
+		expect(await shippingCartHash(base, { ...addr(), city: "Albany" })).not.toBe(
+			await shippingCartHash(base, addr()),
+		);
 	});
 
 	it("combines merchant rates with provider rates on mixed carts", async () => {

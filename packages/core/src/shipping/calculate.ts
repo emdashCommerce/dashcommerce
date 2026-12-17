@@ -262,5 +262,7 @@ export async function resolveShippingRates(
 			: [];
 
 	if (live.length === 0 && claimed.size > 0) return [];
+	// The store's own physical lines need one of its methods, or they would ship unpriced.
+	if (merchant.length === 0 && unclaimed.some((item) => !item.isDigital)) return [];
 	return combineMerchantAndLive(merchant, live);
 }

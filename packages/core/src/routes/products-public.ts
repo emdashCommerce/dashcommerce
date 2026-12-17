@@ -37,14 +37,16 @@ export interface PublicVariant {
 	isActive: true;
 }
 
-async function resolveProductId(ctx: PluginContext, idOrSlug: string): Promise<string> {
+/** The id of a published product, by id or slug; null for a draft or an unknown one. */
+async function resolveProductId(ctx: PluginContext, idOrSlug: string): Promise<string | null> {
 	const content = ctx.content;
-	if (!content) return idOrSlug;
-	const direct = await content.get("products", idOrSlug);
-	if (direct) return direct.id;
-	const list = await content.list("products", { limit: 200 });
-	const hit = list.items.find((row) => row.slug === idOrSlug || row.id === idOrSlug);
-	return hit?.id ?? idOrSlug;
+	if (!content) return null;
+	const record =
+		(await content.get("products", idOrSlug)) ??
+		(await content.list("products", { limit: 200 })).items.find(
+			(row) => row.slug === idOrSlug || row.id === idOrSlug,
+		);
+	return record?.status === "published" ? record.id : null;
 }
 
 async function resolveImageUrl(
@@ -93,6 +95,7 @@ async function handleVariantList(ctx: PluginContext, routeCtx: RouteContext): Pr
 	if (!productIdParam) return json({ error: "productId required" }, 400);
 
 	const productId = await resolveProductId(ctx, productIdParam);
+	if (!productId) return json({ error: "Product not found" }, 404);
 	const limit = Math.min(200, Number.parseInt(url.searchParams.get("limit") ?? "100", 10) || 100);
 	const cursorParam = url.searchParams.get("cursor");
 	const listed = await listVariantsForProduct(ctx, productId, {

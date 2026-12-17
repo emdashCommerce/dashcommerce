@@ -54,6 +54,17 @@ async function list(ctx: PluginContext, productId: string) {
 }
 
 describe("GET /products/variants", () => {
+	it("answers 404 for a product that is not published, or not there", async () => {
+		const draft = variant({ id: "var_draft", productId: "prod_draft" });
+		const ctx = ctxWithVariants([draft]);
+		const content = ctx.content as unknown as { get: (c: string, id: string) => Promise<unknown> };
+		const get = content.get.bind(content);
+		content.get = async (c: string, id: string) =>
+			id === "prod_draft" ? { id, slug: "draft", status: "draft", data: {} } : get(c, id);
+		expect((await list(ctx, "prod_draft")).status).toBe(404);
+		expect((await list(ctx, "prod_missing")).status).toBe(404);
+	});
+
 	it("requires productId", async () => {
 		const res = await list(ctxWithVariants([]), "");
 		expect(res.status).toBe(400);
