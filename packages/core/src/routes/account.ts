@@ -37,6 +37,9 @@ import type {
 } from "../types";
 import { toPublicOrder, toPublicOrderItem } from "./orders-public";
 import { toPublicSubscription } from "./subscriptions-public";
+import { isValidCountryCode } from "../astro/countries";
+import type { Address, CountryCode } from "../types";
+import { randomId } from "../util/ids";
 import { getPublicSiteUrl } from "../util/site-url";
 
 const EMAIL_COOLDOWN_MS = 60_000;
@@ -328,6 +331,97 @@ const handlePortal = withAccount(
 	{ post: true },
 );
 
+const MAX_ADDRESSES = 10;
+
+const field = (v: unknown, required: boolean): string | null | undefined => {
+	const t = typeof v === "string" ? v.trim().slice(0, 200) : "";
+	if (t) return t;
+	return required ? null : undefined;
+};
+
+/** The address with every field trimmed, or null when a required one is missing. */
+function cleanAddress(raw: unknown): Address | null {
+	if (!raw || typeof raw !== "object") return null;
+	const a = raw as Record<string, unknown>;
+	const firstName = field(a.firstName, true);
+	const lastName = field(a.lastName, true);
+	const line1 = field(a.line1, true);
+	const city = field(a.city, true);
+	const country = typeof a.country === "string" ? a.country.trim().toUpperCase() : "";
+	if (!firstName || !lastName || !line1 || !city || !isValidCountryCode(country)) return null;
+	const optional = (k: string) => {
+		const v = field(a[k], false);
+		return v ? { [k]: v } : {};
+	};
+	return {
+		firstName,
+		lastName,
+		line1,
+		city,
+		region: field(a.region, false) ?? "",
+		postalCode: field(a.postalCode, false) ?? "",
+		country: country as CountryCode,
+		...optional("company"),
+		...optional("line2"),
+		...optional("phone"),
+	};
+}
+
+const handleSaveAddress = withAccount(
+	async (routeCtx, ctx, { customer }) => {
+		const input = (routeCtx.input ?? {}) as {
+			id?: unknown;
+			address?: unknown;
+			makeDefault?: unknown;
+		};
+		const address = cleanAddress(input.address);
+		if (!address) return json({ error: "Please fill in name, street, city and country." }, 400);
+		const store = storeOf<CustomerAddress>(ctx, "customer_addresses");
+		let id: string;
+		if (typeof input.id === "string" && input.id) {
+			const existing = await store.get(input.id);
+			if (!existing || existing.customerId !== customer.id)
+				return json({ error: "Not found" }, 404);
+			id = input.id;
+		} else {
+			if ((await store.count({ customerId: customer.id })) >= MAX_ADDRESSES) {
+				return json({ error: `You can save up to ${MAX_ADDRESSES} addresses` }, 400);
+			}
+			id = randomId();
+		}
+		const saved: CustomerAddress = { ...address, id, customerId: customer.id };
+		await store.put(id, saved);
+		if (input.makeDefault === true && customer.defaultShippingAddressId !== id) {
+			await storeOf<Customer>(ctx, "customers").put(customer.id, {
+				...customer,
+				defaultShippingAddressId: id,
+				updatedAt: new Date().toISOString(),
+			});
+		}
+		return json({ address: saved });
+	},
+	{ post: true },
+);
+
+const handleDeleteAddress = withAccount(
+	async (routeCtx, ctx, { customer }) => {
+		const id = (routeCtx.input as { id?: unknown } | undefined)?.id;
+		const store = storeOf<CustomerAddress>(ctx, "customer_addresses");
+		const existing = typeof id === "string" && id ? await store.get(id) : null;
+		if (!existing || existing.customerId !== customer.id) return json({ error: "Not found" }, 404);
+		await store.delete(id as string);
+		if (customer.defaultShippingAddressId === id) {
+			const { defaultShippingAddressId: _gone, ...rest } = customer;
+			await storeOf<Customer>(ctx, "customers").put(customer.id, {
+				...rest,
+				updatedAt: new Date().toISOString(),
+			});
+		}
+		return json({ ok: true });
+	},
+	{ post: true },
+);
+
 export const accountRoutes = {
 	"account/sign-in-link": { public: true, handler: handleSignInLink },
 	"account/verify": { public: true, handler: handleVerify },
@@ -339,4 +433,6 @@ export const accountRoutes = {
 	"account/downloads": { public: true, handler: handleDownloads },
 	"account/subscriptions": { public: true, handler: handleSubscriptions },
 	"account/portal": { public: true, handler: handlePortal },
+	"account/addresses": { public: true, handler: handleSaveAddress },
+	"account/addresses/delete": { public: true, handler: handleDeleteAddress },
 };
