@@ -119,6 +119,21 @@ const recentCards = recent.map((p) => ({
 // default set when the collection is empty (fresh install, no seed) so
 // the landing page never boots blank.
 type BgType = "gradient" | "image" | "video";
+
+/**
+ * Gradients the seed puts on hero slides (and a new slide's default). A slide
+ * still on one of these is untouched, so a skin may paint its own hero colour;
+ * any other gradient is the merchant's and shows through (`hero-bg-custom`).
+ */
+const SEEDED_HERO_GRADIENTS = new Set([
+  "radial-gradient(ellipse at 70% 50%, #1a1000 0%, #0b0b0b 70%)",
+  "radial-gradient(ellipse at 30% 60%, #00102a 0%, #0b0b0b 70%)",
+  "radial-gradient(ellipse at 60% 40%, #001a0a 0%, #0b0b0b 70%)",
+]);
+function isCustomGradient(css: string): boolean {
+  const v = css.trim().replace(/\s+/g, " ");
+  return v !== "" && !SEEDED_HERO_GRADIENTS.has(v);
+}
 /** full: text over the background. split: text left, the slide's media (or the featured product) right. */
 type HeroLayout = "full" | "split";
 type EmbedKind = "mp4" | "youtube" | "vimeo" | null;
@@ -131,6 +146,8 @@ type HeroSlide = {
   layout: HeroLayout;
   bgType: BgType;
   bgCss: string;
+  /** The merchant changed the gradient from the seeded default. */
+  bgCustom: boolean;
   bgImage: string | MediaValue | null;
   bgFocal: string;
   bgOverlay: string;
@@ -200,6 +217,7 @@ const DEFAULT_HERO_SLIDES: HeroSlide[] = [
     layout: "split",
     bgType: "gradient",
     bgCss: "radial-gradient(ellipse at 70% 50%, #1a1000 0%, #0b0b0b 70%)",
+    bgCustom: false,
     bgImage: null,
     bgFocal: "center",
     bgOverlay: "linear-gradient(90deg, rgba(11,11,11,.78) 0%, rgba(11,11,11,.35) 100%)",
@@ -264,6 +282,7 @@ try {
         bgCss: String(
           e.data.bg_css ?? "radial-gradient(ellipse at 70% 50%, #1a1000 0%, #0b0b0b 70%)",
         ),
+        bgCustom: isCustomGradient(String(e.data.bg_css ?? "")),
         bgImage: e.data.bg_image ?? null,
         bgFocal: String(e.data.bg_focal_point ?? "center"),
         bgOverlay: String(
@@ -383,7 +402,7 @@ const marqueeLoop = marqueeItems.length
   <section class="hero-slider" aria-label="Featured collections">
     {heroSlides.map((slide, i) => (
       <div
-        class={`hero-slide hero-bg-${slide.bgType} hero-layout-${slide.layout}${i === 0 ? " active" : ""}`}
+        class={`hero-slide hero-bg-${slide.bgType} hero-layout-${slide.layout}${slide.bgType === "gradient" && slide.bgCustom ? " hero-bg-custom" : ""}${i === 0 ? " active" : ""}`}
         aria-hidden={i !== 0}
         style={slide.bgType === "gradient" ? `background: ${slide.bgCss};` : undefined}
       >
