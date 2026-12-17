@@ -94,7 +94,11 @@ function feeIn(rule: VendorShippingRule | undefined, currency: string): number |
 /**
  * Set `vendorShipping` and `unshippableLineIds` from the vendor records.
  * `recalculate` only adds up what is stored, so this runs whenever the
- * address or the lines change and again at checkout.
+ * address, the lines or the coupons change and again at checkout.
+ *
+ * A vendor's own free-shipping coupon takes their fee to zero. The fee stays
+ * on the cart as a zero, so the vendor still counts as shipping the lines.
+ * Refresh the coupons first: their owners are read from the cart.
  */
 export async function refreshVendorShipping(
 	ctx: PluginContext,
@@ -111,6 +115,9 @@ export async function refreshVendorShipping(
 	const country = (cart.shippingAddress?.country ?? "").trim().toUpperCase();
 	if (!country) return next;
 
+	const free = new Set(
+		cart.coupons.filter((coupon) => coupon.freeShipping).map((coupon) => coupon.vendorId),
+	);
 	const fees: VendorShippingFee[] = [];
 	const unshippable: string[] = [];
 	for (const [vendorId, lines] of groups) {
@@ -120,7 +127,10 @@ export async function refreshVendorShipping(
 			cart.currency,
 		);
 		if (!vendor || fee === null) unshippable.push(...lines.map((line) => line.lineId));
-		else fees.push({ vendorId, vendorName: vendor.name, amount: money(cart.currency, fee) });
+		else {
+			const amount = money(cart.currency, free.has(vendorId) ? 0 : fee);
+			fees.push({ vendorId, vendorName: vendor.name, amount });
+		}
 	}
 	if (fees.length > 0) next.vendorShipping = fees;
 	if (unshippable.length > 0) next.unshippableLineIds = unshippable;

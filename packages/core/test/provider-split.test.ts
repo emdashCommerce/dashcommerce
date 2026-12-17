@@ -52,7 +52,19 @@ function cart(
 		sessionId: "sess",
 		currency: "KES",
 		items,
-		coupons: [],
+		// The discount is the first line's vendor's own coupon on that line.
+		coupons:
+			discount > 0
+				? [
+						{
+							code: "OFF",
+							discountAmount: money("KES", discount),
+							freeShipping: false,
+							vendorId: items[0]?.vendorId,
+							lineDiscounts: { [items[0]?.lineId ?? ""]: discount },
+						},
+					]
+				: [],
 		taxLines: [],
 		subtotal: money("KES", subtotal),
 		vendorShipping: vendorShipping.map(([vendorId, amount]) => ({

@@ -10,7 +10,7 @@
 
 import type { PluginContext } from "emdash";
 import { money, percent as pct } from "../money";
-import type { CartLineItem, CartState, SellerSplit } from "../types";
+import type { CartState, SellerSplit } from "../types";
 import { getVendor } from "./onboarding";
 
 /**
@@ -18,15 +18,17 @@ import { getVendor } from "./onboarding";
  * parts that add up to `amount` exactly, the odd units going to the largest
  * fractions and then to the earliest part.
  */
-function divide(amount: number, weights: number[], what: string): number[] {
+export function divide(amount: number, weights: number[], what: string): number[] {
 	if (amount === 0) return weights.map(() => 0);
 	const total = weights.reduce((sum, weight) => sum + weight, 0);
-	if (total <= 0 || !Number.isSafeInteger(amount * total)) {
+	if (total <= 0 || ![amount, total, ...weights].every((n) => Number.isSafeInteger(n) && n >= 0)) {
 		throw new Error(`The cart's ${what} cannot be divided between its sellers`);
 	}
-	const parts = weights.map((weight) => Math.floor((amount * weight) / total));
-	const byRemainder = weights
-		.map((weight, index) => ({ index, remainder: (amount * weight) % total }))
+	// BigInt: amount × weight passes 2^53 on an ordinary cart in a currency with small units.
+	const shares = weights.map((weight) => BigInt(amount) * BigInt(weight));
+	const parts = shares.map((share) => Number(share / BigInt(total)));
+	const byRemainder = shares
+		.map((share, index) => ({ index, remainder: Number(share % BigInt(total)) }))
 		.sort((a, b) => b.remainder - a.remainder || a.index - b.index);
 	let left = amount - parts.reduce((sum, part) => sum + part, 0);
 	for (const { index } of byRemainder) {
@@ -46,15 +48,17 @@ function divide(amount: number, weights: number[], what: string): number[] {
  * stored records. Fees and payout accounts are read from the vendor records
  * here.
  *
- * A coupon on the cart records only its total, so discounts are divided over
- * every line in proportion to line subtotals. Tax is calculated on the cart
+ * A seller's discount is what the cart's coupons record against their own
+ * lines (`AppliedCoupon.lineDiscounts`); the caller has just refreshed the
+ * coupons from the stored records. Tax is calculated on the cart
  * as a whole, so it is divided in proportion to what each seller is taxed
  * on. Stripe Tax is not known until Stripe has taken the payment, so it is
  * recorded as zero here.
  *
  * Throws with a merchant-readable message when a vendor is missing or has no
  * active payout account in the cart's currency, when a vendor would be paid
- * nothing, or when the rows do not add up to the cart total. The caller
+ * nothing, when a coupon's discount is not placed exactly on its owner's
+ * lines, or when the rows do not add up to the cart total. The caller
  * refuses the checkout rather than charge.
  */
 export async function computeSellerSplits(
@@ -89,18 +93,44 @@ export async function computeSellerSplits(
 		throw new Error("The cart's discounts are larger than its items");
 	}
 
-	const lineDiscounts = divide(
-		cart.discountTotal.amount,
-		cart.items.map((item) => item.lineSubtotal.amount),
-		"discount",
-	);
+	const sellerOf = new Map(cart.items.map((item) => [item.lineId, item.vendorId || undefined]));
+	const lineDiscounts = new Map<string, number>();
+	for (const coupon of cart.coupons) {
+		let placed = 0;
+		for (const [lineId, amount] of Object.entries(coupon.lineDiscounts ?? {})) {
+			if (!Number.isSafeInteger(amount) || amount < 0) {
+				throw new Error(
+					`Coupon ${coupon.code}'s discount on a line must be a whole number of minor units, 0 or more`,
+				);
+			}
+			if (!sellerOf.has(lineId)) {
+				throw new Error(`Coupon ${coupon.code} discounts a line that is not in the cart`);
+			}
+			// A coupon never moves money between sellers.
+			if (sellerOf.get(lineId) !== (coupon.vendorId || undefined)) {
+				throw new Error(`Coupon ${coupon.code} discounts another seller's line`);
+			}
+			placed += amount;
+			lineDiscounts.set(lineId, (lineDiscounts.get(lineId) ?? 0) + amount);
+		}
+		if (placed !== coupon.discountAmount.amount) {
+			throw new Error(
+				`Coupon ${coupon.code}'s amounts per line (${placed}) do not add up to its discount (${coupon.discountAmount.amount})`,
+			);
+		}
+	}
 	const groups = new Map<string | undefined, { items: number; discount: number }>();
-	cart.items.forEach((item: CartLineItem, index) => {
+	for (const item of cart.items) {
 		const group = groups.get(item.vendorId || undefined) ?? { items: 0, discount: 0 };
 		group.items += item.lineSubtotal.amount;
-		group.discount += lineDiscounts[index] ?? 0;
+		group.discount += lineDiscounts.get(item.lineId) ?? 0;
 		groups.set(item.vendorId || undefined, group);
-	});
+	}
+	for (const group of groups.values()) {
+		if (group.discount > group.items) {
+			throw new Error("A seller's discounts are larger than their items");
+		}
+	}
 
 	const taxAppliesToShipping =
 		(await ctx.kv.get<boolean>("settings:taxAppliesToShipping")) ?? false;

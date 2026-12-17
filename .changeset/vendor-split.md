@@ -10,7 +10,7 @@ The rule, for each vendor in an order:
 - The vendor is paid their items, less their part of the discounts, plus their shipping fee, plus the tax on their part of the order, less your fee.
 - You keep your fee and nothing else from a vendor's items. Your own products' money stays with you, with no fee and no payout.
 
-A discount is shared between every line in the cart in proportion to its price, so a coupon now comes partly off each vendor. Tax is shared in proportion to what each seller is taxed on. All amounts are whole minor units and always add up to the amount charged. Which fee percent applies has not changed: the vendor's own if it is above 0, otherwise the store's.
+A discount comes off the seller whose coupon it is; see the entry on coupon owners. Tax is shared in proportion to what each seller is taxed on. All amounts are whole minor units and always add up to the amount charged. Which fee percent applies has not changed: the vendor's own if it is above 0, otherwise the store's.
 
 **Stripe Connect.** A vendor's order is still one destination charge, and the vendor still receives the charge less your application fee. The fee is now worked out on the discounted item price, where it used to be worked out on the full price. With no coupon nothing changes. With a coupon your fee is smaller and the vendor receives more. Example: items 100.00, a 10.00 coupon, 5.00 vendor shipping, 9.00 tax and a 10% fee is a 104.00 charge. Your fee was 10.00 and the vendor received 94.00; your fee is now 9.00 and the vendor receives 95.00. A vendor whose fee is 100% is now refused at checkout, as it already was on other providers.
 

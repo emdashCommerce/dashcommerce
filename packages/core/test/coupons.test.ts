@@ -180,3 +180,172 @@ describe("resolveDiscount", () => {
 		expect(applied.freeShipping).toBe(true);
 	});
 });
+
+describe("what a coupon takes off each line", () => {
+	const sumOf = (lineDiscounts: Record<string, number> | undefined) =>
+		Object.values(lineDiscounts ?? {}).reduce((sum, amount) => sum + amount, 0);
+
+	it("percent_cart: every line, adding up to the discount", () => {
+		const cart = cartWithItems([line("a", 1, 10_000), line("b", 1, 5_000)]);
+		const applied = resolveDiscount(baseCoupon({ discountValue: 10 }), cart);
+		expect(applied.lineDiscounts).toEqual({ "l-a": 1_000, "l-b": 500 });
+	});
+
+	it("fixed_cart: divided by largest remainder, the odd unit to the earliest line", () => {
+		const cart = cartWithItems([line("a", 1, 333), line("b", 1, 333), line("c", 1, 333)]);
+		const applied = resolveDiscount(
+			baseCoupon({ discountType: "fixed_cart", discountValue: 100, currency: "USD" }),
+			cart,
+		);
+		expect(applied.lineDiscounts).toEqual({ "l-a": 34, "l-b": 33, "l-c": 33 });
+		expect(sumOf(applied.lineDiscounts)).toBe(applied.discountAmount.amount);
+	});
+
+	it("percent rounding still adds up exactly", () => {
+		const cart = cartWithItems([line("a", 1, 333), line("b", 1, 334), line("c", 1, 338)]);
+		const applied = resolveDiscount(baseCoupon({ discountValue: 33 }), cart);
+		// 33% of 1,005 is 331.65, rounded to 332.
+		expect(applied.discountAmount.amount).toBe(332);
+		expect(applied.lineDiscounts).toEqual({ "l-a": 110, "l-b": 110, "l-c": 112 });
+	});
+
+	it("a product coupon: only the lines it is for", () => {
+		const cart = cartWithItems([line("a", 1, 10_000), line("b", 1, 5_000), line("c", 1, 2_000)]);
+		const applied = resolveDiscount(
+			baseCoupon({
+				discountType: "fixed_product",
+				discountValue: 600,
+				currency: "USD",
+				excludedProductIds: ["b"],
+			}),
+			cart,
+		);
+		expect(applied.lineDiscounts).toEqual({ "l-a": 500, "l-c": 100 });
+	});
+
+	it("divides exactly when amount × line price passes 2^53, as in a currency with small units", () => {
+		// 20,000,000.00 and 10,000,000.00.
+		const cart = cartWithItems([line("a", 1, 2_000_000_000), line("b", 1, 1_000_000_001)]);
+		const applied = resolveDiscount(baseCoupon({ discountValue: 50 }), cart);
+		expect(applied.discountAmount.amount).toBe(1_500_000_001);
+		expect(applied.lineDiscounts).toEqual({ "l-a": 1_000_000_000, "l-b": 500_000_001 });
+	});
+
+	it("free_shipping: none", () => {
+		const cart = cartWithItems([line("a", 1, 10_000)]);
+		const applied = resolveDiscount(baseCoupon({ discountType: "free_shipping" }), cart);
+		expect(applied.lineDiscounts).toEqual({});
+	});
+});
+
+describe("a coupon's owner on a marketplace", () => {
+	const of = (vendorId: string | undefined, item: CartLineItem): CartLineItem =>
+		vendorId ? { ...item, vendorId } : item;
+	/** 100.00 from v1, 50.00 from v2 and 20.00 of the platform's own. */
+	const mixed = () =>
+		cartWithItems([
+			of("v1", line("a", 1, 10_000)),
+			of("v2", line("b", 1, 5_000)),
+			of(undefined, line("c", 1, 2_000)),
+		]);
+
+	it("a vendor's percent coupon is a percent of that vendor's lines", () => {
+		const applied = resolveDiscount(baseCoupon({ vendorId: "v2" }), mixed(), undefined, true);
+		expect(applied).toEqual({
+			code: "SAVE10",
+			discountAmount: money("USD", 500),
+			freeShipping: false,
+			vendorId: "v2",
+			lineDiscounts: { "l-b": 500 },
+		});
+	});
+
+	it("the platform's percent coupon is a percent of the platform's own lines", () => {
+		const applied = resolveDiscount(baseCoupon(), mixed(), undefined, true);
+		expect(applied).toEqual({
+			code: "SAVE10",
+			discountAmount: money("USD", 200),
+			freeShipping: false,
+			lineDiscounts: { "l-c": 200 },
+		});
+	});
+
+	it("a fixed coupon larger than its owner's lines stops at those lines", () => {
+		const applied = resolveDiscount(
+			baseCoupon({ vendorId: "v2", discountType: "fixed_cart", discountValue: 9_000, currency: "USD" }),
+			mixed(),
+			undefined,
+			true,
+		);
+		expect(applied.discountAmount.amount).toBe(5_000);
+		expect(applied.lineDiscounts).toEqual({ "l-b": 5_000 });
+	});
+
+	it("a product coupon reaches only its owner's lines, whatever products it lists", () => {
+		const applied = resolveDiscount(
+			baseCoupon({
+				vendorId: "v1",
+				discountType: "percent_product",
+				includedProductIds: ["a", "b", "c"],
+			}),
+			mixed(),
+			undefined,
+			true,
+		);
+		expect(applied.lineDiscounts).toEqual({ "l-a": 1_000 });
+	});
+
+	it("is refused when the cart has none of its owner's lines", () => {
+		const cart = cartWithItems([of("v2", line("b", 1, 5_000))]);
+		for (const coupon of [baseCoupon({ vendorId: "v1" }), baseCoupon()]) {
+			expect(validateCoupon(coupon, { cart, marketplace: true })).toEqual({
+				ok: false,
+				reason: "Coupon does not apply to any item in cart.",
+			});
+		}
+	});
+
+	it("is still taken by an empty cart, for nothing, as any coupon is", () => {
+		const cart = cartWithItems([]);
+		const coupon = baseCoupon({ vendorId: "v1" });
+
+		expect(validateCoupon(coupon, { cart, marketplace: true }).ok).toBe(true);
+		expect(resolveDiscount(coupon, cart, undefined, true)).toEqual({
+			code: "SAVE10",
+			discountAmount: zero("USD"),
+			freeShipping: false,
+			vendorId: "v1",
+			lineDiscounts: {},
+		});
+	});
+
+	it("measures the minimum and maximum against its owner's lines", () => {
+		const cart = mixed();
+		const min = baseCoupon({ vendorId: "v2", minAmount: money("USD", 6_000) });
+		const max = baseCoupon({ vendorId: "v2", maxAmount: money("USD", 6_000) });
+
+		// The whole cart is 170.00; v2's lines are 50.00.
+		expect(validateCoupon(min, { cart, marketplace: true }).ok).toBe(false);
+		expect(validateCoupon(max, { cart, marketplace: true }).ok).toBe(true);
+		expect(validateCoupon(min, { cart }).ok).toBe(true);
+		expect(validateCoupon(max, { cart }).ok).toBe(false);
+	});
+
+	it("only matches a product filter against its owner's lines", () => {
+		const coupon = baseCoupon({ vendorId: "v1", includedProductIds: ["b"] });
+		expect(validateCoupon(coupon, { cart: mixed(), marketplace: true }).ok).toBe(false);
+	});
+
+	it("means nothing where there is no marketplace: the coupon takes every line", () => {
+		const coupon = baseCoupon({ vendorId: "v2" });
+		const cart = cartWithItems([of("v1", line("a", 1, 10_000))]);
+
+		expect(validateCoupon(coupon, { cart }).ok).toBe(true);
+		expect(resolveDiscount(coupon, mixed())).toEqual({
+			code: "SAVE10",
+			discountAmount: money("USD", 1_700),
+			freeShipping: false,
+			lineDiscounts: { "l-a": 1_000, "l-b": 500, "l-c": 200 },
+		});
+	});
+});

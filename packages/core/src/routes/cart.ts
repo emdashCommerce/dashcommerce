@@ -57,6 +57,7 @@ import { getVendor } from "../vendors/onboarding";
 import {
 	ONE_SELLER_PER_CART,
 	SELLER_UNAVAILABLE,
+	isMarketplace,
 	oneSellerPerCart,
 	vendorSellBlock,
 } from "../vendors/readiness";
@@ -289,7 +290,9 @@ export const cartRoutes = {
 								items: platformItems,
 								currency: cart.currency,
 								methods: methods.filter((method) => method.zoneId === id),
-								couponsGiveFreeShipping: cart.coupons.some((coupon) => coupon.freeShipping),
+								couponsGiveFreeShipping: cart.coupons.some(
+									(coupon) => coupon.freeShipping && !coupon.vendorId,
+								),
 							}).length,
 					)
 					.map(({ id }) => id),
@@ -490,8 +493,9 @@ export const cartRoutes = {
 				items = [...cart.items, newItem];
 			}
 
-			const withItems = await refreshVendorShipping(ctx, { ...cart, items });
-			const refreshed = await refreshAppliedCoupons(ctx, withItems);
+			// Coupons first: a vendor's free-shipping coupon decides their fee.
+			const withCoupons = await refreshAppliedCoupons(ctx, { ...cart, items });
+			const refreshed = await refreshVendorShipping(ctx, withCoupons);
 			const updated = recalculate(refreshed, await readPricingPolicy(ctx));
 			const saved = await save(ctx, updated);
 			return cartResponse(saved, setCookie);
@@ -704,8 +708,9 @@ export const cartRoutes = {
 				return errorResponse("Cart line not found", 404, setCookie);
 			}
 
-			const withItems = await refreshVendorShipping(ctx, { ...cart, items });
-			const refreshed = await refreshAppliedCoupons(ctx, withItems);
+			// Coupons first: a vendor's free-shipping coupon decides their fee.
+			const withCoupons = await refreshAppliedCoupons(ctx, { ...cart, items });
+			const refreshed = await refreshVendorShipping(ctx, withCoupons);
 			const updated = recalculate(refreshed, await readPricingPolicy(ctx));
 			const saved = await save(ctx, updated);
 			return cartResponse(saved, setCookie);
@@ -739,13 +744,14 @@ export const cartRoutes = {
 			if (!row) return errorResponse("Coupon not found", 404, setCookie);
 			const coupon: Coupon = { ...row.data, id: row.id };
 
-			const validation = validateCoupon(coupon, { cart });
+			const marketplace = await isMarketplace(ctx);
+			const validation = validateCoupon(coupon, { cart, marketplace });
 			if (!validation.ok) {
 				return errorResponse(validation.reason, 409, setCookie);
 			}
 
 			try {
-				const applied = resolveDiscount(coupon, cart);
+				const applied = resolveDiscount(coupon, cart, undefined, marketplace);
 				const nextCart: CartState = {
 					...cart,
 					coupons: [
@@ -753,7 +759,10 @@ export const cartRoutes = {
 						applied,
 					],
 				};
-				const updated = recalculate(nextCart, await readPricingPolicy(ctx));
+				const updated = recalculate(
+					await refreshVendorShipping(ctx, nextCart),
+					await readPricingPolicy(ctx),
+				);
 				const saved = await save(ctx, updated);
 				return cartResponse(saved, setCookie);
 			} catch (err) {
@@ -794,7 +803,10 @@ export const cartRoutes = {
 					(c) => c.code.toUpperCase() !== code.toUpperCase(),
 				),
 			};
-			const updated = recalculate(nextCart, await readPricingPolicy(ctx));
+			const updated = recalculate(
+				await refreshVendorShipping(ctx, nextCart),
+				await readPricingPolicy(ctx),
+			);
 			const saved = await save(ctx, updated);
 			return cartResponse(saved, setCookie);
 		},
@@ -924,7 +936,7 @@ export const cartRoutes = {
 				items,
 				currency: cart.currency,
 				methods,
-				couponsGiveFreeShipping: cart.coupons.some((c) => c.freeShipping),
+				couponsGiveFreeShipping: cart.coupons.some((c) => c.freeShipping && !c.vendorId),
 			});
 			return jsonResponse({ options, required }, withSessionCookie(setCookie));
 		},
@@ -982,7 +994,7 @@ export const cartRoutes = {
 				items: await platformShippedItems(ctx, cart.items),
 				currency: cart.currency,
 				methods,
-				couponsGiveFreeShipping: cart.coupons.some((c) => c.freeShipping),
+				couponsGiveFreeShipping: cart.coupons.some((c) => c.freeShipping && !c.vendorId),
 			});
 			const chosen = options.find((o) => o.methodId === body.methodId);
 			if (!chosen) {

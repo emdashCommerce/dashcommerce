@@ -22,7 +22,7 @@ export function requoteShippingMethod(
 		items: cart.items,
 		currency: cart.currency,
 		methods,
-		couponsGiveFreeShipping: cart.coupons.some((c) => c.freeShipping),
+		couponsGiveFreeShipping: cart.coupons.some((c) => c.freeShipping && !c.vendorId),
 	});
 	const chosen = options.find((o) => o.methodId === cart.shippingMethod!.id);
 	if (!chosen) {

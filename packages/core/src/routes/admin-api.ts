@@ -709,6 +709,38 @@ async function listCoupons(ctx: PluginContext, req: Request): Promise<Response> 
 	});
 }
 
+/**
+ * The owner a coupon write leaves it with: a body with no `vendorId` keeps
+ * the owner, and an empty one makes the coupon the platform's.
+ */
+function couponOwner(input: Partial<Coupon>, existing: Coupon | null): string | undefined {
+	return input.vendorId === undefined ? existing?.vendorId : input.vendorId || undefined;
+}
+
+/**
+ * Why a coupon write is refused over its owner, or null. Only an Admin may
+ * give a coupon an owner or touch a coupon that has one, and the owner must
+ * be a vendor of this store.
+ */
+async function couponOwnerRefusal(
+	ctx: PluginContext,
+	routeCtx: RouteContext,
+	existing: Coupon | null,
+): Promise<Response | null> {
+	const owner = couponOwner((routeCtx.input ?? {}) as Partial<Coupon>, existing);
+	if ((owner || existing?.vendorId) && !isAdmin(routeCtx)) {
+		return adminOnly("Only an admin can set a coupon's owner or change a vendor's coupon.");
+	}
+	if (
+		owner &&
+		owner !== existing?.vendorId &&
+		(typeof owner !== "string" || !(await getVendor(ctx, owner)))
+	) {
+		return json({ error: "The coupon's owner is not a vendor of this store." }, 400);
+	}
+	return null;
+}
+
 async function upsertCoupon(
 	ctx: PluginContext,
 	input: Partial<Coupon> & { code: string },
@@ -717,9 +749,11 @@ async function upsertCoupon(
 	const now = new Date().toISOString();
 	const id = couponId ?? randomId();
 	const existing = couponId ? await storeOf<Coupon>(ctx, "coupons").get(couponId) : null;
+	const vendorId = couponOwner(input, existing);
 	const record: Coupon = {
 		id,
 		code: input.code.toUpperCase(),
+		...(vendorId ? { vendorId } : {}),
 		...(input.description ? { description: input.description } : {}),
 		discountType: input.discountType ?? existing?.discountType ?? "percent_cart",
 		discountValue: input.discountValue ?? existing?.discountValue ?? 0,
@@ -2422,6 +2456,8 @@ export const adminApiRoutes = {
 			if (routeCtx.request.method === "POST") {
 				const body = routeCtx.input as Partial<Coupon> & { code?: string };
 				if (!body.code) return json({ error: "code required" }, 400);
+				const refusal = await couponOwnerRefusal(ctx, routeCtx, null);
+				if (refusal) return refusal;
 				const coupon = await upsertCoupon(ctx, body as Partial<Coupon> & { code: string });
 				return json({ coupon });
 			}
@@ -2434,6 +2470,12 @@ export const adminApiRoutes = {
 			const ctx = getCtx(routeCtx, _c);
 			const id = queryOrPath(routeCtx.request, "id", "coupons");
 			if (!id) return json({ error: "Missing coupon id" }, 400);
+			const refusal = await couponOwnerRefusal(
+				ctx,
+				routeCtx,
+				await storeOf<Coupon>(ctx, "coupons").get(id),
+			);
+			if (refusal) return refusal;
 			if (routeCtx.request.method === "DELETE") {
 				await storeOf<Coupon>(ctx, "coupons").delete(id);
 				return json({ ok: true });

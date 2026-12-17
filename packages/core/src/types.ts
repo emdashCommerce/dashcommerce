@@ -148,6 +148,14 @@ export interface AppliedCoupon {
 	code: string;
 	discountAmount: Money;
 	freeShipping: boolean;
+	/** The vendor who owns the coupon, on a marketplace. Unset for the platform's own. */
+	vendorId?: string;
+	/**
+	 * What the coupon takes off each line, in minor units by line id; lines it
+	 * takes nothing off are left out. Adds up to `discountAmount`. Worked out
+	 * again from the coupon record whenever the cart changes and at checkout.
+	 */
+	lineDiscounts?: Record<string, number>;
 }
 
 export interface TaxLine {
@@ -426,6 +434,12 @@ export type DiscountType =
 export interface Coupon {
 	id: string;
 	code: string; // unique, case-insensitive on input
+	/**
+	 * The vendor who owns the coupon; unset means the platform. On a
+	 * marketplace a coupon discounts only its owner's lines and frees only its
+	 * owner's shipping, so the owner bears it.
+	 */
+	vendorId?: string;
 	description?: string;
 	discountType: DiscountType;
 	discountValue: number; // percent (0-100) or minor units

@@ -134,10 +134,15 @@ function store(
 				billingAddress: address,
 				shippingAddress: address,
 			}),
-		/** Store a coupon and apply it to the cart. */
-		coupon: async (discountType: "fixed_cart" | "percent_cart", discountValue: number) => {
-			getCol("coupons").set("c1", {
-				code: "OFF",
+		/** Store a coupon owned by `vendorId` and apply it to the cart. */
+		coupon: async (
+			discountType: "fixed_cart" | "percent_cart",
+			discountValue: number,
+			vendorId: string,
+		) => {
+			const code = `OFF-${vendorId.toUpperCase()}`;
+			getCol("coupons").set(code, {
+				code,
 				discountType,
 				discountValue,
 				currency: "KES",
@@ -145,8 +150,9 @@ function store(
 				excludeSaleItems: false,
 				usageCount: 0,
 				individualUse: false,
+				vendorId,
 			});
-			return call(cartRoutes as Routes, "cart/coupon", { code: "OFF" });
+			return call(cartRoutes as Routes, "cart/coupon", { code });
 		},
 		createSession: () => call(checkoutRoutes as Routes, "checkout/create-session"),
 		createIntent: () => call(checkoutRoutes as Routes, "checkout/create-intent"),
@@ -201,7 +207,7 @@ describe("a Stripe Connect cart from one vendor, with a coupon, shipping and tax
 		const s = store({ ...CONNECT, ...TAX }, [vendor("v1", 300)], { fetchImpl });
 		await s.add("prod_ticket:v1");
 		await s.shipToKenya();
-		const { cart } = (await s.coupon("fixed_cart", 10_000)).body as { cart: CartState };
+		const { cart } = (await s.coupon("fixed_cart", 10_000, "v1")).body as { cart: CartState };
 		expect(cart.total.amount).toBe(TOTAL);
 		return s;
 	}
@@ -255,8 +261,9 @@ describe("a Stripe Connect cart from one vendor, with a coupon, shipping and tax
 	});
 });
 
-describe("a split provider's cart from two vendors, with a coupon, shipping and tax", () => {
-	// Two tickets, 10% off each, 300 and 400 shipping, 10% tax on items and shipping.
+describe("a split provider's cart from two vendors, with a coupon from each, shipping and tax", () => {
+	// Two tickets, each 10% off by its vendor's own coupon, 300 and 400 shipping, 10% tax on
+	// items and shipping.
 	const TAXED = { ...TAX, "settings:taxAppliesToShipping": true };
 	const TOTAL = 270_000 + 700 + 27_070;
 	const v1 = split(
@@ -279,7 +286,8 @@ describe("a split provider's cart from two vendors, with a coupon, shipping and 
 		await s.add("prod_ticket:v1");
 		await s.add("prod_ticket:v2");
 		await s.shipToKenya();
-		await s.coupon("percent_cart", 10);
+		await s.coupon("percent_cart", 10, "v1");
+		await s.coupon("percent_cart", 10, "v2");
 		const session = await s.createSession();
 		expect(session.status).toBe(200);
 		return { s, orderDraftId: session.body.orderDraftId as string };

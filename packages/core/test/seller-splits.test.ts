@@ -37,7 +37,8 @@ function vendor(id: string, overrides: Partial<Vendor> = {}): Vendor {
 interface CartSpec {
 	/** `[line subtotal, vendor id]`; no vendor id is one of the platform's own lines. */
 	lines: Array<[number, string?]>;
-	discount?: number;
+	/** What the coupons take off each line, by line id (`l1` is the first line). */
+	discounts?: Record<string, number>;
 	vendorShipping?: Record<string, number>;
 	platformShipping?: number;
 	tax?: number;
@@ -51,7 +52,8 @@ function cart(spec: CartSpec): CartState {
 	const vendorShipping = Object.entries(spec.vendorShipping ?? {});
 	const shipping =
 		vendorShipping.reduce((sum, [, amount]) => sum + amount, 0) + (spec.platformShipping ?? 0);
-	const discount = spec.discount ?? 0;
+	const discounts = Object.entries(spec.discounts ?? {});
+	const discount = discounts.reduce((sum, [, amount]) => sum + amount, 0);
 	const tax = spec.tax ?? 0;
 	return {
 		sessionId: "sess",
@@ -66,8 +68,17 @@ function cart(spec: CartSpec): CartState {
 			isDigital: false,
 			...(vendorId ? { vendorId } : {}),
 		})),
-		coupons:
-			discount > 0 ? [{ code: "OFF", discountAmount: usd(discount), freeShipping: false }] : [],
+		// One coupon per discounted line, owned by that line's seller.
+		coupons: discounts.map(([lineId, amount]) => {
+			const vendorId = spec.lines[Number(lineId.slice(1)) - 1]?.[1];
+			return {
+				code: `OFF-${lineId}`,
+				discountAmount: usd(amount),
+				freeShipping: false,
+				...(vendorId ? { vendorId } : {}),
+				lineDiscounts: { [lineId]: amount },
+			};
+		}),
 		...(vendorShipping.length > 0
 			? {
 					vendorShipping: vendorShipping.map(([vendorId, amount]) => ({
@@ -149,17 +160,22 @@ const cases: Array<{
 	},
 	{
 		name: "the fee is charged on the discounted price",
-		spec: { lines: [[10_000, "v1"]], discount: 1_000, vendorShipping: { v1: 500 }, tax: 900 },
+		spec: {
+			lines: [[10_000, "v1"]],
+			discounts: { l1: 1_000 },
+			vendorShipping: { v1: 500 },
+			tax: 900,
+		},
 		expected: [["v1", 10_000, 1_000, 500, 900, 10, 900, 9_500]],
 	},
 	{
-		name: "a 10% coupon comes off each seller in proportion",
+		name: "each seller bears the discount recorded on their own lines",
 		spec: {
 			lines: [
 				[10_000, "v1"],
 				[5_000, "v2"],
 			],
-			discount: 1_500,
+			discounts: { l1: 1_000, l2: 500 },
 		},
 		expected: [
 			["v1", 10_000, 1_000, 0, 0, 10, 900, 8_100],
@@ -167,17 +183,17 @@ const cases: Array<{
 		],
 	},
 	{
-		name: "a fixed coupon larger than one line is spread over every line",
+		name: "a discount on one seller's line leaves the other seller's row alone",
 		spec: {
 			lines: [
 				[300, "v1"],
 				[9_700, "v2"],
 			],
-			discount: 1_000,
+			discounts: { l2: 1_000 },
 		},
 		expected: [
-			["v1", 300, 30, 0, 0, 10, 27, 243],
-			["v2", 9_700, 970, 0, 0, 10, 873, 7_857],
+			["v1", 300, 0, 0, 0, 10, 30, 270],
+			["v2", 9_700, 1_000, 0, 0, 10, 870, 7_830],
 		],
 	},
 	{
@@ -188,20 +204,20 @@ const cases: Array<{
 				[333, "v1"],
 				[333, "v1"],
 			],
-			discount: 100,
+			discounts: { l1: 34, l2: 33, l3: 33 },
 		},
 		// 10% of 899 is 89.9, rounded to the nearest minor unit.
 		expected: [["v1", 999, 100, 0, 0, 10, 90, 809]],
 	},
 	{
-		name: "three lines of 333 from three vendors with 100 off: the odd unit goes to the first",
+		name: "three lines of 333 from three vendors with 34, 33 and 33 off",
 		spec: {
 			lines: [
 				[333, "v1"],
 				[333, "v2"],
 				[333, "v3"],
 			],
-			discount: 100,
+			discounts: { l1: 34, l2: 33, l3: 33 },
 		},
 		expected: [
 			["v1", 333, 34, 0, 0, 10, 30, 269],
@@ -241,6 +257,21 @@ const cases: Array<{
 		],
 	},
 	{
+		name: "tax × a seller's items passes 2^53, as in a currency with small units",
+		spec: {
+			lines: [
+				[2_000_000_000, "v1"],
+				[1_000_000_001, "v2"],
+			],
+			// 7.5% of 3,000,000,001 is 225,000,000.075; the shares are 150,000,000 and 75,000,000.075.
+			tax: 225_000_000,
+		},
+		expected: [
+			["v1", 2_000_000_000, 0, 0, 150_000_000, 10, 200_000_000, 1_950_000_000],
+			["v2", 1_000_000_001, 0, 0, 75_000_000, 10, 100_000_000, 975_000_001],
+		],
+	},
+	{
 		name: "tax included in the prices adds nothing",
 		spec: { lines: [[10_000, "v1"]], vendorShipping: { v1: 500 }, tax: 955, inclusiveTax: true },
 		expected: [["v1", 10_000, 0, 500, 0, 10, 1_000, 9_500]],
@@ -267,7 +298,7 @@ const cases: Array<{
 	},
 	{
 		name: "a coupon that takes the vendor's items to zero still pays them their shipping",
-		spec: { lines: [[10_000, "v1"]], discount: 10_000, vendorShipping: { v1: 500 } },
+		spec: { lines: [[10_000, "v1"]], discounts: { l1: 10_000 }, vendorShipping: { v1: 500 } },
 		expected: [["v1", 10_000, 10_000, 500, 0, 10, 0, 500]],
 	},
 	{
@@ -371,7 +402,11 @@ describe("computeSellerSplits", () => {
 			"a coupon that leaves a vendor nothing",
 			"flw",
 			[vendor("v1")],
-			{ lines: [[10_000, "v1"], [2_000]], discount: 12_000, platformShipping: 500 },
+			{
+				lines: [[10_000, "v1"], [2_000]],
+				discounts: { l1: 10_000, l2: 2_000 },
+				platformShipping: 500,
+			},
 			/share must be positive/,
 		],
 		[
@@ -382,11 +417,18 @@ describe("computeSellerSplits", () => {
 			/invalid platform fee/,
 		],
 		[
-			"a discount larger than the items",
+			"a discount larger than the seller's items",
 			"flw",
 			[vendor("v1")],
-			{ lines: [[10_000, "v1"]], discount: 10_001, vendorShipping: { v1: 500 } },
-			/discount/i,
+			{ lines: [[10_000, "v1"]], discounts: { l1: 10_001 }, vendorShipping: { v1: 500 } },
+			/discounts are larger/,
+		],
+		[
+			"a discount larger than the platform's own items, even when the cart could cover it",
+			"flw",
+			[vendor("v1")],
+			{ lines: [[10_000, "v1"], [2_000]], discounts: { l2: 2_001 } },
+			/discounts are larger/,
 		],
 		[
 			"shipping charged for a seller with no lines in the cart",
@@ -406,7 +448,7 @@ describe("computeSellerSplits", () => {
 	it("refuses tax it cannot place on any seller", async () => {
 		const charged = cart({
 			lines: [[10_000, "v1"]],
-			discount: 10_000,
+			discounts: { l1: 10_000 },
 			vendorShipping: { v1: 500 },
 			tax: 50,
 		});
@@ -414,6 +456,66 @@ describe("computeSellerSplits", () => {
 		await expect(computeSellerSplits(stubCtx([vendor("v1")]), charged, "flw")).rejects.toThrow(
 			/tax/i,
 		);
+	});
+
+	describe("a coupon whose discount is not placed exactly on its owner's lines", () => {
+		const twoSellers = (): CartState =>
+			cart({
+				lines: [
+					[10_000, "v1"],
+					[10_000, "v2"],
+				],
+				discounts: { l1: 1_000 },
+			});
+		const refuses = (charged: CartState, message: RegExp) =>
+			expect(
+				computeSellerSplits(stubCtx([vendor("v1"), vendor("v2")]), charged, "flw"),
+			).rejects.toThrow(message);
+
+		it("is refused when it records no amount per line", async () => {
+			const charged = twoSellers();
+			delete charged.coupons[0]!.lineDiscounts;
+
+			await refuses(charged, /OFF-l1.*do not add up/);
+		});
+
+		it("is refused when its lines do not add up to its discount", async () => {
+			const charged = twoSellers();
+			charged.coupons[0]!.lineDiscounts = { l1: 999 };
+
+			await refuses(charged, /OFF-l1.*do not add up/);
+		});
+
+		it("is refused when it names a line that is not in the cart", async () => {
+			const charged = twoSellers();
+			charged.coupons[0]!.lineDiscounts = { gone: 1_000 };
+
+			await refuses(charged, /OFF-l1.*not in the cart/);
+		});
+
+		it("is refused when it discounts another seller's line", async () => {
+			const charged = twoSellers();
+			charged.coupons[0]!.lineDiscounts = { l2: 1_000 };
+
+			await refuses(charged, /OFF-l1.*another seller/);
+		});
+
+		it("is refused when the platform's coupon discounts a vendor's line", async () => {
+			const charged = twoSellers();
+			delete charged.coupons[0]!.vendorId;
+
+			await refuses(charged, /OFF-l1.*another seller/);
+		});
+
+		it("is refused when an amount is not a whole number of minor units, 0 or more", async () => {
+			for (const amount of [0.5, -1]) {
+				const charged = twoSellers();
+				charged.coupons[0]!.discountAmount = { currency: "USD", amount };
+				charged.coupons[0]!.lineDiscounts = { l1: amount };
+
+				await refuses(charged, /OFF-l1.*whole number/);
+			}
+		});
 	});
 
 	it("refuses a line priced in another currency", async () => {
