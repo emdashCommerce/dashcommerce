@@ -7,6 +7,8 @@
  * anything outside this folder.
  */
 
+import type { SkinColorSchemeDef, SkinColorToken } from "./skin-colors";
+
 /** Skin ids: `^[a-z][a-z0-9-]{1,39}$`. */
 export const SKIN_ID_PATTERN = /^[a-z][a-z0-9-]{1,39}$/;
 
@@ -29,11 +31,22 @@ export const DEFAULT_SKIN_VALUE = "default";
 
 /** Public plugin route that serves a skin's CSS (`?id=<id>&v=<hash>`). */
 export const SKIN_CSS_ROUTE = "/_emdash/api/plugins/dashcommerce/skins/css";
+/**
+ * Public plugin route that serves the store's colour overrides for a skin
+ * (`?id=<id>&v=<hash>`). Tiny, immutable when `v` matches.
+ */
+export const SKIN_COLORS_ROUTE = "/_emdash/api/plugins/dashcommerce/skins/colors";
 
 /** Setting that names the active skin (`""` = the template's default look). */
 export const STOREFRONT_SKIN_SETTING = "storefrontSkin";
 /** Setting that lets any visitor preview skins with `?skin=` (demo stores). */
 export const ALLOW_SKIN_PREVIEW_SETTING = "allowSkinPreview";
+/**
+ * Per-store colour selection: `{ skinId, schemeId, overrides }`. Applied
+ * only while that skin is active. Not writable through the generic
+ * settings route (use `POST admin/skins/colors`).
+ */
+export const STOREFRONT_SKIN_COLORS_SETTING = "storefrontSkinColors";
 /**
  * Internal setting the plugin keeps in sync with its `skins` storage
  * collection: what the storefront needs to link an uploaded skin, keyed by
@@ -49,10 +62,18 @@ export interface SkinLinkInfo {
 	/** Hash of the served CSS, used to bust caches. */
 	hash: string;
 	fonts?: string;
+	/** Optional colour tokens the merchant may override. */
+	colors?: SkinColorToken[];
+	/** Optional prebuilt schemes; id `default` (or the first) is the skin's own look. */
+	schemes?: SkinColorSchemeDef[];
 }
 
 export function skinCssHref(id: string, hash: string): string {
 	return `${SKIN_CSS_ROUTE}?id=${encodeURIComponent(id)}&v=${encodeURIComponent(hash)}`;
+}
+
+export function skinColorsHref(id: string, hash: string): string {
+	return `${SKIN_COLORS_ROUTE}?id=${encodeURIComponent(id)}&v=${encodeURIComponent(hash)}`;
 }
 
 /** Google Fonts stylesheet for a manifest `fonts` query, or null when it is absent or invalid. */

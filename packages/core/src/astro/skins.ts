@@ -14,21 +14,31 @@
  * clears it.
  */
 
+import type { ShopSettingReader } from "./currency";
+import {
+	type SkinColorSchemeDef,
+	type SkinColorToken,
+	buildSkinColorCss,
+	colorFieldsFrom,
+	parseColorSelection,
+	skinColorCssHash,
+} from "./skin-colors";
 import {
 	ALLOW_SKIN_PREVIEW_SETTING,
 	DEFAULT_SKIN_VALUE,
 	SKIN_ID_PATTERN,
 	SKIN_PREVIEW_COOKIE,
 	SKIN_PREVIEW_PARAM,
+	STOREFRONT_SKIN_COLORS_SETTING,
+	STOREFRONT_SKIN_SETTING,
 	type SkinColorScheme,
 	type SkinLinkInfo,
-	STOREFRONT_SKIN_SETTING,
 	UPLOADED_SKINS_INDEX_SETTING,
+	skinColorsHref,
 	skinCssHref,
 	skinFontsHref,
 } from "./skin-contract";
 import { BUILTIN_SKINS } from "./skins-builtin.generated";
-import type { ShopSettingReader } from "./currency";
 
 export {
 	SKIN_PREVIEW_COOKIE,
@@ -43,6 +53,15 @@ export interface ActiveSkin {
 	cssHref: string;
 	/** Google Fonts stylesheet for the skin's fonts, or null. */
 	fontsHref: string | null;
+	/**
+	 * Scoped colour overrides (`html[data-skin="id"]{--token:…}`), or "" when
+	 * the store uses the skin's default scheme with no overrides.
+	 */
+	colorCss: string;
+	/** Hash of `colorCss` (`"0"` when empty). Used to cache `colorsHref`. */
+	colorCssHash: string;
+	/** Linked stylesheet for the same overrides (immutable when `v` matches). */
+	colorsHref: string | null;
 	/** True when the skin comes from a `?skin=` preview or the `dc_skin` cookie. */
 	preview: boolean;
 }
@@ -79,6 +98,14 @@ function isAdminVisitor(locals: SkinRequest["locals"]): boolean {
 	return typeof user?.role === "number" && user.role >= ADMIN_ROLE;
 }
 
+function paletteFrom(source: unknown): {
+	colors?: SkinColorToken[];
+	schemes?: SkinColorSchemeDef[];
+} {
+	const parsed = colorFieldsFrom(source);
+	return parsed ? { colors: parsed.colors, schemes: parsed.schemes } : {};
+}
+
 function builtinLink(id: string): SkinLinkInfo | null {
 	const skin = BUILTIN_SKINS.find((s) => s.manifest.id === id);
 	if (!skin) return null;
@@ -86,6 +113,7 @@ function builtinLink(id: string): SkinLinkInfo | null {
 		colorScheme: skin.manifest.colorScheme,
 		hash: skin.hash,
 		...(skin.manifest.fonts ? { fonts: skin.manifest.fonts } : {}),
+		...paletteFrom(skin.manifest),
 	};
 }
 
@@ -96,7 +124,12 @@ function uploadedLink(index: unknown, id: string): SkinLinkInfo | null {
 	const { colorScheme, hash, fonts } = entry as Record<string, unknown>;
 	if (colorScheme !== "light" && colorScheme !== "dark") return null;
 	if (typeof hash !== "string" || !/^[0-9a-f]{8,64}$/.test(hash)) return null;
-	return { colorScheme, hash, ...(typeof fonts === "string" ? { fonts } : {}) };
+	return {
+		colorScheme,
+		hash,
+		...(typeof fonts === "string" ? { fonts } : {}),
+		...paletteFrom(entry),
+	};
 }
 
 const COOKIE_OPTIONS = {
@@ -167,13 +200,26 @@ export async function getActiveSkin(
 		}
 		return uploadedLink(index, id);
 	};
-	const toActive = (id: string, link: SkinLinkInfo, preview: boolean): ActiveSkin => ({
-		id,
-		colorScheme: link.colorScheme,
-		cssHref: skinCssHref(id, link.hash),
-		fontsHref: skinFontsHref(link.fonts),
-		preview,
-	});
+	const toActive = async (
+		id: string,
+		link: SkinLinkInfo,
+		preview: boolean,
+		selectionRaw: unknown,
+	): Promise<ActiveSkin> => {
+		const selection = parseColorSelection(selectionRaw);
+		const colorCss = buildSkinColorCss(id, link.colors ?? [], link.schemes ?? [], selection);
+		const colorCssHash = await skinColorCssHash(colorCss);
+		return {
+			id,
+			colorScheme: link.colorScheme,
+			cssHref: skinCssHref(id, link.hash),
+			fontsHref: skinFontsHref(link.fonts),
+			colorCss,
+			colorCssHash,
+			colorsHref: colorCss ? skinColorsHref(id, colorCssHash) : null,
+			preview,
+		};
+	};
 
 	if (param === DEFAULT_SKIN_VALUE) clearPreviewCookie(astro.cookies);
 
@@ -185,7 +231,8 @@ export async function getActiveSkin(
 			const link = await resolve(requested);
 			if (link) {
 				if (param !== null && param !== cookie) setPreviewCookie(astro.cookies, requested);
-				return toActive(requested, link, true);
+				const selection = await readSetting(STOREFRONT_SKIN_COLORS_SETTING);
+				return toActive(requested, link, true, selection);
 			}
 			// Unknown id: drop a stale cookie and fall back to the store's skin.
 			if (param === null) clearPreviewCookie(astro.cookies);
@@ -195,5 +242,7 @@ export async function getActiveSkin(
 	const stored = await readSetting(STOREFRONT_SKIN_SETTING);
 	if (typeof stored !== "string" || stored === "" || stored === DEFAULT_SKIN_VALUE) return null;
 	const link = await resolve(stored);
-	return link ? toActive(stored, link, false) : null;
+	if (!link) return null;
+	const selection = await readSetting(STOREFRONT_SKIN_COLORS_SETTING);
+	return toActive(stored, link, false, selection);
 }

@@ -7,9 +7,185 @@
 	"tokenContract": 1,
 	"colorScheme": "light",
 	"fonts": "family=Archivo:wdth,wght@62..125,400..900",
-	"swatch": ["#ffe14d", "#111111", "#ff5c8a"],
+	"swatch": [
+		"#ffe14d",
+		"#111111",
+		"#ff5c8a"
+	],
 	"css": "skin.css",
 	"description": "Thick outlines, colour tiles, sticker prices.",
 	"author": "DashCommerce",
-	"license": "MIT"
+	"license": "MIT",
+	"colors": [
+		{
+			"token": "--y",
+			"label": "Highlight",
+			"default": "#ffe14d"
+		},
+		{
+			"token": "--pk",
+			"label": "Accent",
+			"default": "#ff5c8a"
+		},
+		{
+			"token": "--k",
+			"label": "Ink",
+			"default": "#111111"
+		},
+		{
+			"token": "--bl",
+			"label": "Tile blue",
+			"default": "#a5d8ff"
+		},
+		{
+			"token": "--pt",
+			"label": "Tile pink",
+			"default": "#ffb3c7"
+		},
+		{
+			"token": "--gr",
+			"label": "Tile green",
+			"default": "#c9f2dc"
+		},
+		{
+			"token": "--bg",
+			"label": "Background",
+			"default": "#ffffff"
+		},
+		{
+			"token": "--surface-2",
+			"label": "Surface alt",
+			"default": "#fff3b0"
+		},
+		{
+			"token": "--text",
+			"label": "Text",
+			"default": "#111111"
+		},
+		{
+			"token": "--text-muted",
+			"label": "Muted text",
+			"default": "#3d3d3d"
+		},
+		{
+			"token": "--border",
+			"label": "Border",
+			"default": "#111111"
+		},
+		{
+			"token": "--button-bg",
+			"label": "Button background",
+			"default": "#111111"
+		},
+		{
+			"token": "--button-text",
+			"label": "Button text",
+			"default": "#ffffff"
+		},
+		{
+			"token": "--focus",
+			"label": "Focus ring",
+			"default": "#111111"
+		},
+		{
+			"token": "--ember",
+			"label": "Danger",
+			"default": "#c0142f"
+		},
+		{
+			"token": "--success",
+			"label": "Success",
+			"default": "#0f7a43"
+		}
+	],
+	"schemes": [
+		{
+			"id": "default",
+			"name": "Bold blocks",
+			"values": {
+				"--y": "#ffe14d",
+				"--pk": "#ff5c8a",
+				"--k": "#111111",
+				"--bl": "#a5d8ff",
+				"--pt": "#ffb3c7",
+				"--gr": "#c9f2dc",
+				"--bg": "#ffffff",
+				"--surface-2": "#fff3b0",
+				"--text": "#111111",
+				"--text-muted": "#3d3d3d",
+				"--border": "#111111",
+				"--button-bg": "#111111",
+				"--button-text": "#ffffff",
+				"--focus": "#111111",
+				"--ember": "#c0142f",
+				"--success": "#0f7a43"
+			}
+		},
+		{
+			"id": "mint-punch",
+			"name": "Mint punch",
+			"values": {
+				"--y": "#7dffb3",
+				"--pk": "#ff4d6d",
+				"--k": "#101410",
+				"--bl": "#9ee7ff",
+				"--pt": "#ffc2d0",
+				"--gr": "#c8ffe0",
+				"--bg": "#ffffff",
+				"--surface-2": "#c8ffe0",
+				"--text": "#101410",
+				"--text-muted": "#3a433c",
+				"--border": "#101410",
+				"--button-bg": "#101410",
+				"--button-text": "#ffffff",
+				"--focus": "#101410",
+				"--ember": "#c0142f",
+				"--success": "#0f7a43"
+			}
+		},
+		{
+			"id": "ice-navy",
+			"name": "Ice navy",
+			"values": {
+				"--y": "#7ec8ff",
+				"--pk": "#ff7a3d",
+				"--k": "#071526",
+				"--bl": "#b8e0ff",
+				"--pt": "#ffc4a8",
+				"--gr": "#c5f0d8",
+				"--bg": "#ffffff",
+				"--surface-2": "#d6eeff",
+				"--text": "#071526",
+				"--text-muted": "#3a4d63",
+				"--border": "#071526",
+				"--button-bg": "#071526",
+				"--button-text": "#ffffff",
+				"--focus": "#071526",
+				"--ember": "#c0142f",
+				"--success": "#0f7a43"
+			}
+		},
+		{
+			"id": "cream-tomato",
+			"name": "Cream tomato",
+			"values": {
+				"--y": "#ffe08a",
+				"--pk": "#e23d2e",
+				"--k": "#1a120c",
+				"--bl": "#ffd0a8",
+				"--pt": "#ffb3a3",
+				"--gr": "#d8f2c4",
+				"--bg": "#fffaf2",
+				"--surface-2": "#ffe8b8",
+				"--text": "#1a120c",
+				"--text-muted": "#5a4a3a",
+				"--border": "#1a120c",
+				"--button-bg": "#1a120c",
+				"--button-text": "#fffaf2",
+				"--focus": "#1a120c",
+				"--ember": "#c0142f",
+				"--success": "#0f7a43"
+			}
+		}
+	]
 }

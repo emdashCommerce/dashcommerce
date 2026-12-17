@@ -250,3 +250,64 @@ describe("storefront skin settings", () => {
 		expect(res.status).toBe(400);
 	});
 });
+
+describe("skin colours", () => {
+	it("GET admin/skins includes colors: null until a scheme is saved", async () => {
+		const h = setup();
+		const list = (await (await h.call("admin/skins", { user: EDITOR })).json()) as {
+			colors: unknown;
+			skins: Array<{ manifest: { schemes?: Array<{ id: string }> } }>;
+		};
+		expect(list.colors).toBeNull();
+		expect(list.skins[0]?.manifest.schemes?.[0]?.id).toBe("default");
+	});
+
+	it("POST admin/skins/colors stores a sanitised selection and serves it", async () => {
+		const h = setup();
+		let res = await h.call("admin/skins/colors", {
+			input: {
+				skinId: "calm",
+				schemeId: "linen-sage",
+				overrides: { "--brand": "#112233", "--accent": "var(--x)" },
+			},
+			user: ADMIN,
+		});
+		expect(res.status).toBe(400);
+		res = await h.call("admin/skins/colors", {
+			input: {
+				skinId: "calm",
+				schemeId: "linen-sage",
+				overrides: { "--brand": "#112233" },
+			},
+			user: ADMIN,
+		});
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as {
+			colors: { overrides: Record<string, string> };
+			css: string;
+		};
+		expect(body.colors.overrides).toEqual({ "--brand": "#112233" });
+		expect(body.css).toContain("--brand:#112233");
+		expect(h.kvStore.get("settings:storefrontSkinColors")).toEqual({
+			skinId: "calm",
+			schemeId: "linen-sage",
+			overrides: { "--brand": "#112233" },
+		});
+
+		const css = await h.call("skins/colors", {
+			url: "https://shop.example/x/skins/colors?id=calm",
+		});
+		expect(css.status).toBe(200);
+		expect(css.headers.get("Content-Type")).toBe("text/css; charset=utf-8");
+		expect(css.headers.get("X-Content-Type-Options")).toBe("nosniff");
+		expect(await css.text()).toContain("--brand:#112233");
+
+		res = await h.call("admin/skins/colors", {
+			input: { skinId: "calm", schemeId: "nope" },
+			user: ADMIN,
+		});
+		expect(res.status).toBe(400);
+		res = await h.call("admin/skins/colors", { input: { skinId: "calm" }, user: EDITOR });
+		expect(res.status).toBe(403);
+	});
+});

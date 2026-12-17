@@ -2,11 +2,13 @@
  * Skin routes (docs/specs/templates-and-skins.md §4).
  *
  *   GET  skins/css?id=<id>&v=<hash>   public: the skin's CSS as text/css
+ *   GET  skins/colors?id=<id>&v=<hash> public: colour overrides as text/css
  *   GET  admin/skins                  Editors: built-in + uploaded skins
  *   POST admin/skins/upload           Admins: { manifest, css } JSON
  *   POST admin/skins/upload-zip       Admins: a skin zip (raw bytes)
  *   POST admin/skins/delete           Admins: { id } of an uploaded skin
  *   POST admin/skins/activate         Admins: { id } ("" restores the default)
+ *   POST admin/skins/colors           Admins: { skinId, schemeId, overrides }
  *
  * Uploaded CSS is validated (validate.ts), parsed and re-serialised with
  * postcss; only the re-serialised text is stored and served. It is only
@@ -16,20 +18,31 @@
 
 import type { PluginContext, RouteContext } from "emdash";
 import {
+	SCHEME_ID_PATTERN,
+	buildSkinColorCss,
+	defaultScheme,
+	parseColorSelection,
+	sanitizeCssColor,
+	sanitizeCssToken,
+	skinColorCssHash,
+} from "../astro/skin-colors";
+import {
 	ALLOW_SKIN_PREVIEW_SETTING,
 	DEFAULT_SKIN_VALUE,
 	SKIN_ID_PATTERN,
+	STOREFRONT_SKIN_COLORS_SETTING,
 	STOREFRONT_SKIN_SETTING,
 	skinCssHref,
 } from "../astro/skin-contract";
 import {
+	type StoredSkin,
 	deleteUploadedSkin,
+	getSkinColorFields,
 	getSkinCss,
 	isBuiltinSkin,
 	listSkins,
 	saveUploadedSkin,
 	skinExists,
-	type StoredSkin,
 } from "../skins/store";
 import { MAX_BYTES, MAX_MANIFEST_BYTES, validateSkin } from "../skins/validate";
 import { MAX_ZIP_BYTES, readSkinZip } from "../skins/zip";
@@ -79,6 +92,35 @@ function notFoundCss(): Response {
 			"Cache-Control": "no-store",
 		},
 	});
+}
+
+function cssResponse(css: string, cache: string, etag?: string): Response {
+	return new Response(css, {
+		status: 200,
+		headers: {
+			"Content-Type": "text/css; charset=utf-8",
+			"X-Content-Type-Options": "nosniff",
+			"Cache-Control": cache,
+			...(etag ? { ETag: `"${etag}"` } : {}),
+		},
+	});
+}
+
+async function serveSkinColors(ctx: PluginContext, request: Request): Promise<Response> {
+	const url = new URL(request.url);
+	const id = url.searchParams.get("id") ?? "";
+	if (!SKIN_ID_PATTERN.test(id)) return notFoundCss();
+	const palette = await getSkinColorFields(ctx, id);
+	if (!palette) {
+		return cssResponse("/* no colour tokens */\n", "public, max-age=60");
+	}
+	const stored = await ctx.kv.get(`settings:${STOREFRONT_SKIN_COLORS_SETTING}`);
+	const selection = parseColorSelection(stored);
+	const css = buildSkinColorCss(id, palette.colors, palette.schemes, selection);
+	const hash = await skinColorCssHash(css);
+	const v = url.searchParams.get("v");
+	const body = css || "/* default scheme */\n";
+	return cssResponse(body, v === hash ? IMMUTABLE_CACHE : SHORT_CACHE, hash);
 }
 
 async function serveSkinCss(ctx: PluginContext, request: Request): Promise<Response> {
@@ -167,6 +209,12 @@ export const skinsRoutes = {
 			serveSkinCss(getCtx(routeCtx, _c), routeCtx.request),
 	},
 
+	"skins/colors": {
+		public: true,
+		handler: async (routeCtx: RouteContext, _c?: PluginContext) =>
+			serveSkinColors(getCtx(routeCtx, _c), routeCtx.request),
+	},
+
 	"admin/skins": {
 		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
@@ -174,6 +222,9 @@ export const skinsRoutes = {
 			const active = (await ctx.kv.get<string>(`settings:${STOREFRONT_SKIN_SETTING}`)) ?? "";
 			const allowPreview =
 				(await ctx.kv.get<boolean>(`settings:${ALLOW_SKIN_PREVIEW_SETTING}`)) === true;
+			const colors = parseColorSelection(
+				await ctx.kv.get(`settings:${STOREFRONT_SKIN_COLORS_SETTING}`),
+			);
 			const skins = (await listSkins(ctx)).map((s) => ({
 				...s,
 				active: s.id === active,
@@ -182,6 +233,7 @@ export const skinsRoutes = {
 			return json({
 				skins,
 				activeSkin: skins.some((s) => s.active) ? active : "",
+				colors,
 				allowSkinPreview: allowPreview,
 				canManage: isAdmin(routeCtx),
 				limits: { cssBytes: MAX_BYTES, manifestBytes: MAX_MANIFEST_BYTES, zipBytes: MAX_ZIP_BYTES },
@@ -302,6 +354,88 @@ export const skinsRoutes = {
 			await ctx.kv.set(`settings:${STOREFRONT_SKIN_SETTING}`, id);
 			ctx.log.info("Storefront skin changed", { id: id || "default" });
 			return json({ ok: true, activeSkin: id });
+		},
+	},
+
+	"admin/skins/colors": {
+		methods: ["POST"],
+		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
+			if (!isAdmin(routeCtx)) return adminOnly();
+			const ctx = getCtx(routeCtx, _c);
+			const body = (routeCtx.input ?? {}) as {
+				skinId?: unknown;
+				schemeId?: unknown;
+				overrides?: unknown;
+			};
+			if (body.skinId === "" || body.skinId === null) {
+				await ctx.kv.set(`settings:${STOREFRONT_SKIN_COLORS_SETTING}`, null);
+				ctx.log.info("Storefront skin colours cleared");
+				return json({ ok: true, colors: null });
+			}
+			if (typeof body.skinId !== "string" || !SKIN_ID_PATTERN.test(body.skinId)) {
+				return json({ error: "Send a skin id." }, 400);
+			}
+			if (!(await skinExists(ctx, body.skinId))) {
+				return json({ error: `There is no skin "${body.skinId}".` }, 404);
+			}
+			const palette = await getSkinColorFields(ctx, body.skinId);
+			if (!palette) {
+				return json({ error: "This skin has no colour tokens to change." }, 400);
+			}
+			const schemeId =
+				body.schemeId === undefined || body.schemeId === null || body.schemeId === ""
+					? (defaultScheme(palette.schemes)?.id ?? "")
+					: body.schemeId;
+			if (typeof schemeId !== "string" || (schemeId !== "" && !SCHEME_ID_PATTERN.test(schemeId))) {
+				return json({ error: "schemeId is not a scheme id." }, 400);
+			}
+			if (
+				schemeId &&
+				palette.schemes.length > 0 &&
+				!palette.schemes.some((s) => s.id === schemeId)
+			) {
+				return json({ error: `There is no scheme "${schemeId}" on this skin.` }, 400);
+			}
+			const allowed = new Set(palette.colors.map((t) => t.token));
+			const overrides: Record<string, string> = {};
+			if (body.overrides !== undefined) {
+				if (
+					body.overrides === null ||
+					typeof body.overrides !== "object" ||
+					Array.isArray(body.overrides)
+				) {
+					return json({ error: "overrides must be an object of token → colour." }, 400);
+				}
+				for (const [k, v] of Object.entries(body.overrides as Record<string, unknown>)) {
+					const token = sanitizeCssToken(k);
+					if (!token || !allowed.has(token)) {
+						return json({ error: `Unknown colour token "${k}".` }, 400);
+					}
+					if (v === "" || v === null) continue;
+					const color = sanitizeCssColor(v);
+					if (!color) {
+						return json(
+							{ error: `Colour for ${token} must be hex, rgb() or hsl() — not arbitrary CSS.` },
+							400,
+						);
+					}
+					overrides[token] = color;
+				}
+			}
+			const colors = { skinId: body.skinId, schemeId, overrides };
+			const css = buildSkinColorCss(body.skinId, palette.colors, palette.schemes, colors);
+			await ctx.kv.set(`settings:${STOREFRONT_SKIN_COLORS_SETTING}`, colors);
+			ctx.log.info("Storefront skin colours changed", {
+				skinId: body.skinId,
+				schemeId,
+				overrideCount: Object.keys(overrides).length,
+			});
+			return json({
+				ok: true,
+				colors,
+				css,
+				hash: await skinColorCssHash(css),
+			});
 		},
 	},
 };

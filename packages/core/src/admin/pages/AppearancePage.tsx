@@ -9,11 +9,17 @@
  * Editors see the list read-only.
  */
 
-import { apiFetch, API_BASE } from "@emdash-cms/admin";
+import { API_BASE, apiFetch } from "@emdash-cms/admin";
 import { type ChangeEvent, useCallback, useEffect, useRef, useState } from "react";
+import type {
+	SkinColorSchemeDef,
+	SkinColorSelection,
+	SkinColorToken,
+} from "../../astro/skin-colors";
 import { Alert, Button, Card, Loading, Toggle, confirm, toast, usePluginAPI } from "../kit";
 import { responseErrorMessage } from "../response-error";
 import { T, TONES } from "../theme";
+import { SkinColorsEditor } from "./SkinColorsEditor";
 
 interface SkinManifestView {
 	id: string;
@@ -23,6 +29,8 @@ interface SkinManifestView {
 	swatch: [string, string, string];
 	description?: string;
 	author?: string;
+	colors?: SkinColorToken[];
+	schemes?: SkinColorSchemeDef[];
 }
 
 interface SkinRow {
@@ -39,6 +47,7 @@ interface SkinRow {
 interface SkinsResponse {
 	skins: SkinRow[];
 	activeSkin: string;
+	colors: SkinColorSelection | null;
 	allowSkinPreview: boolean;
 	canManage: boolean;
 }
@@ -292,6 +301,18 @@ export function AppearancePage() {
 				</div>
 				{!canManage && <Alert type="info">Only an admin can change the store's skin.</Alert>}
 			</Card>
+
+			{active && (
+				<Card title="Colours">
+					<SkinColorsEditor
+						skin={active}
+						saved={data.colors ?? null}
+						canManage={canManage}
+						disabled={busy !== null}
+						onSaved={reload}
+					/>
+				</Card>
+			)}
 
 			<div
 				style={{

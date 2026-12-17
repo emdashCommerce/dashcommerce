@@ -57,6 +57,9 @@ describe("getActiveSkin", () => {
 			colorScheme: "dark",
 			cssHref: `/_emdash/api/plugins/dashcommerce/skins/css?id=precision&v=${precision?.hash}`,
 			fontsHref: `https://fonts.googleapis.com/css2?${precision?.manifest.fonts}&display=swap`,
+			colorCss: "",
+			colorCssHash: "0",
+			colorsHref: null,
 			preview: false,
 		});
 	});
@@ -142,6 +145,31 @@ describe("getActiveSkin", () => {
 			settings({ storefrontSkin: "../x" }),
 		);
 		expect(skin).toBeNull();
+	});
+
+	it("emits colour override CSS for a non-default scheme on the active skin", async () => {
+		const skin = await getActiveSkin(
+			{ url: new URL("https://s.example/"), cookies: jar() },
+			settings({
+				storefrontSkin: "calm",
+				storefrontSkinColors: { skinId: "calm", schemeId: "linen-sage", overrides: {} },
+			}),
+		);
+		expect(skin?.colorCss).toContain('html[data-skin="calm"]{');
+		expect(skin?.colorCss).toContain("--brand:#7a9a4a");
+		expect(skin?.colorsHref).toContain(`v=${skin?.colorCssHash}`);
+	});
+
+	it("does not apply colour overrides to a different previewed skin", async () => {
+		const skin = await getActiveSkin(
+			{ url: new URL("https://s.example/?skin=bold"), cookies: jar(), locals: ADMIN_LOCALS },
+			settings({
+				storefrontSkin: "calm",
+				storefrontSkinColors: { skinId: "calm", schemeId: "linen-sage", overrides: {} },
+			}),
+		);
+		expect(skin?.id).toBe("bold");
+		expect(skin?.colorCss).toBe("");
 	});
 });
 
