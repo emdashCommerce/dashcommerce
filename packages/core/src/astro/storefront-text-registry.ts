@@ -696,7 +696,8 @@ export const STOREFRONT_TEXT_GROUPS: readonly StorefrontTextGroup[] = [
 			},
 			{
 				key: "email.receipt.thanksHtml",
-				label: "Receipt thanks (HTML email)",
+				label: "Receipt thanks",
+				description: "The formatted email. Plain text, not HTML: {total} is shown in bold.",
 				default: "Thanks for your order. Your payment of {total} has been received — we'll email again when it ships.",
 			},
 			{ key: "email.receipt.items", label: "Items heading", default: "Items" },
@@ -770,12 +771,13 @@ export const STOREFRONT_TEXT_GROUPS: readonly StorefrontTextGroup[] = [
 			{ key: "email.dunning.heading", label: "Dunning heading", default: "Payment failed — action needed" },
 			{
 				key: "email.dunning.body",
-				label: "Dunning body",
+				label: "Dunning body (text)",
 				default: "We couldn't collect your most recent subscription payment of {amount}. Stripe will retry automatically, but you can update your payment method any time.",
 			},
 			{
 				key: "email.dunning.bodyHtml",
-				label: "Dunning body (HTML email)",
+				label: "Dunning body",
+				description: "The formatted email. Plain text, not HTML: {amount} is the unpaid amount.",
 				default: "We couldn't collect your most recent subscription payment of {amount}. Stripe will retry automatically, but the fastest fix is to update your card.",
 			},
 			{ key: "email.dunning.attempt", label: "Attempt line", default: "Attempt: {count}" },
@@ -798,12 +800,13 @@ export const STOREFRONT_TEXT_GROUPS: readonly StorefrontTextGroup[] = [
 			{ key: "email.review.heading", label: "Review request heading", default: "How did we do?" },
 			{
 				key: "email.review.body",
-				label: "Review request body",
+				label: "Review request body (text)",
 				default: "Thanks again for your recent order. If you have a minute, we'd love to hear what you thought.",
 			},
 			{
 				key: "email.review.bodyHtml",
-				label: "Review request body (HTML email)",
+				label: "Review request body",
+				description: "The formatted email. Plain text, not HTML.",
 				default: "Thanks again for your recent order. If you have a minute, we'd love to hear your thoughts.",
 			},
 			{ key: "email.review.cta", label: "Leave a review", default: "Leave a review" },

@@ -26,10 +26,29 @@ describe("text inside an inline JSON script", () => {
 		expect(JSON.parse(json)).toEqual(hostile);
 	});
 
+	it("is how the starter product page prints its JSON-LD", () => {
+		const astro = source("../../starter/src/pages/shop/[slug].astro");
+		expect(astro).toContain("const jsonLd = scriptJson({");
+		expect(astro).not.toContain("const jsonLd = JSON.stringify(");
+	});
+
 	it("is how the hosted checkout prints its text", () => {
 		const astro = source("../src/astro/components/HostedCheckoutForm.astro");
 		expect(astro).toContain("set:html={scriptJson(hcText)}");
 		expect(astro).not.toContain("set:html={JSON.stringify(");
+	});
+});
+
+describe("shipping options in the hosted checkout", () => {
+	it("are built as text, so a method name cannot add HTML", () => {
+		const astro = source("../src/astro/components/HostedCheckoutForm.astro");
+		const render = astro.slice(
+			astro.indexOf("function renderMethods"),
+			astro.indexOf("methList.querySelectorAll"),
+		);
+		expect(render).toContain('label.querySelector(".hc-method-name")!.prepend(opt.label);');
+		// The markup template takes no values at all.
+		expect(render).not.toContain("${");
 	});
 });
 
@@ -73,7 +92,11 @@ describe("saving storefront text", () => {
 			c: PluginContext,
 		) => Promise<Response>;
 		const res = await handler(routeCtx, ctx);
-		return { status: res.status, body: await res.json(), saved: kvStore.get("settings:storefrontText") };
+		return {
+			status: res.status,
+			body: await res.json(),
+			saved: kvStore.get("settings:storefrontText"),
+		};
 	}
 
 	for (const [who, user] of [

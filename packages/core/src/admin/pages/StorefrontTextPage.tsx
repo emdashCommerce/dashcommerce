@@ -6,13 +6,12 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-	STOREFRONT_TEXT_DEFAULTS,
-	STOREFRONT_TEXT_GROUPS,
-	type StorefrontTextMap,
-} from "../../astro/storefront-text";
+import { STOREFRONT_TEXT_DEFAULTS, type StorefrontTextMap } from "../../astro/storefront-text";
 import { Alert, Button, Card, FormField, Loading, toast, usePluginAPI } from "../kit";
 import { T } from "../theme";
+import { layOutStorefrontText } from "./storefront-text-tabs";
+
+const TABS = layOutStorefrontText();
 
 interface SettingsShape {
 	storefrontText?: StorefrontTextMap | null;
@@ -32,7 +31,7 @@ export function StorefrontTextPage() {
 	const [draft, setDraft] = useState<StorefrontTextMap>({});
 	const [saving, setSaving] = useState(false);
 	const [loadError, setLoadError] = useState<string | null>(null);
-	const [openGroup, setOpenGroup] = useState<string>(STOREFRONT_TEXT_GROUPS[0]?.id ?? "header");
+	const [openTab, setOpenTab] = useState<string>(TABS[0]?.id ?? "");
 
 	const reload = useCallback(async () => {
 		setLoadError(null);
@@ -118,10 +117,9 @@ export function StorefrontTextPage() {
 		<div style={{ display: "flex", flexDirection: "column", gap: 16, maxWidth: 820 }}>
 			<Card title="Storefront text">
 				<p style={{ margin: "0 0 12px", color: T.textMuted, fontSize: "0.92em", lineHeight: 1.5 }}>
-					Change customer-facing chrome without editing templates. Leave a field on
-					its default to keep the English shipped with DashCommerce. Marketing copy
-					(hero slides, banners, announcements, menus, newsletter body) stays in
-					EmDash content and Site Settings.
+					Change customer-facing chrome without editing templates. Leave a field on its default to
+					keep the English shipped with DashCommerce. Marketing copy (hero slides, banners,
+					announcements, menus, newsletter body) stays in EmDash content and Site Settings.
 				</p>
 				<p style={{ margin: 0, color: T.textSubtle, fontSize: "0.85em" }}>
 					{overrideCount === 0
@@ -129,7 +127,11 @@ export function StorefrontTextPage() {
 						: `${overrideCount} override${overrideCount === 1 ? "" : "s"} saved in this draft.`}
 				</p>
 				<div style={{ display: "flex", gap: 8, marginTop: 16, flexWrap: "wrap" }}>
-					<Button variant="primary" disabled={!canSave || !dirty || saving} onClick={() => void save()}>
+					<Button
+						variant="primary"
+						disabled={!canSave || !dirty || saving}
+						onClick={() => void save()}
+					>
 						{saving ? "Saving…" : "Save"}
 					</Button>
 					<Button disabled={!dirty || saving} onClick={discard}>
@@ -139,17 +141,21 @@ export function StorefrontTextPage() {
 				{!canSave && <Alert type="info">Only an admin can change storefront text.</Alert>}
 			</Card>
 
-			<nav
-				aria-label="Text groups"
-				style={{ display: "flex", flexWrap: "wrap", gap: 6 }}
-			>
-				{STOREFRONT_TEXT_GROUPS.map((group) => {
-					const active = group.id === openGroup;
+			<nav aria-label="Text tabs" style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+				{TABS.map((tab) => {
+					const active = tab.id === openTab;
+					const changed = tab.sections.reduce(
+						(n, s) =>
+							n +
+							s.entries.filter((e) => Object.prototype.hasOwnProperty.call(draft, e.key)).length,
+						0,
+					);
 					return (
 						<button
-							key={group.id}
+							key={tab.id}
 							type="button"
-							onClick={() => setOpenGroup(group.id)}
+							aria-pressed={active}
+							onClick={() => setOpenTab(tab.id)}
 							style={{
 								border: `1px solid ${active ? T.accent : T.border}`,
 								background: active ? T.accentSoft : T.surface,
@@ -161,74 +167,95 @@ export function StorefrontTextPage() {
 								cursor: "pointer",
 							}}
 						>
-							{group.title}
+							{tab.title}
+							{changed > 0 && (
+								<span style={{ marginLeft: 6, color: T.accent }} title={`${changed} changed`}>
+									· {changed}
+								</span>
+							)}
 						</button>
 					);
 				})}
 			</nav>
 
-			{STOREFRONT_TEXT_GROUPS.filter((g) => g.id === openGroup).map((group) => (
-				<Card key={group.id} title={group.title}>
-					<p style={{ margin: "0 0 16px", color: T.textMuted, fontSize: "0.88em", lineHeight: 1.5 }}>
-						{group.description}
+			{TABS.filter((tab) => tab.id === openTab).map((tab) => (
+				<div key={tab.id} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+					<p style={{ margin: 0, color: T.textMuted, fontSize: "0.88em", lineHeight: 1.5 }}>
+						{tab.description}
 					</p>
-					{group.keys.map((entry) => {
-						const current =
-							(Object.prototype.hasOwnProperty.call(draft, entry.key)
-								? draft[entry.key]
-								: STOREFRONT_TEXT_DEFAULTS[entry.key]) ?? "";
-						const isOverride = Object.prototype.hasOwnProperty.call(draft, entry.key);
-						return (
-							<FormField
-								key={entry.key}
-								label={entry.label}
-								description={
-									entry.description
-										? `${entry.description} Key: ${entry.key}`
-										: `Key: ${entry.key}`
-								}
-								htmlFor={`sf-${entry.key}`}
-							>
-								<textarea
-									id={`sf-${entry.key}`}
-									value={current}
-									rows={current.includes("\n") || current.length > 80 ? 3 : 2}
-									onChange={(e) => setKey(entry.key, e.currentTarget.value)}
+					{tab.sections.map((section) => (
+						<Card key={section.title} title={section.title}>
+							{section.description && (
+								<p
 									style={{
-										border: `1px solid ${T.border}`,
-										borderRadius: 6,
-										padding: "6px 10px",
-										fontSize: "0.95em",
-										width: "100%",
-										boxSizing: "border-box",
-										background: T.inputBg,
-										color: T.inputFg,
-										fontFamily: "inherit",
-										resize: "vertical",
+										margin: "0 0 16px",
+										color: T.textMuted,
+										fontSize: "0.88em",
+										lineHeight: 1.5,
 									}}
-								/>
-								{isOverride && (
-									<button
-										type="button"
-										onClick={() => resetKey(entry.key)}
-										style={{
-											marginTop: 4,
-											background: "none",
-											border: 0,
-											padding: 0,
-											color: T.accent,
-											fontSize: "0.8em",
-											cursor: "pointer",
-											textDecoration: "underline",
-										}}
+								>
+									{section.description}
+								</p>
+							)}
+							{section.entries.map((entry) => {
+								const current =
+									(Object.prototype.hasOwnProperty.call(draft, entry.key)
+										? draft[entry.key]
+										: STOREFRONT_TEXT_DEFAULTS[entry.key]) ?? "";
+								const isOverride = Object.prototype.hasOwnProperty.call(draft, entry.key);
+								return (
+									<FormField
+										key={entry.key}
+										label={entry.label}
+										description={
+											entry.description
+												? `${entry.description} Key: ${entry.key}`
+												: `Key: ${entry.key}`
+										}
+										htmlFor={`sf-${entry.key}`}
 									>
-										Reset to default
-									</button>
-								)}
-							</FormField>
-						);
-					})}
-				</Card>
+										<textarea
+											id={`sf-${entry.key}`}
+											value={current}
+											rows={current.includes("\n") || current.length > 80 ? 3 : 2}
+											onChange={(e) => setKey(entry.key, e.currentTarget.value)}
+											style={{
+												border: `1px solid ${T.border}`,
+												borderRadius: 6,
+												padding: "6px 10px",
+												fontSize: "0.95em",
+												width: "100%",
+												boxSizing: "border-box",
+												background: T.inputBg,
+												color: T.inputFg,
+												fontFamily: "inherit",
+												resize: "vertical",
+											}}
+										/>
+										{isOverride && (
+											<button
+												type="button"
+												onClick={() => resetKey(entry.key)}
+												style={{
+													marginTop: 4,
+													background: "none",
+													border: 0,
+													padding: 0,
+													color: T.accent,
+													fontSize: "0.8em",
+													cursor: "pointer",
+													textDecoration: "underline",
+												}}
+											>
+												Reset to default
+											</button>
+										)}
+									</FormField>
+								);
+							})}
+						</Card>
+					))}
+				</div>
 			))}
 		</div>
 	);
