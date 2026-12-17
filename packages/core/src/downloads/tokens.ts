@@ -36,11 +36,11 @@ function hexToArrayBuffer(hex: string): ArrayBuffer {
 	return out;
 }
 
-function hexToBytes(hex: string): Uint8Array {
+export function hexToBytes(hex: string): Uint8Array {
 	return new Uint8Array(hexToArrayBuffer(hex));
 }
 
-function constantTimeEqualBytes(a: Uint8Array, b: Uint8Array): boolean {
+export function constantTimeEqualBytes(a: Uint8Array, b: Uint8Array): boolean {
 	if (a.length !== b.length) return false;
 	let diff = 0;
 	for (let i = 0; i < a.length; i += 1) {
@@ -49,15 +49,18 @@ function constantTimeEqualBytes(a: Uint8Array, b: Uint8Array): boolean {
 	return diff === 0;
 }
 
-/** Read the current signing secret, creating it on first use. */
-export async function getOrCreateSigningSecret(ctx: PluginContext): Promise<string> {
-	const existing = await ctx.kv.get<string>(SECRET_KEY);
+/** Read the signing secret stored under `key`, creating it on first use. */
+export async function getOrCreateSigningSecret(
+	ctx: PluginContext,
+	key = SECRET_KEY,
+): Promise<string> {
+	const existing = await ctx.kv.get<string>(key);
 	if (existing) return existing;
 	const bytes = new Uint8Array(32);
 	crypto.getRandomValues(bytes);
 	let hex = "";
 	for (const b of bytes) hex += b.toString(16).padStart(2, "0");
-	await ctx.kv.set(SECRET_KEY, hex);
+	await ctx.kv.set(key, hex);
 	return hex;
 }
 
@@ -65,7 +68,7 @@ async function readTtlHours(ctx: PluginContext): Promise<number> {
 	return (await ctx.kv.get<number>("settings:downloadTokenTtlHours")) ?? DEFAULT_TTL_HOURS;
 }
 
-async function hmacHex(secretHex: string, data: string): Promise<string> {
+export async function hmacHex(secretHex: string, data: string): Promise<string> {
 	const key = await crypto.subtle.importKey(
 		"raw",
 		hexToArrayBuffer(secretHex),

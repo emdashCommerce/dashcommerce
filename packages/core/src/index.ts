@@ -262,6 +262,7 @@ export type {
 	Review,
 	ReviewStatus,
 	ReviewSummary,
+	SellerSplit,
 	ShippingClass,
 	ShippingMethod,
 	ShippingMethodConfig,

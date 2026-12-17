@@ -44,7 +44,7 @@ import {
 } from "../inventory/stock";
 import { issueGrantsForOrder } from "../downloads/grant";
 import { refundOrder } from "../orders/refund";
-import { sendReviewRequest } from "../emails";
+import { sendReviewRequest, sendVendorSettingsLink } from "../emails";
 import { normalizeProductFields } from "../products/normalize";
 import { recomputeSummary } from "../reviews/moderate";
 import { moderateReview } from "../reviews/moderate";
@@ -52,7 +52,16 @@ import { cancel, pause, resume } from "../subscriptions/lifecycle";
 import { listSubscriptionInvoiceRefunds } from "../subscriptions/invoice-refunds";
 import type { StripeClientOptions } from "../stripe/client";
 import { call as stripeCall } from "../stripe/client";
-import { startOnboarding } from "../vendors/onboarding";
+import {
+	findVendorByEmail,
+	getVendor,
+	startOnboarding,
+	updateVendor,
+} from "../vendors/onboarding";
+import { checkPayoutCountry } from "../vendors/payout-country";
+import { vendorSellBlock } from "../vendors/readiness";
+import { issueVendorSettingsToken } from "../vendors/settings-token";
+import { parseShippingRules, storeCurrencies } from "../vendors/shipping";
 import { syncPayoutsFromStripe } from "../vendors/payouts";
 import { assertTransition } from "../orders/status";
 import {
@@ -73,6 +82,7 @@ import {
 } from "../payment-provider";
 import { EDITOR_ROUTE_PERMISSION } from "./route-permissions";
 import { BUILTIN_SKIN_IDS, listUploadedSkins } from "../skins/store";
+import { getPublicSiteUrl } from "../util/site-url";
 
 // ────────────────────────────────────────────────────────────────────────────
 // Helpers
@@ -706,7 +716,107 @@ async function listCoupons(ctx: PluginContext, req: Request): Promise<Response> 
 	});
 }
 
-async function upsertCoupon(
+/**
+ * The owner a coupon write leaves it with: a body with no `vendorId` keeps
+ * the owner, and an empty one makes the coupon the platform's.
+ */
+function couponOwner(input: Partial<Coupon>, existing: Coupon | null): string | undefined {
+	return input.vendorId === undefined ? existing?.vendorId : input.vendorId || undefined;
+}
+
+/**
+ * Why a coupon write is refused over its owner, or null. Only an Admin may
+ * give a coupon an owner or touch a coupon that has one, and the owner must
+ * be a vendor of this store.
+ */
+async function couponOwnerRefusal(
+	ctx: PluginContext,
+	routeCtx: RouteContext,
+	existing: Coupon | null,
+): Promise<Response | null> {
+	const owner = couponOwner((routeCtx.input ?? {}) as Partial<Coupon>, existing);
+	if ((owner || existing?.vendorId) && !isAdmin(routeCtx)) {
+		return adminOnly("Only an admin can set a coupon's owner or change a vendor's coupon.");
+	}
+	if (
+		owner &&
+		owner !== existing?.vendorId &&
+		(typeof owner !== "string" || !(await getVendor(ctx, owner)))
+	) {
+		return json({ error: "The coupon's owner is not a vendor of this store." }, 400);
+	}
+	return null;
+}
+
+const DISCOUNT_TYPES: readonly string[] = [
+	"percent_cart",
+	"fixed_cart",
+	"percent_product",
+	"fixed_product",
+	"free_shipping",
+];
+
+/**
+ * Why a new coupon's fields cannot be stored, or null. A field left out, or
+ * sent empty, takes the default `upsertCoupon` gives it.
+ */
+export function couponInputError(input: Record<string, unknown>): string | null {
+	const has = (key: string) => input[key] !== undefined && input[key] !== null && input[key] !== "";
+	const wholeNumber = (value: unknown) => Number.isSafeInteger(value) && (value as number) >= 0;
+	const amount = (value: unknown) =>
+		typeof value === "object" &&
+		value !== null &&
+		wholeNumber((value as Money).amount) &&
+		typeof (value as Money).currency === "string";
+
+	if (typeof input.code !== "string" || !input.code.trim()) return "code required";
+	for (const key of ["description", "currency"]) {
+		if (has(key) && typeof input[key] !== "string") return `${key} must be text`;
+	}
+	if (has("discountType") && !DISCOUNT_TYPES.includes(input.discountType as string)) {
+		return `discountType must be one of ${DISCOUNT_TYPES.join(", ")}`;
+	}
+	if (has("discountValue")) {
+		const value = input.discountValue;
+		const percent = !has("discountType") || String(input.discountType).startsWith("percent_");
+		if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+			return "discountValue must be a number, 0 or more";
+		}
+		if (percent ? value > 100 : !Number.isSafeInteger(value)) {
+			return percent
+				? "discountValue is a percentage, at most 100"
+				: "discountValue must be a whole number of minor units";
+		}
+	}
+	if (has("status") && input.status !== "active" && input.status !== "inactive") {
+		return "status must be active or inactive";
+	}
+	for (const key of ["startsAt", "endsAt"]) {
+		if (has(key) && (typeof input[key] !== "string" || Number.isNaN(Date.parse(input[key])))) {
+			return `${key} must be a date`;
+		}
+	}
+	for (const key of ["minAmount", "maxAmount"]) {
+		if (has(key) && !amount(input[key])) {
+			return `${key} must be an amount in minor units with its currency`;
+		}
+	}
+	for (const key of ["includedProductIds", "excludedProductIds"]) {
+		const ids = input[key];
+		if (has(key) && !(Array.isArray(ids) && ids.every((id) => typeof id === "string"))) {
+			return `${key} must be a list of product ids`;
+		}
+	}
+	for (const key of ["usageLimit", "usageLimitPerCustomer"]) {
+		if (has(key) && !wholeNumber(input[key])) return `${key} must be a whole number, 0 or more`;
+	}
+	for (const key of ["excludeSaleItems", "individualUse"]) {
+		if (has(key) && typeof input[key] !== "boolean") return `${key} must be true or false`;
+	}
+	return null;
+}
+
+export async function upsertCoupon(
 	ctx: PluginContext,
 	input: Partial<Coupon> & { code: string },
 	couponId?: string,
@@ -714,9 +824,11 @@ async function upsertCoupon(
 	const now = new Date().toISOString();
 	const id = couponId ?? randomId();
 	const existing = couponId ? await storeOf<Coupon>(ctx, "coupons").get(couponId) : null;
+	const vendorId = couponOwner(input, existing);
 	const record: Coupon = {
 		id,
 		code: input.code.toUpperCase(),
+		...(vendorId ? { vendorId } : {}),
 		...(input.description ? { description: input.description } : {}),
 		discountType: input.discountType ?? existing?.discountType ?? "percent_cart",
 		discountValue: input.discountValue ?? existing?.discountValue ?? 0,
@@ -1437,7 +1549,16 @@ async function listVendors(ctx: PluginContext, req: Request): Promise<Response> 
 				),
 		);
 	}
-	return json({ items, cursor: result.cursor, hasMore: result.hasMore });
+	// `sellBlock` is asked without a product, so it never says a vendor has no
+	// shipping rule; `shipsPhysical` does.
+	const withSellBlock = await Promise.all(
+		items.map(async (vendor) => ({
+			...vendor,
+			sellBlock: await vendorSellBlock(ctx, vendor),
+			shipsPhysical: Boolean(vendor.shippingRules?.length),
+		})),
+	);
+	return json({ items: withSellBlock, cursor: result.cursor, hasMore: result.hasMore });
 }
 
 async function patchVendor(
@@ -1453,8 +1574,22 @@ async function patchVendor(
 		platformFeePercent?: number;
 		paymentAccount?: PaymentAccountInput;
 		paymentAccounts?: PaymentAccountInput[];
+		payoutCountry?: string;
+		suspended?: boolean;
+		shippingRules?: unknown;
 	};
 	const patch: Partial<Vendor> = {};
+	if (input.shippingRules !== undefined) {
+		const parsed = parseShippingRules(input.shippingRules, await storeCurrencies(ctx));
+		if ("error" in parsed) return json({ error: parsed.error }, 400);
+		patch.shippingRules = parsed.rules;
+	}
+	if (input.suspended !== undefined) {
+		if (typeof input.suspended !== "boolean") {
+			return json({ error: "suspended must be true or false" }, 400);
+		}
+		patch.suspended = input.suspended;
+	}
 	if (typeof input.name === "string") {
 		const trimmed = input.name.trim();
 		if (!trimmed) return json({ error: "Name cannot be empty" }, 400);
@@ -1474,8 +1609,23 @@ async function patchVendor(
 		for (const raw of accountInputs) {
 			const parsed = parsePaymentAccount(raw);
 			if (!parsed.ok) return json({ error: parsed.error }, 400);
-			if (parsed.account) accounts[parsed.providerId] = parsed.account;
-			else delete accounts[parsed.providerId];
+			if (!parsed.account) {
+				delete accounts[parsed.providerId];
+				continue;
+			}
+			// Saving a vendor resends the accounts they already have; only a
+			// new or changed account has to settle the payout country.
+			if (accounts[parsed.providerId]?.accountReference !== parsed.account.accountReference) {
+				const payout = await checkManualPayoutCountry(
+					ctx,
+					parsed.providerId,
+					current,
+					input.payoutCountry,
+				);
+				if (!payout.ok) return json({ error: payout.error }, payout.status);
+				patch.payoutCountry = payout.country;
+			}
+			accounts[parsed.providerId] = parsed.account;
 		}
 		patch.paymentAccounts = Object.keys(accounts).length > 0 ? accounts : undefined;
 		if (!current.stripeAccountId) {
@@ -1483,6 +1633,22 @@ async function patchVendor(
 				? "active"
 				: "pending";
 		}
+	}
+	if (input.payoutCountry !== undefined && patch.payoutCountry === undefined) {
+		// Set on its own, for a vendor onboarded before it was recorded. The
+		// provider is asked when an account is attached.
+		if (current.stripeAccountId) {
+			return json(
+				{
+					error:
+						"This vendor's payout country comes from their Stripe account. Refresh the vendor to fill it in.",
+				},
+				400,
+			);
+		}
+		const payout = await checkPayoutCountry(ctx, null, null, current, input.payoutCountry);
+		if (!payout.ok) return json({ error: payout.error }, payout.status);
+		patch.payoutCountry = payout.country;
 	}
 	if (Object.keys(patch).length === 0) {
 		return json({ error: "No updatable fields provided" }, 400);
@@ -1571,6 +1737,7 @@ async function createVendor(ctx: PluginContext, routeCtx: RouteContext): Promise
 		email?: string;
 		platformFeePercent?: number;
 		paymentAccount?: PaymentAccountInput;
+		payoutCountry?: string;
 	};
 	const name = typeof input.name === "string" ? input.name.trim() : "";
 	if (!name) return json({ error: "name is required" }, 400);
@@ -1584,10 +1751,16 @@ async function createVendor(ctx: PluginContext, routeCtx: RouteContext): Promise
 	}
 
 	const accounts: Record<string, VendorPaymentAccount> = {};
+	let payoutCountry: string | undefined;
 	if (input.paymentAccount) {
 		const parsed = parsePaymentAccount(input.paymentAccount);
 		if (!parsed.ok) return json({ error: parsed.error }, 400);
-		if (parsed.account) accounts[parsed.providerId] = parsed.account;
+		if (parsed.account) {
+			const payout = await checkManualPayoutCountry(ctx, parsed.providerId, null, input.payoutCountry);
+			if (!payout.ok) return json({ error: payout.error }, payout.status);
+			payoutCountry = payout.country;
+			accounts[parsed.providerId] = parsed.account;
+		}
 	}
 
 	const id = randomId();
@@ -1599,6 +1772,7 @@ async function createVendor(ctx: PluginContext, routeCtx: RouteContext): Promise
 		onboardingStatus: Object.values(accounts).some((a) => a.status === "active")
 			? "active"
 			: "pending",
+		...(payoutCountry ? { payoutCountry } : {}),
 		platformFeePercent: fee,
 		detailsSubmitted: false,
 		chargesEnabled: false,
@@ -1609,6 +1783,21 @@ async function createVendor(ctx: PluginContext, routeCtx: RouteContext): Promise
 	};
 	await storeOf<Vendor>(ctx, "vendors").put(id, vendor);
 	return json({ vendor }, 201);
+}
+
+/** Settle a vendor's payout country with `providerId`, asking the provider when it is configured. */
+async function checkManualPayoutCountry(
+	ctx: PluginContext,
+	providerId: string,
+	vendor: Vendor | null,
+	requested: unknown,
+) {
+	const provider = getPaymentProvider(providerId);
+	if (!provider) {
+		return { ok: false as const, status: 400, error: `Unknown payment provider "${providerId}"` };
+	}
+	const credentials = await loadPaymentProviderCredentials(ctx.kv, providerId);
+	return checkPayoutCountry(ctx, provider, credentials, vendor, requested);
 }
 
 function maskAccountNumber(value: string): string {
@@ -1778,6 +1967,9 @@ async function createProviderPayoutAccount(
 		);
 	}
 
+	const payout = await checkPayoutCountry(ctx, provider, credentials, vendor, country);
+	if (!payout.ok) return json({ error: payout.error }, payout.status);
+
 	try {
 		const created = await provider.createPayoutAccount(
 			ctx,
@@ -1824,6 +2016,7 @@ async function createProviderPayoutAccount(
 		const accounts = { ...(vendor.paymentAccounts ?? {}), [providerId]: account };
 		const next: Vendor = {
 			...vendor,
+			payoutCountry: payout.country,
 			paymentAccounts: accounts,
 			...(vendor.stripeAccountId ? {} : { onboardingStatus: "active" }),
 			updatedAt: now,
@@ -1855,6 +2048,7 @@ async function refreshVendorFromStripe(ctx: PluginContext, vendorId: string): Pr
 			details_submitted?: boolean;
 			charges_enabled?: boolean;
 			payouts_enabled?: boolean;
+			country?: string;
 		}>(ctx, {
 			method: "GET",
 			path: `/accounts/${current.stripeAccountId}`,
@@ -1865,8 +2059,10 @@ async function refreshVendorFromStripe(ctx: PluginContext, vendorId: string): Pr
 			: account.details_submitted
 				? "restricted"
 				: "pending";
+		const payoutCountry = account.country?.toUpperCase() ?? current.payoutCountry;
 		const next: Vendor = {
 			...current,
+			...(payoutCountry ? { payoutCountry } : {}),
 			detailsSubmitted: !!account.details_submitted,
 			chargesEnabled: !!account.charges_enabled,
 			payoutsEnabled: !!account.payouts_enabled,
@@ -1898,11 +2094,22 @@ async function postVendorOnboardLink(
 	if (!body.email || !body.name || !body.refreshUrl || !body.returnUrl) {
 		return json({ error: "email, name, refreshUrl, returnUrl are required" }, 400);
 	}
+	// A vendor with a Stripe account is only being sent a fresh link. Anyone
+	// else is about to get an account, which is created in one country for good.
+	const existing = body.vendorId
+		? await getVendor(ctx, body.vendorId)
+		: await findVendorByEmail(ctx, body.email.toLowerCase());
+	let country: string | undefined;
+	if (!existing?.stripeAccountId) {
+		const payout = await checkManualPayoutCountry(ctx, "stripe", existing, body.country);
+		if (!payout.ok) return json({ error: payout.error }, payout.status);
+		country = payout.country;
+	}
 	const result = await startOnboarding(ctx, {
 		...(body.vendorId ? { vendorId: body.vendorId } : {}),
 		email: body.email,
 		name: body.name,
-		...(body.country ? { country: body.country } : {}),
+		...(country ? { country } : {}),
 		...(body.platformFeePercent !== undefined
 			? { platformFeePercent: body.platformFeePercent }
 			: {}),
@@ -1911,6 +2118,32 @@ async function postVendorOnboardLink(
 		client,
 	});
 	return json(result);
+}
+
+/**
+ * Send a vendor a new settings link. The new nonce ends every link sent
+ * before, so this is also how the operator cuts an old link off.
+ */
+async function postVendorSettingsLink(
+	ctx: PluginContext,
+	routeCtx: RouteContext,
+): Promise<Response> {
+	const { vendorId } = (routeCtx.input ?? {}) as { vendorId?: unknown };
+	if (typeof vendorId !== "string" || !vendorId) {
+		return json({ error: "vendorId is required" }, 400);
+	}
+	const siteUrl = getPublicSiteUrl(ctx);
+	const nonce = randomId();
+	const vendor = await updateVendor(ctx, vendorId, (current) => ({
+		...current,
+		settingsLinkNonce: nonce,
+	}));
+	if (!vendor) return json({ error: "Vendor not found" }, 404);
+	const { token, expiresAt } = await issueVendorSettingsToken(ctx, vendor.id, nonce);
+	// In the fragment, which browsers keep out of requests, logs and referrers.
+	const url = `${siteUrl}/vendor/settings#token=${encodeURIComponent(token)}`;
+	const emailed = await sendVendorSettingsLink(ctx, vendor, url, expiresAt);
+	return json({ url, expiresAt: new Date(expiresAt).toISOString(), emailed });
 }
 
 async function getVendorPayouts(
@@ -2324,8 +2557,11 @@ export const adminApiRoutes = {
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
 			if (routeCtx.request.method === "POST") {
-				const body = routeCtx.input as Partial<Coupon> & { code?: string };
-				if (!body.code) return json({ error: "code required" }, 400);
+				const body = (routeCtx.input ?? {}) as Partial<Coupon> & { code?: string };
+				const problem = couponInputError(body);
+				if (problem) return json({ error: problem }, 400);
+				const refusal = await couponOwnerRefusal(ctx, routeCtx, null);
+				if (refusal) return refusal;
 				const coupon = await upsertCoupon(ctx, body as Partial<Coupon> & { code: string });
 				return json({ coupon });
 			}
@@ -2338,6 +2574,12 @@ export const adminApiRoutes = {
 			const ctx = getCtx(routeCtx, _c);
 			const id = queryOrPath(routeCtx.request, "id", "coupons");
 			if (!id) return json({ error: "Missing coupon id" }, 400);
+			const refusal = await couponOwnerRefusal(
+				ctx,
+				routeCtx,
+				await storeOf<Coupon>(ctx, "coupons").get(id),
+			);
+			if (refusal) return refusal;
 			if (routeCtx.request.method === "DELETE") {
 				await storeOf<Coupon>(ctx, "coupons").delete(id);
 				return json({ ok: true });
@@ -2498,6 +2740,19 @@ export const adminApiRoutes = {
 			if (!isAdmin(routeCtx)) return adminOnly("Only an admin can manage vendor payouts.");
 			if (!(await requireConnectEnabled(ctx))) return connectOffResponse();
 			return postVendorOnboardLink(ctx, routeCtx);
+		},
+	},
+	"admin/vendors/settings-link": {
+		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
+			const ctx = getCtx(routeCtx, _c);
+			if (!isAdmin(routeCtx)) {
+				return adminOnly("Only an admin can send a vendor their settings link.");
+			}
+			if (!(await requireVendorRoutesEnabled(ctx))) return vendorRoutesOffResponse();
+			if (routeCtx.request.method !== "POST") {
+				return json({ error: "Method not allowed" }, 405);
+			}
+			return postVendorSettingsLink(ctx, routeCtx);
 		},
 	},
 	"admin/vendors/item": {

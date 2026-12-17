@@ -79,6 +79,36 @@ export async function getVendor(
 	return { ...(raw as Vendor), id: vendorId };
 }
 
+/**
+ * Change a vendor's record. Where the host can compare-and-set, a write that
+ * lands in between (a suspension, a new settings link) is kept and `change`
+ * runs again on it. Returns the saved vendor, or null when the vendor is
+ * gone or `change` returns null.
+ */
+export async function updateVendor(
+	ctx: PluginContext,
+	vendorId: string,
+	change: (current: Vendor) => Vendor | null,
+): Promise<Vendor | null> {
+	const store = vendorsStore(ctx) as VendorStore & {
+		getVersioned?(id: string): Promise<{ value: Vendor; revision: string } | null>;
+		compareAndSet?(id: string, revision: string, value: Vendor): Promise<{ applied: boolean }>;
+	};
+	if (!store.getVersioned || !store.compareAndSet) {
+		const current = await getVendor(ctx, vendorId);
+		const next = current && change(current);
+		if (next) await store.put(vendorId, next);
+		return next;
+	}
+	for (let attempt = 0; attempt < 3; attempt++) {
+		const snapshot = await store.getVersioned(vendorId);
+		const next = snapshot && change({ ...snapshot.value, id: vendorId });
+		if (!snapshot || !next) return null;
+		if ((await store.compareAndSet(vendorId, snapshot.revision, next)).applied) return next;
+	}
+	throw new Error(`Vendor ${vendorId} changed during update`);
+}
+
 export async function startOnboarding(
 	ctx: PluginContext,
 	input: StartOnboardingInput,
@@ -114,6 +144,7 @@ export async function startOnboarding(
 			name: input.name,
 			email: input.email.toLowerCase(),
 			onboardingStatus: "pending",
+			...(input.country ? { payoutCountry: input.country } : {}),
 			platformFeePercent: input.platformFeePercent ?? 0,
 			detailsSubmitted: !!stripeAccount.details_submitted,
 			chargesEnabled: !!stripeAccount.charges_enabled,
@@ -123,7 +154,10 @@ export async function startOnboarding(
 		};
 	} else {
 		vendor = {
-			...vendor,
+			// Stripe took a while to answer: build on the record as it is now,
+			// so a suspension or a new settings link saved meanwhile is kept.
+			...((await getVendor(ctx, vendor.id)) ?? vendor),
+			...(input.country && !vendor.stripeAccountId ? { payoutCountry: input.country } : {}),
 			stripeAccountId: stripeAccount.id,
 			detailsSubmitted: !!stripeAccount.details_submitted,
 			chargesEnabled: !!stripeAccount.charges_enabled,
@@ -162,8 +196,10 @@ export async function upsertVendorFromStripeAccount(
 ): Promise<Vendor | null> {
 	const existing = await findVendorByStripeAccountId(ctx, account.id);
 	if (!existing) return null;
+	const payoutCountry = account.country?.toUpperCase() ?? existing.payoutCountry;
 	const updated: Vendor = {
 		...existing,
+		...(payoutCountry ? { payoutCountry } : {}),
 		detailsSubmitted: !!account.details_submitted,
 		chargesEnabled: !!account.charges_enabled,
 		payoutsEnabled: !!account.payouts_enabled,

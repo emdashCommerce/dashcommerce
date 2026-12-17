@@ -13,14 +13,23 @@
  *   - Per-customer `usageLimitPerCustomer` not exceeded (caller passes count)
  *   - If `individualUse`, cart has no other coupons
  *
- * Discount resolution returns the `Money` value to subtract from cart total.
+ * On a marketplace the cart a coupon is checked against, and takes its
+ * discount from, is its owner's lines only (`Coupon.vendorId`, or the
+ * platform's own lines when unset). A cart of other sellers' lines only
+ * refuses it.
+ *
+ * Discount resolution returns the `Money` value to subtract from cart total,
+ * and what that takes off each line.
  */
 
 import { money, percent as pct, type Money, zero, CurrencyMismatchError } from "../money";
-import type { AppliedCoupon, CartState, Coupon, DiscountType } from "../types";
+import type { AppliedCoupon, CartLineItem, CartState, Coupon, DiscountType } from "../types";
+import { divide } from "../vendors/seller-splits";
 
 export interface CouponValidationContext {
 	cart: CartState;
+	/** Whether vendors sell for themselves here (`isMarketplace`). */
+	marketplace?: boolean;
 	/**
 	 * Slugs of categories attached to each product in cart, keyed by productId.
 	 * Plugin's caller is responsible for populating this via `ctx.content`.
@@ -34,11 +43,28 @@ export type ValidationResult =
 	| { ok: true }
 	| { ok: false; reason: string };
 
+/**
+ * The cart as a coupon sees it on a marketplace: its owner's lines and their
+ * subtotal. A coupon never moves money between sellers.
+ */
+function ownersCart(coupon: Coupon, cart: CartState): CartState {
+	const items = cart.items.filter(
+		(item) => (item.vendorId || undefined) === (coupon.vendorId || undefined),
+	);
+	const subtotal = items.reduce((sum, item) => sum + item.lineSubtotal.amount, 0);
+	return { ...cart, items, subtotal: money(cart.currency, subtotal) };
+}
+
 export function validateCoupon(
 	coupon: Coupon,
 	ctx: CouponValidationContext,
 ): ValidationResult {
-	const { cart } = ctx;
+	// A vendor's coupon is theirs to give only where they sell for themselves.
+	// Without a marketplace the platform would bear it, on every line.
+	if (coupon.vendorId && !ctx.marketplace) {
+		return { ok: false, reason: "Coupon does not apply to any item in cart." };
+	}
+	const cart = ctx.marketplace ? ownersCart(coupon, ctx.cart) : ctx.cart;
 
 	if (coupon.status !== "active") return { ok: false, reason: "Coupon inactive." };
 
@@ -60,6 +86,11 @@ export function validateCoupon(
 			ok: false,
 			reason: `Coupon is in ${coupon.currency}; cart is in ${cart.currency}.`,
 		};
+	}
+
+	// An empty cart takes any coupon, as it always has.
+	if (ctx.marketplace && ctx.cart.items.length > 0 && cart.items.length === 0) {
+		return { ok: false, reason: "Coupon does not apply to any item in cart." };
 	}
 
 	if (coupon.minAmount && cart.subtotal.amount < coupon.minAmount.amount) {
@@ -107,13 +138,12 @@ export function validateCoupon(
 	return { ok: true };
 }
 
-function eligibleItemsSubtotal(
+function eligibleItems(
 	coupon: Coupon,
 	cart: CartState,
 	productCategories?: Record<string, string[]>,
-): Money {
-	const cc = cart.currency;
-	let total = 0;
+): CartLineItem[] {
+	const eligible: CartLineItem[] = [];
 	for (const item of cart.items) {
 		if (coupon.excludedProductIds?.includes(item.productId)) continue;
 		if (
@@ -136,20 +166,26 @@ function eligibleItemsSubtotal(
 					));
 			if (!include) continue;
 		}
-		total += item.lineSubtotal.amount;
+		eligible.push(item);
 	}
-	return money(cc, total);
+	return eligible;
 }
 
 /**
  * Compute the `AppliedCoupon` entry that should be placed on the cart.
  * Throws `CurrencyMismatchError` when the coupon currency does not match.
+ *
+ * Pass `marketplace` (`isMarketplace`) so the discount is taken from the
+ * coupon owner's lines only.
  */
 export function resolveDiscount(
 	coupon: Coupon,
-	cart: CartState,
+	fullCart: CartState,
 	productCategories?: Record<string, string[]>,
+	marketplace = false,
 ): AppliedCoupon {
+	// An owned coupon is measured on its owner's lines whatever the caller says.
+	const cart = marketplace || coupon.vendorId ? ownersCart(coupon, fullCart) : fullCart;
 	const cc = cart.currency;
 
 	// Currency check for fixed-value coupons
@@ -162,7 +198,11 @@ export function resolveDiscount(
 	}
 
 	const discountType: DiscountType = coupon.discountType;
-	const eligibleSubtotal = eligibleItemsSubtotal(coupon, cart, productCategories);
+	const eligible = eligibleItems(coupon, cart, productCategories);
+	const eligibleSubtotal = money(
+		cc,
+		eligible.reduce((sum, item) => sum + item.lineSubtotal.amount, 0),
+	);
 
 	let discountAmount: Money;
 	let freeShipping = false;
@@ -189,5 +229,29 @@ export function resolveDiscount(
 			break;
 	}
 
-	return { code: coupon.code, discountAmount, freeShipping };
+	// The lines the amount above was measured on, each bearing its share. A
+	// negative amount is never valid and is left unplaced, so no split takes it.
+	const lines =
+		discountType === "percent_product" || discountType === "fixed_product" ? eligible : cart.items;
+	const shares =
+		discountAmount.amount > 0
+			? divide(
+					discountAmount.amount,
+					lines.map((item) => item.lineSubtotal.amount),
+					"discount",
+				)
+			: [];
+	const lineDiscounts: Record<string, number> = {};
+	lines.forEach((item, index) => {
+		const share = shares[index] ?? 0;
+		if (share > 0) lineDiscounts[item.lineId] = share;
+	});
+
+	return {
+		code: coupon.code,
+		discountAmount,
+		freeShipping,
+		...(coupon.vendorId ? { vendorId: coupon.vendorId } : {}),
+		lineDiscounts,
+	};
 }

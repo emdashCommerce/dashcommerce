@@ -24,7 +24,7 @@ import {
 } from "../kit";
 import { EmptyState } from "../ui/EmptyState";
 import { StatusBadge } from "../ui/StatusBadge";
-import type { Coupon, DiscountType } from "../../types";
+import type { Coupon, DiscountType, Vendor } from "../../types";
 import { T } from "../theme";
 
 const DISCOUNT_TYPES: { value: DiscountType; label: string }[] = [
@@ -49,6 +49,9 @@ export function CouponsPage() {
 	const [editing, setEditing] = useState<Coupon | null>(null);
 	const [creating, setCreating] = useState(false);
 	const [enabledCurrencies, setEnabledCurrencies] = useState<string[]>(["USD"]);
+	const [vendors, setVendors] = useState<Vendor[]>([]);
+	// Only an Admin may choose who owns a coupon; the server refuses anyone else.
+	const [canSetOwner, setCanSetOwner] = useState(false);
 
 	const reload = useCallback(async () => {
 		const res = await api.get<{ items: Coupon[] }>("admin/coupons");
@@ -58,18 +61,29 @@ export function CouponsPage() {
 	useEffect(() => {
 		(async () => {
 			try {
-				const s = await api.get<{ enabledCurrencies?: string[] }>("admin/settings");
+				const s = await api.get<{ enabledCurrencies?: string[]; _canManagePayments?: boolean }>(
+					"admin/settings",
+				);
 				if (Array.isArray(s.enabledCurrencies)) {
 					setEnabledCurrencies(s.enabledCurrencies);
 				}
+				setCanSetOwner(s._canManagePayments === true);
 			} catch {
 				// non-fatal — fall back to USD default
+			}
+			try {
+				const res = await api.get<{ items: Vendor[] }>("admin/vendors", { limit: "200" });
+				setVendors(res.items ?? []);
+			} catch {
+				// A store with no marketplace has no vendors to list.
 			}
 			await reload();
 		})();
 	}, [api, reload]);
 
 	if (!coupons) return <Loading />;
+
+	const showOwner = vendors.length > 0 || coupons.some((c) => c.vendorId);
 
 	return (
 		<div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -122,6 +136,18 @@ export function CouponsPage() {
 											? `${(c.discountValue / 100).toFixed(2)} ${c.currency ?? ""}`
 											: "—",
 							},
+							...(showOwner
+								? [
+										{
+											key: "owner",
+											header: "Owner",
+											render: (c: Coupon) =>
+												c.vendorId
+													? (vendors.find((v) => v.id === c.vendorId)?.name ?? c.vendorId)
+													: "The store",
+										},
+									]
+								: []),
 							{
 								key: "status",
 								header: "Status",
@@ -192,6 +218,8 @@ export function CouponsPage() {
 					key={editing?.id ?? "new"}
 					initial={editing}
 					currencies={enabledCurrencies}
+					vendors={vendors}
+					canSetOwner={canSetOwner}
 					onClose={() => {
 						setEditing(null);
 						setCreating(false);
@@ -224,11 +252,15 @@ export function CouponsPage() {
 function CouponEditor({
 	initial,
 	currencies,
+	vendors,
+	canSetOwner,
 	onClose,
 	onSave,
 }: {
 	initial: Coupon | null;
 	currencies: string[];
+	vendors: Vendor[];
+	canSetOwner: boolean;
 	onClose: () => void;
 	onSave: (payload: Partial<Coupon>) => Promise<void>;
 }) {
@@ -246,6 +278,7 @@ function CouponEditor({
 	const [currency, setCurrency] = useState<string | null>(
 		initial?.currency ?? currencies[0] ?? "USD",
 	);
+	const [vendorId, setVendorId] = useState(initial?.vendorId ?? "");
 	const [status, setStatus] = useState<"active" | "inactive">(initial?.status ?? "active");
 	const [startsAt, setStartsAt] = useState<string>(
 		initial?.startsAt ? initial.startsAt.slice(0, 10) : "",
@@ -330,6 +363,30 @@ function CouponEditor({
 						disabled={saving}
 					/>
 				</FormField>
+				{(vendors.length > 0 || vendorId) && (
+					<FormField
+						label="Owner"
+						description={
+							canSetOwner
+								? "A vendor's coupon discounts only that vendor's products and comes off their payout. The store's coupon discounts only the store's own products."
+								: "Only an admin can change who owns a coupon."
+						}
+					>
+						<Select
+							value={vendorId}
+							options={[
+								{ value: "", label: "The store" },
+								...vendors.map((v) => ({ value: v.id, label: v.name })),
+								// An owner the list did not return still shows as chosen.
+								...(vendorId && !vendors.some((v) => v.id === vendorId)
+									? [{ value: vendorId, label: vendorId }]
+									: []),
+							]}
+							onChange={(e) => setVendorId(e.currentTarget.value)}
+							disabled={saving || !canSetOwner}
+						/>
+					</FormField>
+				)}
 				<FormField label="Discount type">
 					<Select
 						value={discountType}
@@ -480,6 +537,8 @@ function CouponEditor({
 								status,
 								excludeSaleItems,
 								individualUse,
+								// Left out for an Editor, so the owner stays as it is.
+								...(canSetOwner ? { vendorId } : {}),
 								...(isFixed(discountType) && currency
 									? { currency: currency as Coupon["currency"] }
 									: {}),

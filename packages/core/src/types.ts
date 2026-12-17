@@ -148,6 +148,14 @@ export interface AppliedCoupon {
 	code: string;
 	discountAmount: Money;
 	freeShipping: boolean;
+	/** The vendor who owns the coupon, on a marketplace. Unset for the platform's own. */
+	vendorId?: string;
+	/**
+	 * What the coupon takes off each line, in minor units by line id; lines it
+	 * takes nothing off are left out. Adds up to `discountAmount`. Worked out
+	 * again from the coupon record whenever the cart changes and at checkout.
+	 */
+	lineDiscounts?: Record<string, number>;
 }
 
 export interface TaxLine {
@@ -162,6 +170,13 @@ export interface InclusiveTaxDetails {
 	label?: string;
 }
 
+/** One vendor's shipping fee on a cart or order. The name is shown to the shopper. */
+export interface VendorShippingFee {
+	vendorId: string;
+	vendorName: string;
+	amount: Money;
+}
+
 export interface CartState {
 	sessionId: string;
 	userId?: string;
@@ -171,6 +186,19 @@ export interface CartState {
 	shippingAddress?: Address;
 	billingAddress?: Address;
 	shippingMethod?: { id: string; label: string; amount: Money };
+	/**
+	 * What each vendor charges to ship their physical lines to the cart's
+	 * country. Refreshed from the vendor records by `refreshVendorShipping`;
+	 * `shippingTotal` is these plus the platform's `shippingMethod`.
+	 */
+	vendorShipping?: VendorShippingFee[];
+	/** Physical lines whose vendor does not ship to the cart's country. */
+	unshippableLineIds?: string[];
+	/**
+	 * How the payment is divided between the sellers. Only on the snapshot
+	 * checkout keeps for the order; a stored cart's copy is never read.
+	 */
+	sellerSplits?: SellerSplit[];
 	taxLines: TaxLine[];
 	subtotal: Money;
 	discountTotal: Money;
@@ -210,6 +238,34 @@ export interface VendorSplit {
 	stripePaymentIntentId?: string; // when multi-PI model is used
 }
 
+/**
+ * One seller's part of an order: a vendor's lines, or the platform's own.
+ * The sellers' `itemsSubtotal − discount + shipping + tax` add up to the
+ * amount charged.
+ */
+export interface SellerSplit {
+	/** Unset for the platform's own lines. */
+	vendorId?: string;
+	itemsSubtotal: Money;
+	/** This seller's part of the cart's discounts. */
+	discount: Money;
+	shipping: Money;
+	/**
+	 * Tax added on top for this seller. Zero when prices include tax, and when
+	 * Stripe Tax works the tax out after core has divided the payment.
+	 */
+	tax: Money;
+	platformFeePercent: number;
+	/** `platformFeePercent` of `itemsSubtotal − discount`. Zero for the platform. */
+	platformFee: Money;
+	/** `itemsSubtotal − discount + shipping + tax − platformFee`. Zero for the platform. */
+	vendorAmount: Money;
+	/** The vendor's payout account with the provider that took the payment. */
+	accountReference?: string;
+	/** The provider's transfer to that account, once known. */
+	transferId?: string;
+}
+
 /** One vendor's share of a split payment, as the provider settled it. */
 export interface OrderProviderSplitAllocation {
 	/** Matched vendor, when core can resolve the provider account reference. */
@@ -243,6 +299,8 @@ export interface Order {
 	shippingAddress: Address;
 	shippingMethodId?: string;
 	shippingMethodLabel?: string;
+	/** The vendors' part of `shippingTotal`; the rest is the platform's method. */
+	vendorShipping?: VendorShippingFee[];
 	subtotal: Money;
 	discountTotal: Money;
 	shippingTotal: Money;
@@ -253,7 +311,10 @@ export interface Order {
 	refundedTotal: Money;
 	taxLines: TaxLine[];
 	couponCodes: string[];
+	/** @deprecated Never written. Read `sellerSplits`. */
 	vendorSplits?: VendorSplit[];
+	/** What each seller was due when the payment was started. Set when a vendor has lines. */
+	sellerSplits?: SellerSplit[];
 	/** Checkout sent split allocations to the payment provider. */
 	providerSplitRequested?: boolean;
 	/** Provider-reported settlement of a split payment, for reconciliation. */
@@ -373,6 +434,12 @@ export type DiscountType =
 export interface Coupon {
 	id: string;
 	code: string; // unique, case-insensitive on input
+	/**
+	 * The vendor who owns the coupon; unset means the platform. On a
+	 * marketplace a coupon discounts only its owner's lines and frees only its
+	 * owner's shipping, so the owner bears it.
+	 */
+	vendorId?: string;
 	description?: string;
 	discountType: DiscountType;
 	discountValue: number; // percent (0-100) or minor units
@@ -629,6 +696,13 @@ export interface VendorPaymentAccount {
 	updatedAt: IsoDateTime;
 }
 
+export interface VendorShippingRule {
+	/** ISO-2 countries this rule covers. */
+	countries: string[];
+	/** One fee per order, per currency, in minor units. */
+	fee: Record<CurrencyCode, number>;
+}
+
 export interface Vendor {
 	id: string;
 	/**
@@ -641,6 +715,25 @@ export interface Vendor {
 	name: string;
 	email: string;
 	onboardingStatus: "pending" | "active" | "restricted";
+	/**
+	 * ISO-2 country the vendor is paid in. Chosen before their payout account
+	 * is created and checked against what the provider can pay. Unset on
+	 * vendors onboarded before it was recorded.
+	 */
+	payoutCountry?: string;
+	/** Set by the operator to stop this vendor's products being sold. */
+	suspended?: boolean;
+	/**
+	 * Part of what the vendor's settings link signs. Sending a new link
+	 * replaces it, which ends every link sent before.
+	 */
+	settingsLinkNonce?: string;
+	/**
+	 * Where the vendor ships their physical products and what one order
+	 * costs. A country appears in at most one rule; a country in none is not
+	 * shipped to.
+	 */
+	shippingRules?: VendorShippingRule[];
 	platformFeePercent: number; // override of global setting; 0-100
 	detailsSubmitted: boolean;
 	chargesEnabled: boolean;

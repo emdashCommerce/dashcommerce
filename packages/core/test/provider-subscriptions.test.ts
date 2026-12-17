@@ -626,15 +626,24 @@ describe("subscription checkout guards", () => {
 			subscription: { providerSubscriptionId: "plan_guard", status: "active" as const },
 		};
 		registerPaymentProvider(provider(current));
-		const { ctx } = makeRouteContext({
+		const { ctx, getCol } = makeRouteContext({
 			"settings:paymentProvider": "acme",
 			"settings:checkoutMode": "hosted",
 			"settings:acmeSecretKey": "acme-key",
 			"settings:acmeWebhookSecret": "test-secret",
 		});
+		getCol("vendors").set("v1", {
+			id: "v1",
+			name: "Vendor One",
+			paymentAccounts: { acme: { accountReference: "ACME_V1", status: "active" } },
+		});
 		const sessionId = `sess_guard_${Math.random()}`;
 		const cart = subscriptionCart(sessionId);
-		cart.items = cart.items.map((item) => ({ ...item, vendorId: "v1" }));
+		cart.items = cart.items.map((item) => ({
+			...item,
+			productId: `${item.productId}:v1`,
+			vendorId: "v1",
+		}));
 		await ctx.kv.set(`cart:${sessionId}`, cart);
 		const routeCtx = {
 			...ctx,

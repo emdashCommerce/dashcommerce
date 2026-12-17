@@ -54,6 +54,7 @@ const ADMIN_ONLY_ROUTES = [
 	"admin/subscriptions/action",
 	"admin/subscription-invoice/refunds",
 	"admin/vendors/onboard-link",
+	"admin/vendors/settings-link",
 	"admin/vendors/payout-account",
 	"admin/vendors/payout-account/resolve",
 	"admin/vendors/refresh",

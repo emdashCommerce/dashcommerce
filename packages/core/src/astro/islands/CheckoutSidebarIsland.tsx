@@ -47,6 +47,7 @@ interface CartState {
 	currency: string;
 	shippingAddress?: unknown;
 	shippingMethod?: { id: string; label: string; amount: Money };
+	vendorShipping?: Array<{ vendorId: string; vendorName: string; amount: Money }>;
 }
 
 const API = "/_emdash/api/plugins/dashcommerce";
@@ -263,10 +264,15 @@ export default function CheckoutSidebarIsland({
 					</div>
 				)}
 				{(() => {
+					// The store's own shipping; each vendor's fee has its own row below.
+					const own = (cart.vendorShipping ?? []).reduce(
+						(left, fee) => left - fee.amount.amount,
+						cart.shippingTotal.amount,
+					);
 					const row = shippingTotalRow(
 						shippingPicker,
 						cart.shippingMethod,
-						cart.shippingTotal,
+						{ ...cart.shippingTotal, amount: own },
 						(m) => formatMoney(m, locale),
 						text,
 					);
@@ -277,6 +283,12 @@ export default function CheckoutSidebarIsland({
 						</div>
 					) : null;
 				})()}
+				{cart.vendorShipping?.map((fee) => (
+					<div className="dc-row" key={fee.vendorId}>
+						<span>Shipping · {fee.vendorName}</span>
+						<span>{fee.amount.amount > 0 ? formatMoney(fee.amount, locale) : "Free"}</span>
+					</div>
+				))}
 				{taxRows(cart.taxLines, cart.taxTotal, Boolean(cart.inclusiveTax), text).map((row, i) => (
 					<div className="dc-row" key={`${i}-${row.label}`}>
 						<span>{row.label}</span>

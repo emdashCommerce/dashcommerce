@@ -662,6 +662,7 @@ export const paystackPaymentProvider: PaymentProvider = {
 	// In Kenya and South Africa a vendor's payout account is created
 	// without a confirmed name and saved unverified.
 	payoutVerificationCountries: ["NG", "GH"],
+	listPayoutCountries: accountPayoutCountries,
 
 	// Current scheme first; see ./webhook-verify for both.
 	webhookHeaders: ["paystack-signature", "x-paystack-signature"],

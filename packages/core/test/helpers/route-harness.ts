@@ -185,8 +185,13 @@ export function makeRouteContext(
 		},
 		storage,
 		content: {
+			/** `prod_ticket:<vendorId>` is the ticket as sold by that vendor. */
 			async get(collection: string, id: string) {
-				return collection === "products" ? (products.get(id) ?? null) : null;
+				if (collection !== "products") return null;
+				const [base, vendorId] = id.split(":");
+				const product = products.get(base ?? id);
+				if (!product || !vendorId) return product ?? null;
+				return { ...product, id, data: { ...product.data, vendor_id: vendorId } };
 			},
 		},
 		http: { fetch: fetchImpl },

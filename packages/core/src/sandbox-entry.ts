@@ -52,6 +52,7 @@ import { reviewsPublicRoutes } from "./routes/reviews-public";
 import { skinsRoutes } from "./routes/skins";
 import { subscriptionsPublicRoutes } from "./routes/subscriptions-public";
 import { stockRoutes } from "./routes/stock";
+import { vendorSettingsRoutes } from "./routes/vendor-settings";
 import { webhookRoutes } from "./routes/webhook";
 import { DASHCOMMERCE_STORAGE } from "./storage-collections";
 import { validateEmDashCompatibility } from "./version-check";
@@ -111,6 +112,7 @@ export const ROUTES = {
 	...reviewsPublicRoutes,
 	...subscriptionsPublicRoutes,
 	...stockRoutes,
+	...vendorSettingsRoutes,
 	...webhookRoutes,
 	...skinsRoutes,
 	...adminApiRoutes,

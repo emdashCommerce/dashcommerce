@@ -7,6 +7,7 @@
 
 import type { PluginContext } from "emdash";
 import type { CartState, ShippingMethod, ShippingZone } from "../types";
+import { platformShippedItems } from "../vendors/shipping";
 import { calculateRates, pickZone } from "./calculate";
 
 /**
@@ -21,7 +22,7 @@ export function requoteShippingMethod(
 		items: cart.items,
 		currency: cart.currency,
 		methods,
-		couponsGiveFreeShipping: cart.coupons.some((c) => c.freeShipping),
+		couponsGiveFreeShipping: cart.coupons.some((c) => c.freeShipping && !c.vendorId),
 	});
 	const chosen = options.find((o) => o.methodId === cart.shippingMethod!.id);
 	if (!chosen) {
@@ -48,6 +49,13 @@ export async function requoteShipping(
 ): Promise<CartState> {
 	if (!cart.shippingMethod) return cart;
 	if (!cart.shippingAddress) {
+		return { ...cart, shippingMethod: undefined };
+	}
+	// Quoted from the lines the platform ships, so a vendor's items do not
+	// change a weight-based or free-over-threshold rate. With nothing of its
+	// own left to ship, a method chosen earlier no longer applies.
+	const items = await platformShippedItems(ctx, cart.items);
+	if (!items.some((item) => !item.isDigital)) {
 		return { ...cart, shippingMethod: undefined };
 	}
 
@@ -87,5 +95,5 @@ export async function requoteShipping(
 				(m.enabled === true || (m.enabled as unknown) === 1),
 		);
 
-	return requoteShippingMethod(cart, methods);
+	return { ...cart, shippingMethod: requoteShippingMethod({ ...cart, items }, methods).shippingMethod };
 }

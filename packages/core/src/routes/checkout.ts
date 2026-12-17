@@ -49,16 +49,33 @@ import {
 } from "../stripe/checkout-sessions";
 import type { StripeClientOptions } from "../stripe/client";
 import { createPaymentIntent } from "../stripe/payment-intents";
-import type { CartLineItem, CartState, StockLockEntry } from "../types";
+import type { CartLineItem, CartState, SellerSplit, StockLockEntry } from "../types";
 import { randomId } from "../util/ids";
 import { getPublicSiteUrl } from "../util/site-url";
+import { getVendor } from "../vendors/onboarding";
 import { computeProviderSplit } from "../vendors/provider-split";
+import { ONE_SELLER_PER_CART, vendorSellBlock } from "../vendors/readiness";
+import {
+	platformShippedItems,
+	refreshVendorShipping,
+	vendorShippingSettled,
+} from "../vendors/shipping";
 import { computeSplit, connectEnabled } from "../vendors/split";
 import { resolveSessionId } from "./cart";
 
 const DRAFT_PREFIX = "draft:";
 const DRAFT_TTL_MS = 15 * 60 * 1000;
 const LOCK_TTL_MS = 15 * 60 * 1000;
+
+/**
+ * Add-to-cart keeps a cart to one seller where the provider needs it. This
+ * answers a cart that holds several anyway, such as a restored one.
+ */
+const SEVERAL_SELLERS = {
+	error:
+		"This shop takes one seller per order, and your cart has items from more than one. Remove items until one seller's are left, then order the rest separately.",
+	code: ONE_SELLER_PER_CART.code,
+};
 
 async function releaseCheckoutReservation(
 	ctx: PluginContext,
@@ -120,6 +137,19 @@ async function repriceAndCheckStock(ctx: PluginContext, cart: CartState): Promis
 			continue;
 		}
 		const fields = normalizeProductFields(record.data as Record<string, unknown>);
+		if (fields.vendorId) {
+			// Asked again here: the vendor may have been suspended, or lost their
+			// payout account or shipping rules, after the item went into the cart.
+			const vendor = await getVendor(ctx, fields.vendorId);
+			if (await vendorSellBlock(ctx, vendor, requiresShipping(fields))) {
+				errors.push({
+					lineId: line.lineId,
+					productId: line.productId,
+					reason: "seller unavailable",
+				});
+				continue;
+			}
+		}
 		if (fields.type === "variable" && !line.variantId) {
 			errors.push({ lineId: line.lineId, productId: line.productId, reason: "variant required" });
 			continue;
@@ -196,6 +226,10 @@ async function repriceAndCheckStock(ctx: PluginContext, cart: CartState): Promis
 			title: fields.title,
 			isDigital: !requiresShipping(fields),
 		};
+		// Pay whoever owns the product now, which is the vendor checked above,
+		// not whoever owned it when the line went into the cart.
+		if (fields.vendorId) repriced.vendorId = fields.vendorId;
+		else delete repriced.vendorId;
 		out.push(repriced);
 
 		if (tracked) {
@@ -233,12 +267,53 @@ async function finalizeCheckoutCart(
 	policy: PricingPolicy,
 ): Promise<CartState> {
 	let next: CartState = { ...cart, items: repricedItems };
+	// Worked out below from this cart, never read from a stored one.
+	delete next.sellerSplits;
 	next = await refreshAppliedCoupons(ctx, next);
+	// From the vendor records, never from the amounts stored on the cart.
+	next = await refreshVendorShipping(ctx, next);
 	next = await requoteShipping(ctx, next);
 	const renewalPolicy = cart.inclusiveTax && policy.inclusiveTax
 		? { ...policy, inclusiveTax: undefined }
 		: policy;
 	return recalculate(next, renewalPolicy);
+}
+
+/**
+ * The 409 for a cart holding physical lines whose vendor does not ship to its
+ * country, or null. The corrected cart is saved so the storefront shows the
+ * same lines.
+ */
+async function vendorDoesNotShip(ctx: PluginContext, cart: CartState): Promise<Response | null> {
+	// A vendor's physical lines with no fee and no refusal: the country is
+	// blank, so their shipping cannot be priced. Never charge without it.
+	if (!(await vendorShippingSettled(ctx, cart))) {
+		await save(ctx, cart);
+		return Response.json(
+			{
+				error: "Pick a ship-to country before paying.",
+				code: "shipping_location_required",
+				cart,
+			},
+			{ status: 409 },
+		);
+	}
+	if (!cart.unshippableLineIds?.length) return null;
+	await save(ctx, cart);
+	return Response.json(
+		{
+			error: "Some items in your cart can't be shipped to your country. Remove them to continue.",
+			code: "vendor_does_not_ship",
+			lineIds: cart.unshippableLineIds,
+			cart,
+		},
+		{ status: 409 },
+	);
+}
+
+/** Whether the shopper has to pick one of the store's own shipping methods. */
+async function platformMethodRequired(ctx: PluginContext, cart: CartState): Promise<boolean> {
+	return (await platformShippedItems(ctx, cart.items)).some((line) => !line.isDigital);
 }
 
 /**
@@ -339,9 +414,11 @@ export const checkoutRoutes = {
 				);
 			}
 			const recalculated = await finalizeCheckoutCart(ctx, withContact, items, policy);
+			const unshippable = await vendorDoesNotShip(ctx, recalculated);
+			if (unshippable) return unshippable;
 			// Same rule as create-session: the form asks for the intent as soon as
 			// the address is saved, which is before the shopper picks a rate.
-			if (recalculated.items.some((line) => !line.isDigital) && !recalculated.shippingMethod) {
+			if ((await platformMethodRequired(ctx, recalculated)) && !recalculated.shippingMethod) {
 				await save(ctx, recalculated);
 				return Response.json(
 					{
@@ -384,14 +461,6 @@ export const checkoutRoutes = {
 				reserved = true;
 			}
 
-			// Snapshot for webhook replay.
-			await ctx.kv.set(`${DRAFT_PREFIX}${orderDraftId}`, {
-				cart: recalculated,
-				ttlMs: DRAFT_TTL_MS,
-				createdAt: new Date().toISOString(),
-			});
-			reserved = true;
-
 			// Vendor split (Connect). When enabled and cart has vendor items,
 			// route the PI to the connected account with an application fee.
 			// For v1.0 we only support single-vendor carts when Connect is on;
@@ -399,6 +468,7 @@ export const checkoutRoutes = {
 			// merchant is directed to enable/disable Connect or split orders.
 			let transferData: { destination: string; amount?: number } | undefined;
 			let applicationFeeAmount: number | undefined;
+			let sellerSplits: SellerSplit[] | undefined;
 
 			if (await connectEnabled(ctx)) {
 				try {
@@ -411,13 +481,14 @@ export const checkoutRoutes = {
 								headers: { "Content-Type": "application/json" },
 							});
 						}
+						// No transfer amount: the vendor receives the charge less the fee.
 						transferData = { destination: g.stripeAccountId };
 						applicationFeeAmount = g.applicationFee.amount;
+						sellerSplits = plan.sellers;
 					} else if (plan.mode === "multi-vendor") {
 						return new Response(
 							JSON.stringify({
-								error:
-									"Multi-vendor checkouts are not supported in v1.0. Split the cart by vendor.",
+								...SEVERAL_SELLERS,
 								vendors: plan.vendorGroups.map((g) => g.vendorId),
 							}),
 							{ status: 501, headers: { "Content-Type": "application/json" } },
@@ -432,6 +503,14 @@ export const checkoutRoutes = {
 					);
 				}
 			}
+
+			// Snapshot for webhook replay.
+			await ctx.kv.set(`${DRAFT_PREFIX}${orderDraftId}`, {
+				cart: sellerSplits ? { ...recalculated, sellerSplits } : recalculated,
+				ttlMs: DRAFT_TTL_MS,
+				createdAt: new Date().toISOString(),
+			});
+			reserved = true;
 
 			const pi = await createPaymentIntent(
 				ctx,
@@ -616,7 +695,9 @@ export const checkoutRoutes = {
 					{ status: 409 },
 				);
 			}
-			if (hasPhysical && !recalculated.shippingMethod) {
+			const unshippable = await vendorDoesNotShip(ctx, recalculated);
+			if (unshippable) return unshippable;
+			if ((await platformMethodRequired(ctx, recalculated)) && !recalculated.shippingMethod) {
 				await save(ctx, recalculated);
 				return Response.json(
 					{
@@ -761,11 +842,13 @@ export const checkoutRoutes = {
 			// provider only routes them.
 			let allocations: PaymentProviderSplitAllocation[] | undefined;
 			let platformRemainderMinor: number | undefined;
+			let sellerSplits: SellerSplit[] | undefined;
 			if (provider.id !== "stripe" && hasVendorItems) {
 				try {
 					const plan = await computeProviderSplit(ctx, recalculated, provider.id);
 					allocations = plan.allocations;
 					platformRemainderMinor = plan.platformRemainderMinor;
+					sellerSplits = plan.sellers;
 				} catch (err) {
 					return new Response(
 						JSON.stringify({
@@ -842,16 +925,30 @@ export const checkoutRoutes = {
 				});
 			}
 
-			const shippingOptions: CheckoutShippingOption[] = linesSource.shippingMethod
+			// A provider is given one shipping amount to charge. With vendors'
+			// fees in the cart that is the whole shipping total, under a plain
+			// label; the cart and the order keep the per-seller amounts.
+			const shippingOptions: CheckoutShippingOption[] = linesSource.vendorShipping?.length
 				? [
 						{
-							displayName: linesSource.shippingMethod.label,
-							amount: linesSource.shippingMethod.amount.amount,
-							currency: linesSource.shippingMethod.amount.currency.toLowerCase(),
-							metadata: { shippingMethodId: linesSource.shippingMethod.id },
+							displayName: "Shipping",
+							amount: linesSource.shippingTotal.amount,
+							currency: linesSource.shippingTotal.currency.toLowerCase(),
+							...(linesSource.shippingMethod
+								? { metadata: { shippingMethodId: linesSource.shippingMethod.id } }
+								: {}),
 						},
 					]
-				: [];
+				: linesSource.shippingMethod
+					? [
+							{
+								displayName: linesSource.shippingMethod.label,
+								amount: linesSource.shippingMethod.amount.amount,
+								currency: linesSource.shippingMethod.amount.currency.toLowerCase(),
+								metadata: { shippingMethodId: linesSource.shippingMethod.id },
+							},
+						]
+					: [];
 
 			// Use getPublicSiteUrl() to ensure we never use localhost or stale
 			// database options (emdash:site_url) for Stripe redirect URLs.
@@ -878,13 +975,14 @@ export const checkoutRoutes = {
 								headers: { "Content-Type": "application/json" },
 							});
 						}
+						// No transfer amount: the vendor receives the charge less the fee.
 						transferData = { destination: g.stripeAccountId };
 						applicationFeeAmount = g.applicationFee.amount;
+						sellerSplits = plan.sellers;
 					} else if (plan.mode === "multi-vendor") {
 						return new Response(
 							JSON.stringify({
-								error:
-									"Multi-vendor checkouts are not supported in v1.0. Split the cart by vendor.",
+								...SEVERAL_SELLERS,
 								vendors: plan.vendorGroups.map((g) => g.vendorId),
 							}),
 							{ status: 501, headers: { "Content-Type": "application/json" } },
@@ -1074,7 +1172,7 @@ export const checkoutRoutes = {
 				);
 			}
 			const snapshot: CheckoutDraftSnapshot = {
-				cart: recalculated,
+				cart: sellerSplits ? { ...recalculated, sellerSplits } : recalculated,
 				ttlMs: DRAFT_TTL_MS,
 				createdAt: new Date().toISOString(),
 				providerId: provider.id,

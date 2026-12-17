@@ -14,6 +14,7 @@
  *   6. Increment coupon usage counts.
  *   7. Release stock lock.
  *   8. Send receipt email (swallow errors).
+ *   9. Email each vendor their part of the order (swallow errors).
  *
  * Subscription + download-grant flows from phases 7/8 are hook points —
  * their absence does not block the order path.
@@ -38,6 +39,7 @@ import type {
 import { randomId } from "../util/ids";
 import { isUniqueViolation } from "../util/storage";
 import { orderItemFromStorage, orderItemToStorage } from "./order-item-storage";
+import { sendVendorOrders } from "../emails";
 import { sendOrderReceipt } from "./receipt";
 import { reconcilePaymentAmount } from "./reconcile";
 
@@ -368,6 +370,8 @@ export async function createOrderFromPaymentIntent(
 		shippingAddress: cart.shippingAddress,
 		...(cart.shippingMethod ? { shippingMethodId: cart.shippingMethod.id } : {}),
 		...(cart.shippingMethod ? { shippingMethodLabel: cart.shippingMethod.label } : {}),
+		...(cart.vendorShipping?.length ? { vendorShipping: cart.vendorShipping } : {}),
+		...(cart.sellerSplits ? { sellerSplits: cart.sellerSplits } : {}),
 		subtotal: cart.subtotal,
 		discountTotal: cart.discountTotal,
 		shippingTotal: cart.shippingTotal,
@@ -513,6 +517,10 @@ export async function createOrderFromPaymentIntent(
 		name: grant.fileName,
 		url,
 	})));
+
+	// (10) Each vendor's part of the order (swallows its own errors). Like
+	// the receipt, a repeated webhook returns at (1) and never gets here.
+	await sendVendorOrders(ctx, order, items);
 
 	return { order, duplicate: false };
 }

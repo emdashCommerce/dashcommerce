@@ -12,7 +12,7 @@ The e-commerce plugin for [EmDash CMS](https://github.com/emdash-cms/emdash).
 | `./sandbox` | Runtime server | `definePlugin({ hooks, routes })` loaded by the emdash runtime. Sandbox-safe. |
 | `./admin` | Browser | React admin pages + dashboard widgets + field widgets. |
 | `./astro` | Host SSR | `blockComponents` registry for Portable Text block renderers, and `storefrontCurrency(Astro.cookies)`: the cart's currency (from the `dashcommerce_currency` cookie that cart responses set), to pass as `currency` to `<ProductDetails>`, `<ProductCard>` and `<ProductGrid>`; and `await shopperCurrency(Astro.cookies)`, the same but falling back to the shop's default currency before the shopper has a cart, which is what listings should use so a first visit matches the currency picker. Without a `currency` prop, the components and the product blocks use `shopperCurrency` themselves. Pages that use either vary by that cookie, so a page cache must too. |
-| `./astro/components/*` | Host SSR | Storefront Astro components (`<ProductCard>`, `<CartSummary>`, etc.). |
+| `./astro/components/*` | Host SSR | Storefront Astro components (`<ProductCard>`, `<CartSummary>`, `<SubscriptionPortal>`, `<VendorSettings>`, etc.). |
 | `./astro/islands/*` | Host SSR + client | React islands (`CartDrawerIsland`, `CheckoutIsland`, etc.). |
 
 ## Install
@@ -71,7 +71,8 @@ For provider authors, `PaymentProvider` can declare:
 - `webhookHeaders`: the headers that identify its webhooks, besides `x-<id>-signature`. `verifyWebhook` receives every request header, and `credentials` (the provider's saved secret key and webhook secret) for headers signed with the API key rather than the webhook secret.
 - `checkoutStyles`: `["hosted", "on_page"]` to offer checkout over the store's page. `initCheckout` then returns `{ kind: "on_page", client }`, and the storefront hands `client` to the provider's browser client. `client` is public: `create-session` sends it to the browser as JSON, so put only what the browser needs in it (Paystack sends `{ accessCode }`), never a secret key or webhook secret.
 - `checkConnection`: one read-only call with the saved keys, behind a "Test connection" button in Settings. Return `{ ok, message }`, with `ok: false` and a message the merchant can act on for a wrong or under-permitted key.
-- `capabilities.splits`: core computes `allocations` (`vendorId`, `accountReference`, `amountMinor`) and `platformRemainderMinor` when the cart has vendor-owned items. Vendors store their payout account under `paymentAccounts[providerId]`; the provider only routes the amounts core supplies.
+- `capabilities.splits`: core computes `allocations` (`vendorId`, `accountReference`, `amountMinor`) and `platformRemainderMinor` when the cart has vendor-owned items. A vendor's amount is what they are paid: their items less their part of the discounts, plus their shipping and tax, less the platform fee. The remainder is the platform's own lines and its fees. Vendors store their payout account under `paymentAccounts[providerId]`; the provider only routes the amounts core supplies.
+- `capabilities.multiSellerCheckout`: whether one checkout can pay several sellers (more than one vendor, or a vendor and the store's own products). Missing means the same as `splits`. Where it is false, `cart/items` keeps a marketplace cart to one seller and answers 409 `one_seller_per_cart` for a line from another.
 - `listPayoutBanks`, `resolvePayoutAccount`, `createPayoutAccount`: optional provider-managed payout onboarding. The Vendors page lists banks or mobile-money channels, verifies the account name when the provider supports it, and creates the account; core stores the masked result on the vendor. A provider that creates an active but unverified account (Paystack's `is_verified: false`) should return `verified: false`; core still accepts it for splits. A provider whose look-up only works in some countries lists them in `payoutVerificationCountries` (ISO-2 codes); elsewhere the form doesn't ask for a look-up and the account is saved unverified.
 - `capabilities.splitRefunds`: set `false` when the provider cannot refund a split charge. Core then refuses the refund before calling the provider and points the merchant to its dashboard. Missing means yes (Stripe Connect), though vendor shares are not clawed back.
 - `splitSettlement` on a `charge.succeeded` event: optional provider-reported per-account amounts, platform remainder and fee. Core stores it on `Order.providerSplits` for reconciliation; it never changes the shares core computed.
@@ -145,7 +146,36 @@ POST   /reviews/item                      Submit a review (moderation queue)
 GET    /config-check                      Read-only health check (Stripe keys present, etc.)
 
 GET    /stock?ids={id,id}                 Live on-hand for product cards (plugin `stock_levels`, not published `stock_quantity`)
+
+GET    /vendor/settings                   A vendor's own settings (token in the `X-Vendor-Token` header)
+POST   /vendor/settings/shipping-rules    Replace their shipping rules `{ shippingRules }`
+POST   /vendor/settings/coupons           Create a coupon they own
+POST   /vendor/settings/coupon-status     Switch one of their coupons `{ id, status }`
+POST   /vendor/settings/payout-country    Choose their payout country `{ payoutCountry }`, before a payout account exists
+POST   /vendor/settings/onboarding-link   Stripe Connect only: a Stripe onboarding link `{}`
 ```
+
+### Vendor settings link
+
+Vendors have no login. An Admin sends a vendor a link with `POST /admin/vendors/settings-link` `{ vendorId }`, which answers `{ url, expiresAt, emailed }` and emails the link to the vendor when a mail transport exists. The link is `{site url}/vendor/settings#token=…`: the token sits in the URL fragment, which browsers do not send, and the page passes it to the `/vendor/settings` routes in the `X-Vendor-Token` header. The routes never read it from the query string or the body.
+
+The token names one vendor, is signed like the download and cart-restore tokens, and lasts 7 days. Sending a vendor a new link ends every link sent to them before, so that is also how to cut off a link that went astray. A suspended vendor's link is refused until they are unsuspended. Every refused token gets the same 401.
+
+Each route acts on the vendor in the token and no other: a vendor id in the request is ignored, another seller's coupon answers 404 like one that does not exist, and `GET /vendor/settings` returns the vendor's name, payout country, whether they have a payout account, why they cannot sell (`sellBlock`), their shipping rules and coupons, the store's currencies and the countries the provider pays in. It never returns account references, other vendors or settings. `onboarding-link` works on Stripe Connect only; with another provider the store adds the vendor's payout account on the Vendors page.
+
+**The page.** The link opens `/vendor/settings` on your site, so a marketplace store needs that page. Mount the `<VendorSettings>` component on it; it takes no props:
+
+```astro
+---
+// src/pages/vendor/settings.astro
+import VendorSettings from "@dashcommerce/core/astro/components/VendorSettings.astro";
+---
+<VendorSettings />
+```
+
+Put it inside your own layout, and keep the path: the link and the way back from Stripe's payout onboarding both point at `/vendor/settings`. The page shows the vendor whether they can sell, their payout country and payout setup, their shipping rules and their coupons. It reads the token from the URL fragment in the browser, keeps it in `sessionStorage` for that tab (the way back from Stripe carries no token), takes it out of the address bar at once, and sends it only in the `X-Vendor-Token` header to the routes above, without cookies. Without a valid token it shows one message asking the vendor to get a new link from the store. Nothing about the vendor is rendered on the server, so the page can be static; keep it out of search engines (`<meta name="robots" content="noindex">`) and do not load third-party scripts on it, because a script on the page can read the token.
+
+An Admin sends the link from the Vendors page (**Settings link** on the vendor's row), which shows the link to copy, when it expires and whether it was emailed.
 
 ### Native checkout with precalculated tax
 
@@ -294,7 +324,7 @@ React pages served at `/_emdash/admin/plugins/dashcommerce/*`:
 - Tax (mode + flat rate + rate table + Stripe Tax status)
 - Subscriptions (list, detail, pause/resume, invoice history)
 - Reviews (moderation queue, bulk approve/reject)
-- Vendors (invite, onboarding status, payout history)
+- Vendors (invite, onboarding status, whether each vendor is selling and why not, shipping rules, settings link, payout history)
 - Menus (storefront nav editor, nested up to 4 levels)
 - Reports (revenue + top products + top customers + MRR)
 - Appearance (storefront skins: activate, preview, upload, delete)
@@ -312,10 +342,11 @@ EmDash refuses a private plugin route to anyone without the route's `permission`
 - `POST /admin/stripe/ping` and `POST /admin/payments/check-connection` — admin-only, since only an admin can set the keys they test.
 - `POST /admin/subscriptions/action` (cancel, resume) — 403 "Only an admin can change a subscription."
 - Vendor payout changes: `POST`/`PATCH /admin/vendors/item`, `/admin/vendors/onboard-link`, `/admin/vendors/payout-account` and its `/resolve` — 403 "Only an admin can manage vendor payouts." Listing vendors stays open.
+- Coupon owners: `POST /admin/coupons` or `/admin/coupons/item` with a vendor as the coupon's owner (`vendorId`), and any edit or `DELETE` of a coupon a vendor owns — 403 "Only an admin can set a coupon's owner or change a vendor's coupon." The store's own coupons stay open to Editors.
 
 Editors can still change things that affect what customers pay: they create and edit coupons, shipping rates and tax rates, change the tax mode, flat tax rate and currencies in Settings, and set an order to processing, on hold, completed or cancelled. None of these moves money at the provider; cancelling changes the order's status only. `POST /admin/stock/set` writes live on-hand in `stock_levels` plus a ledger entry. Publishing the same `stock_quantity` again is a no-op in EmDash, so this is how a merchant restocks back to the published baseline.
 
-Routes that are Admin-only throughout declare no permission, so EmDash refuses Editors before DashCommerce runs: `/admin/orders/refund`, `/admin/subscriptions/action`, `/admin/vendors/onboard-link`, `/admin/vendors/payout-account` and its `/resolve`, `/admin/vendors/refresh`, `/admin/vendors/payouts`, `/admin/stripe/ping` and `/admin/payments/check-connection`. EmDash 0.37 has no route permissions, so there only Admins reach any admin route.
+Routes that are Admin-only throughout declare no permission, so EmDash refuses Editors before DashCommerce runs: `/admin/orders/refund`, `/admin/subscriptions/action`, `/admin/vendors/onboard-link`, `/admin/vendors/settings-link`, `/admin/vendors/payout-account` and its `/resolve`, `/admin/vendors/refresh`, `/admin/vendors/payouts`, `/admin/stripe/ping` and `/admin/payments/check-connection`. EmDash 0.37 has no route permissions, so there only Admins reach any admin route.
 
 A call with no signed-in user is refused. The order detail and settings responses carry `canRefund` and `_canManagePayments`, so the admin shows non-admins a short note instead of the refund form and greys out the payment cards.
 
@@ -382,6 +413,8 @@ The plugin sends these transactional emails via `ctx.email.send` (HTML + plain t
 | Vendor invite | `emails/vendor-onboarding` | `startOnboarding()` in `vendors/onboarding.ts` |
 | Vendor activated | `emails/vendor-onboarding` | Webhook `account.updated` when `chargesEnabled` flips true |
 | Vendor payout | `emails/vendor-payout` | Webhook `payout.paid` |
+| Vendor settings link | `emails/vendor-settings-link` | `POST /admin/vendors/settings-link` |
+| Vendor new order | `emails/vendor-order` | Order creation, beside the receipt: one per vendor with lines on the order |
 
 All senders are idempotent via `ctx.kv` de-dup keys.
 
