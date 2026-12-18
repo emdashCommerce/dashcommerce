@@ -111,4 +111,19 @@ describe("wiring", () => {
 			/<CheckoutSidebar\b[^>]*\bshippingPicker=\{useStripeElements\}/,
 		);
 	});
+
+	it("the hosted form refreshes the summary as soon as a new location is saved", () => {
+		const form = readFileSync(
+			fileURLToPath(new URL("../src/astro/components/HostedCheckoutForm.astro", import.meta.url)),
+			"utf8",
+		);
+		const saved = form.indexOf("(await locRes.json())");
+		const rates = form.indexOf("`${API}/cart/shipping-methods`", saved);
+		const refresh = form.indexOf('"dashcommerce:cart-updated"', saved);
+		expect(saved).toBeGreaterThan(-1);
+		// Before the rates are fetched, so a location with no rates still
+		// clears the old shipping from the summary.
+		expect(refresh).toBeGreaterThan(saved);
+		expect(refresh).toBeLessThan(rates);
+	});
 });
