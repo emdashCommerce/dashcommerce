@@ -34,7 +34,7 @@ export const BUILTIN_SKINS: readonly BuiltinSkin[] = [
 		"manifest": {
 			"id": "calm",
 			"name": "Calm shelf",
-			"version": "0.1.0",
+			"version": "0.2.0",
 			"core": ">=0.8.0 <1.0.0",
 			"tokenContract": 1,
 			"colorScheme": "light",
@@ -45,7 +45,7 @@ export const BUILTIN_SKINS: readonly BuiltinSkin[] = [
 				"#ffb020"
 			],
 			"css": "skin.css",
-			"description": "Light, warm grey shelves, quiet type.",
+			"description": "Light warm-grey shelves with quiet type. Hero copy card grows with the headline, wraps long words, and keeps WCAG AA contrast.",
 			"author": "DashCommerce",
 			"license": "MIT",
 			"colors": [
@@ -221,14 +221,14 @@ export const BUILTIN_SKINS: readonly BuiltinSkin[] = [
 				}
 			]
 		},
-		"hash": "62e34670ab021c5c",
-		"size": 27597
+		"hash": "e6b674a0664495b3",
+		"size": 33293
 	},
 	{
 		"manifest": {
 			"id": "bold",
 			"name": "Bold blocks",
-			"version": "0.1.0",
+			"version": "0.2.0",
 			"core": ">=0.8.0 <1.0.0",
 			"tokenContract": 1,
 			"colorScheme": "light",
@@ -239,7 +239,7 @@ export const BUILTIN_SKINS: readonly BuiltinSkin[] = [
 				"#ff5c8a"
 			],
 			"css": "skin.css",
-			"description": "Thick outlines, colour tiles, sticker prices.",
+			"description": "Thick outlines, colour tiles, sticker prices. Hero card fits long uppercase headlines; square cards and 44px actions.",
 			"author": "DashCommerce",
 			"license": "MIT",
 			"colors": [
@@ -415,14 +415,14 @@ export const BUILTIN_SKINS: readonly BuiltinSkin[] = [
 				}
 			]
 		},
-		"hash": "af6d716bb8449fbf",
-		"size": 31797
+		"hash": "f971c7a78a641537",
+		"size": 35864
 	},
 	{
 		"manifest": {
 			"id": "precision",
 			"name": "Dark precision",
-			"version": "0.1.0",
+			"version": "0.2.0",
 			"core": ">=0.8.0 <1.0.0",
 			"tokenContract": 1,
 			"colorScheme": "dark",
@@ -433,7 +433,7 @@ export const BUILTIN_SKINS: readonly BuiltinSkin[] = [
 				"#c6f36d"
 			],
 			"css": "skin.css",
-			"description": "Hairlines, spot-lit products, mono prices.",
+			"description": "Hairlines, spot-lit products, mono prices. Dark-mode form controls, lime focus rings, and a wrapping hero panel.",
 			"author": "DashCommerce",
 			"license": "MIT",
 			"colors": [
@@ -609,7 +609,7 @@ export const BUILTIN_SKINS: readonly BuiltinSkin[] = [
 				}
 			]
 		},
-		"hash": "b2f7175ca586405c",
-		"size": 28008
+		"hash": "4f0214a040dbc0e3",
+		"size": 33413
 	}
 ];

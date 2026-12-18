@@ -2,7 +2,7 @@
 	"$schema": "../../schemas/dashcommerce-skin.schema.json",
 	"id": "calm",
 	"name": "Calm shelf",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"core": ">=0.8.0 <1.0.0",
 	"tokenContract": 1,
 	"colorScheme": "light",
@@ -13,7 +13,7 @@
 		"#ffb020"
 	],
 	"css": "skin.css",
-	"description": "Light, warm grey shelves, quiet type.",
+	"description": "Light warm-grey shelves with quiet type. Hero copy card grows with the headline, wraps long words, and keeps WCAG AA contrast.",
 	"author": "DashCommerce",
 	"license": "MIT",
 	"colors": [
