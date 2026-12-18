@@ -573,8 +573,9 @@ export async function recordRefundFromWebhook(
  * to the customer. Stored as a succeeded refund row keyed
  * `dispute:<providerId>:<providerDisputeId>`, so the unique index on
  * `stripeRefundId` stops it counting twice and it shows with the order's
- * refunds. Capped at what is still refundable. No customer email: the
- * customer's bank, not the shop, returned the money.
+ * refunds. Capped at what is still refundable. Emits `order.refunded` for
+ * extensions. No customer email: the customer's bank, not the shop,
+ * returned the money.
  */
 export async function recordLostDispute(
 	ctx: PluginContext,
@@ -641,6 +642,11 @@ export async function recordLostDispute(
 		createdAt: new Date().toISOString(),
 	};
 	await refundsStore(ctx).put(refund.id, refund);
+	// A succeeded refund row, so extensions hear of it like any other refund.
+	await emitOrderRefunded(ctx, (await loadOrder(ctx, order.id)) ?? order, refund.id, {
+		amount: refund.amount,
+		providerDisputeId: dispute.providerDisputeId,
+	});
 	return refund;
 }
 

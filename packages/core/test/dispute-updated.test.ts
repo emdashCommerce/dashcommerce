@@ -15,7 +15,7 @@ import {
 	resetPaymentProviders,
 	stripePaymentProvider,
 } from "../src/payment-provider";
-import type { Order, Refund } from "../src/types";
+import type { IntegrationEvent, Order, Refund } from "../src/types";
 import { deliverWebhook, makeRouteContext, startCheckout } from "./helpers/route-harness";
 
 afterEach(() => resetPaymentProviders());
@@ -186,6 +186,18 @@ describe("dispute.updated", () => {
 		const refunds = Array.from(getCol("refunds").values()) as unknown as Refund[];
 		expect(refunds).toHaveLength(1);
 		expect(refunds[0]?.reason).toBe("Dispute lost");
+		// Extensions see it like any recorded refund, once.
+		const events = Array.from(
+			getCol("integration_events").values(),
+		) as unknown as IntegrationEvent[];
+		const refunded = events.filter((e) => e.type === "order.refunded");
+		expect(refunded).toHaveLength(1);
+		expect(refunded[0]?.payload).toMatchObject({
+			refundId: refunds[0]?.id,
+			status: "refunded",
+			paymentStatus: "refunded",
+			providerDisputeId: "dp_1",
+		});
 	});
 
 	it("counts a loss on retry when the first delivery stored it but failed to count it", async () => {

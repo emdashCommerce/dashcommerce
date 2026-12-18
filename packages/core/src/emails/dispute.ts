@@ -10,8 +10,8 @@ import type { PluginContext } from "emdash";
 import type { Order, OrderDispute } from "../types";
 import { formatMoney } from "./format";
 import { escapeHtml, renderHtml } from "./layout";
-import { shopTimeZone } from "./shop-time-zone";
 import type { ComposedEmail } from "./receipt";
+import { shopTimeZone } from "./shop-time-zone";
 
 /** EmDash's admin role. */
 const ROLE_ADMIN = 50;
