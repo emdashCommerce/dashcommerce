@@ -587,6 +587,11 @@ export function RefundCard({
 	const [refused, setRefused] = useState<string | null>(null);
 	const submitting = useRef(false);
 	const fieldsLocked = pending || attempt !== null;
+	// Restock is offered only when the whole remaining balance is refunded:
+	// the server restocks nothing on a partial refund without line quantities.
+	const coversBalance = attempt
+		? attempt.request.amount === remainingMinor
+		: typeof amountMajor === "number" && Math.round(amountMajor * factor) >= remainingMinor;
 
 	async function issueRefund(): Promise<void> {
 		if (submitting.current) return;
@@ -622,7 +627,7 @@ export function RefundCard({
 						amount,
 						currency: order.currency,
 						reason: reason || undefined,
-						restock: restock || undefined,
+						restock: (restock && fullRefund) || undefined,
 						refundRequestId: newRefundRequestId(),
 					},
 					providerPending: false,
@@ -794,7 +799,7 @@ export function RefundCard({
 							/>
 						</FormField>
 					</div>
-					{items.some((i) => !i.isDigital) && (
+					{items.some((i) => !i.isDigital) && coversBalance && (
 						<Toggle
 							label="Restock items"
 							checked={restock}
