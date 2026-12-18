@@ -221,8 +221,8 @@ export const BUILTIN_SKINS: readonly BuiltinSkin[] = [
 				}
 			]
 		},
-		"hash": "0b2058c5df8d8a0a",
-		"size": 33333
+		"hash": "a9250e748eb5eb0b",
+		"size": 33357
 	},
 	{
 		"manifest": {
@@ -415,8 +415,8 @@ export const BUILTIN_SKINS: readonly BuiltinSkin[] = [
 				}
 			]
 		},
-		"hash": "956c900ecdf4fa1f",
-		"size": 35904
+		"hash": "02e0333f6e86a734",
+		"size": 35950
 	},
 	{
 		"manifest": {
@@ -609,7 +609,7 @@ export const BUILTIN_SKINS: readonly BuiltinSkin[] = [
 				}
 			]
 		},
-		"hash": "fb05bc86a6a243b1",
-		"size": 33453
+		"hash": "5d0068d0b932f118",
+		"size": 33477
 	}
 ];

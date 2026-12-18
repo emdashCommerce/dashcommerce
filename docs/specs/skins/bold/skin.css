@@ -831,6 +831,7 @@ html[data-skin="bold"] .dc-cart-trigger {
 	padding: 0.4rem 0.9rem;
 	font-weight: 900;
 	text-transform: uppercase;
+	white-space: nowrap;
 }
 html[data-skin="bold"] .icon-btn {
 	color: var(--k);
@@ -1366,7 +1367,7 @@ html[data-skin="bold"] :is(.icon-btn, .dc-cart-trigger, .nav-trigger) {
 	min-width: 44px;
 	min-height: 44px;
 }
-html[data-skin="bold"] :is(.newsletter-form input, .dc-qty-row input[type="number"], .dc-variant-picker select, .dc-coupon-form input) {
+html[data-skin="bold"] :is(.newsletter-form input, .dc-qty-row input[type="number"], .dc-variant-picker select, .dc-coupon-form input, .dc-coupon-form button) {
 	min-height: 44px;
 }
 html[data-skin="bold"] .marquee-strip {

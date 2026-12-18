@@ -1154,7 +1154,7 @@ html[data-skin="precision"] :is(.icon-btn, .dc-cart-trigger, .nav-trigger) {
 	min-width: 44px;
 	min-height: 44px;
 }
-html[data-skin="precision"] :is(.newsletter-form input, .dc-qty-row input[type="number"], .dc-variant-picker select, .dc-coupon-form input) {
+html[data-skin="precision"] :is(.newsletter-form input, .dc-qty-row input[type="number"], .dc-variant-picker select, .dc-coupon-form input, .dc-coupon-form button) {
 	min-height: 44px;
 }
 html[data-skin="precision"] .marquee-strip {
