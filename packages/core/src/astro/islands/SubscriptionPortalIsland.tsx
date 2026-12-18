@@ -139,7 +139,13 @@ export default function SubscriptionPortalIsland({ token, text }: SubscriptionPo
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ token, returnUrl: window.location.href }),
 			});
-			const body = (await res.json()) as { url?: string; error?: unknown };
+			const body = (await res.json()) as { url?: string; error?: unknown; code?: string };
+			const problem = linkProblem(res, body);
+			if (problem) {
+				setLink(problem);
+				setPending(false);
+				return;
+			}
 			if (!res.ok || !body.url) {
 				setError(extractErrorMessage(body, t("sub.portalFailed", text)));
 				setPending(false);
