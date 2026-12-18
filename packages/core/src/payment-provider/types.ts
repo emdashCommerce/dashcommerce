@@ -699,6 +699,16 @@ export interface PaymentProvider {
 		credentials: PaymentProviderCredentials,
 	): Promise<ProviderSubscriptionInfo>;
 
+	/**
+	 * Undo a cancel at period end before the period ends. Optional: the admin
+	 * offers "Keep subscription" only for providers that implement it.
+	 */
+	keepSubscription?(
+		ctx: PaymentProviderRuntimeContext,
+		input: ProviderSubscriptionActionInput,
+		credentials: PaymentProviderCredentials,
+	): Promise<ProviderSubscriptionInfo>;
+
 	resumeSubscription?(
 		ctx: PaymentProviderRuntimeContext,
 		input: ProviderSubscriptionActionInput,

@@ -573,6 +573,10 @@ async function runSubscriptions(options: PaymentProviderConformanceOptions): Pro
 				typeof provider.resumeSubscription === "function",
 			"resumeSubscription, when present, must be a function (core offers Resume only then)",
 		);
+		assert(
+			provider.keepSubscription === undefined || typeof provider.keepSubscription === "function",
+			"keepSubscription, when present, must be a function (core offers Keep only then)",
+		);
 
 		for (const rawBody of fixtures.webhookBodies ?? []) {
 			const event = provider.parseWebhookEvent(rawBody);

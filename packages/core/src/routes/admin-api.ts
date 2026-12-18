@@ -54,7 +54,14 @@ import { BUILTIN_SKIN_IDS, listUploadedSkins } from "../skins/store";
 import type { StripeClientOptions } from "../stripe/client";
 import { call as stripeCall } from "../stripe/client";
 import { listSubscriptionInvoiceRefunds } from "../subscriptions/invoice-refunds";
-import { cancel, pause, providerCanResume, resume } from "../subscriptions/lifecycle";
+import {
+	cancel,
+	keep,
+	pause,
+	providerCanKeep,
+	providerCanResume,
+	resume,
+} from "../subscriptions/lifecycle";
 import type {
 	Coupon,
 	Customer,
@@ -1324,6 +1331,7 @@ type AdminSubscriptionRow = Omit<Subscription, "providerSubscriptionToken"> & {
 	providerLabel: string;
 	cancelOptions: SubscriptionCancelOption[];
 	canResume: boolean;
+	canKeep: boolean;
 };
 
 function adminSubscriptionRow(sub: Subscription): AdminSubscriptionRow {
@@ -1336,6 +1344,7 @@ function adminSubscriptionRow(sub: Subscription): AdminSubscriptionRow {
 			providerLabel: provider?.label ?? "Stripe",
 			cancelOptions: ["at_period_end", "immediate"],
 			canResume: true,
+			canKeep: true,
 		};
 	}
 	return {
@@ -1346,6 +1355,7 @@ function adminSubscriptionRow(sub: Subscription): AdminSubscriptionRow {
 				? ["at_period_end"]
 				: ["immediate"],
 		canResume: providerCanResume(sub),
+		canKeep: providerCanKeep(sub),
 	};
 }
 
@@ -1455,6 +1465,10 @@ async function postSubscriptionAction(
 		}
 		if (action === "resume") {
 			const updated = await resume(ctx, { subscriptionId, client });
+			return json({ stripeStatus: updated.status });
+		}
+		if (action === "keep") {
+			const updated = await keep(ctx, { subscriptionId, client });
 			return json({ stripeStatus: updated.status });
 		}
 		return json({ error: `Unknown action ${action}` }, 400);
