@@ -301,12 +301,13 @@ html[data-skin="precision"] .hero-product-type {
 html[data-skin="precision"] .hero-controls {
 	bottom: 1.5rem;
 }
-html[data-skin="precision"] .hero-copy {
+/* Templates with text-panel hooks (data-hero-width) give .hero-copy a definite width for its size container; fit-content would collapse it (templates-and-skins.md 5.1.1). */
+html[data-skin="precision"] .hero-copy:not([data-hero-width]) {
 	width: auto;
 	max-width: min(100%, 46rem);
 	min-width: 0;
 }
-html[data-skin="precision"] :is(.hero-layout-full:has(.hero-bg-media), .hero-bg-custom) .hero-copy {
+html[data-skin="precision"] :is(.hero-layout-full:has(.hero-bg-media), .hero-bg-custom) .hero-copy:not([data-hero-width]) {
 	width: fit-content;
 }
 html[data-skin="precision"] .hero-headline {
@@ -337,10 +338,7 @@ html[data-skin="precision"] .hero-layout-full:has(.hero-bg-media) {
 html[data-skin="precision"] .hero-layout-full:has(.hero-bg-media) .hero-slide-inner {
 	width: 100%;
 }
-html[data-skin="precision"] :is(.hero-layout-full:has(.hero-bg-media), .hero-bg-custom) .hero-copy {
-	width: fit-content;
-	max-width: min(100%, 46rem);
-	min-width: 0;
+html[data-skin="precision"] :is(.hero-layout-full:has(.hero-bg-media), .hero-bg-custom) .hero-copy:not([data-hero-panel="none"]) {
 	background: color-mix(in srgb, var(--bg) 88%, transparent);
 	color: var(--text);
 	border: 1px solid var(--border-mid);
@@ -1166,7 +1164,7 @@ html[data-skin="precision"] .ann-msg {
 	line-height: 1.45;
 }
 @media (max-width: 480px) {
-	html[data-skin="precision"] :is(.hero-layout-full:has(.hero-bg-media), .hero-bg-custom) .hero-copy {
+	html[data-skin="precision"] :is(.hero-layout-full:has(.hero-bg-media), .hero-bg-custom) .hero-copy:not([data-hero-panel="none"]) {
 		width: 100%;
 		max-width: 100%;
 		padding: 1.15rem 1.05rem;
