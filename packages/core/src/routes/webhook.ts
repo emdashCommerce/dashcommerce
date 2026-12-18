@@ -85,6 +85,7 @@ import {
 	recordProviderSubscriptionInvoice,
 	upsertProviderSubscription,
 } from "../subscriptions/provider";
+import { subscriptionManageUrl } from "../subscriptions/tokens";
 import type { CartState, StripeEventRecord } from "../types";
 import type {
 	Address,
@@ -1336,6 +1337,8 @@ async function handleNormalizedChargeSucceeded(
 					periodStart,
 					periodEnd,
 				});
+				// Never throws: a failed email is logged, not retried by the provider.
+				await sendSubscriptionRenewedEmail(ctx, invoice);
 				return new Response(
 					JSON.stringify({
 						received: true,
@@ -1964,11 +1967,21 @@ export const webhookRoutes = {
  * missing — the invoice is already persisted and Stripe has been 200'd,
  * so a send miss is recoverable.
  */
+/** Set once a renewal email has gone out, so a replayed webhook sends none. */
+const renewalEmailSentKey = (invoiceId: string) => `state:renewalEmailSent:${invoiceId}`;
+
+/**
+ * The renewal email, for Stripe and for providers. Its Manage button opens
+ * the subscription's own page with a signed link, which works whatever the
+ * provider and whether or not the shop has customer accounts.
+ */
 async function sendSubscriptionRenewedEmail(
 	ctx: PluginContext,
 	invoice: import("../types").SubscriptionInvoice,
 ): Promise<void> {
 	try {
+		if (!ctx.email) return;
+		if (await ctx.kv.get(renewalEmailSentKey(invoice.id))) return;
 		const sub = await subsStore(ctx).get(invoice.subscriptionId);
 		if (!sub) return;
 		const customerRow = await (
@@ -1982,8 +1995,9 @@ async function sendSubscriptionRenewedEmail(
 			subscription: sub as import("../types").Subscription,
 			invoice,
 			siteName: ctx.site.name,
-			portalUrl: ctx.url("/account"),
+			portalUrl: await subscriptionManageUrl(ctx, sub as import("../types").Subscription),
 		});
+		await ctx.kv.set(renewalEmailSentKey(invoice.id), new Date().toISOString());
 	} catch (err) {
 		ctx.log.warn("subscription-renewed email skipped", {
 			invoiceId: invoice.id,

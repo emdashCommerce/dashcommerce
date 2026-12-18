@@ -16,6 +16,7 @@ import { loadStorefrontTextOverridesFromKv } from "../astro/storefront-text";
 import { composeDunning } from "../emails";
 import type { Customer, Subscription, SubscriptionInvoice } from "../types";
 import { subsStore, upsertInvoiceFromStripe } from "./create";
+import { subscriptionManageUrl } from "./tokens";
 import type { StripeInvoice } from "../stripe/subscriptions";
 
 const DUNNING_COOLDOWN_HOURS = 24;
@@ -70,15 +71,17 @@ async function maybeSendDunningEmail(
 	).customers.get(sub.customerId);
 	if (!customer?.email) return;
 
-	const { subject, text, html } = composeDunning({
-		customer,
-		subscription: sub,
-		invoice,
-		siteName: ctx.site.name,
-		text: await loadStorefrontTextOverridesFromKv(ctx.kv),
-	});
-
 	try {
+		const { subject, text, html } = composeDunning({
+			customer,
+			subscription: sub,
+			invoice,
+			siteName: ctx.site.name,
+			// The email's "Update payment method" button opens the subscription's
+			// own page, which hands Stripe customers on to Stripe's billing portal.
+			portalUrl: await subscriptionManageUrl(ctx, sub),
+			text: await loadStorefrontTextOverridesFromKv(ctx.kv),
+		});
 		await ctx.email.send({ to: customer.email, subject, text, html });
 		await ctx.kv.set(cooldownKey, new Date().toISOString());
 	} catch (err) {
