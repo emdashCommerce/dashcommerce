@@ -89,19 +89,24 @@ describe("verifying an expired subscription token", () => {
 
 type Handler = { handler: (r: RouteContext, c: PluginContext) => Promise<Response> };
 const routes = subscriptionsPublicRoutes as unknown as Record<string, Handler>;
+function route(name: string): Handler {
+	const found = routes[name];
+	if (!found) throw new Error(`No route ${name}`);
+	return found;
+}
 
-async function post(ctx: PluginContext, route: string, input: unknown): Promise<Response> {
-	const request = new Request(`http://localhost/_emdash/api/plugins/dashcommerce/${route}`, {
+async function post(ctx: PluginContext, name: string, input: unknown): Promise<Response> {
+	const request = new Request(`http://localhost/_emdash/api/plugins/dashcommerce/${name}`, {
 		method: "POST",
 	});
-	return routes[route]!.handler({ request, input } as unknown as RouteContext, ctx);
+	return route(name).handler({ request, input } as unknown as RouteContext, ctx);
 }
 
 async function getState(ctx: PluginContext, token: string): Promise<Response> {
 	const request = new Request(
 		`http://localhost/_emdash/api/plugins/dashcommerce/subscriptions/state?token=${encodeURIComponent(token)}`,
 	);
-	return routes["subscriptions/state"]!.handler({ request } as unknown as RouteContext, ctx);
+	return route("subscriptions/state").handler({ request } as unknown as RouteContext, ctx);
 }
 
 function shop(opts: { customerEmail?: string | null } = {}) {

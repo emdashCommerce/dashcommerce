@@ -159,7 +159,10 @@ describe("account orders", () => {
 		const prefix = url.slice(0, url.indexOf("/subscriptions/") + "/subscriptions/".length);
 		expect(prefix.endsWith("/subscriptions/")).toBe(true);
 		const token = decodeURIComponent(url.slice(prefix.length));
-		expect(await verifyToken(h.ctx, token)).toEqual({ ok: true, subscriptionId: "paystack:PLN_live" });
+		expect(await verifyToken(h.ctx, token)).toEqual({
+			ok: true,
+			subscriptionId: "paystack:PLN_live",
+		});
 		const exp = Number(token.split(".")[1]);
 		expect(exp).toBeGreaterThanOrEqual(before + 60 * 60 * 1000);
 		expect(exp).toBeLessThan(before + 60 * 60 * 1000 + 10_000);

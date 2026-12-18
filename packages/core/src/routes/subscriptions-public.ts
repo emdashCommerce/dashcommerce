@@ -320,12 +320,13 @@ async function handleNewLink(routeCtx: RouteContext, _ctx?: PluginContext): Prom
 	if (!token) return jsonResponse({ error: "Missing token" }, 400);
 
 	const verified = await verifyToken(ctx, token, { allowExpired: true });
-	const sub = verified.subscriptionId
-		? await findSubscription(ctx, verified.subscriptionId)
-		: null;
+	const sub = verified.subscriptionId ? await findSubscription(ctx, verified.subscriptionId) : null;
 	if (!sub) {
 		return jsonResponse(
-			{ error: `Invalid token: ${verified.reason ?? "unknown subscription"}`, code: "link_invalid" },
+			{
+				error: `Invalid token: ${verified.reason ?? "unknown subscription"}`,
+				code: "link_invalid",
+			},
 			401,
 		);
 	}

@@ -39,9 +39,7 @@ function longDate(iso: string): string {
 	});
 }
 
-export function composeSubscriptionStarted(
-	input: ComposeSubscriptionStartedInput,
-): ComposedEmail {
+export function composeSubscriptionStarted(input: ComposeSubscriptionStartedInput): ComposedEmail {
 	const { customer, subscription: sub, productTitle, siteName, manageUrl, text } = input;
 	const now = input.now ?? new Date();
 	const inTrial = Boolean(sub.trialEndsAt && Date.parse(sub.trialEndsAt) > now.getTime());
@@ -95,7 +93,9 @@ export async function subscriptionProductTitle(
 ): Promise<string> {
 	const product =
 		ctx.content && sub.productId ? await ctx.content.get("products", sub.productId) : null;
-	const title = product ? normalizeProductFields(product.data as Record<string, unknown>).title : "";
+	const title = product
+		? normalizeProductFields(product.data as Record<string, unknown>).title
+		: "";
 	return title || ctx.site.name;
 }
 

@@ -198,11 +198,10 @@ describe("the subscription started email", () => {
 		const [id, row] = [...getCol("subscriptions").entries()].find(
 			([, r]) => (r as Subscription).stripeSubscriptionId === "sub_new",
 		) as [string, Subscription];
-		await linkFirstPeriodOrder(
-			ctx,
-			{ id: "o1", customerId: "cust_1" } as unknown as Order,
-			{ ...row, id },
-		);
+		await linkFirstPeriodOrder(ctx, { id: "o1", customerId: "cust_1" } as unknown as Order, {
+			...row,
+			id,
+		});
 		expect(sent.filter(isStarted)).toHaveLength(1);
 	});
 
@@ -228,7 +227,11 @@ describe("the subscription started email", () => {
 		await deliverAcme(ctx, first);
 		await deliverAcme(ctx, { ...first, id: "evt_first_again" });
 		current.paymentReference = "pay_renewal";
-		await deliverAcme(ctx, { id: "evt_renewal", orderDraftId: "", paymentReference: "pay_renewal" });
+		await deliverAcme(ctx, {
+			id: "evt_renewal",
+			orderDraftId: "",
+			paymentReference: "pay_renewal",
+		});
 
 		const started = sent.filter(isStarted);
 		expect(started).toHaveLength(1);
@@ -249,7 +252,11 @@ describe("the subscription started email", () => {
 	it("takes the shop's own wording", () => {
 		const email = composeSubscriptionStarted({
 			customer: { firstName: "Wanjiru" },
-			subscription: { ...baseSub, id: "s1", stripeSubscriptionId: "sub_1" } as unknown as Subscription,
+			subscription: {
+				...baseSub,
+				id: "s1",
+				stripeSubscriptionId: "sub_1",
+			} as unknown as Subscription,
 			productTitle: "Coffee box",
 			siteName: "Shop",
 			manageUrl: "https://shop.example/subscriptions/x",
@@ -302,7 +309,11 @@ function acme(current: { paymentReference: string; subscription: ProviderSubscri
 		...createMockPaymentProvider({ id: "acme" }),
 		webhookHeaders: ["x-acme-signature"],
 		parseWebhookEvent(raw): NormalizedPaymentEvent {
-			const body = JSON.parse(raw) as { id: string; orderDraftId: string; paymentReference: string };
+			const body = JSON.parse(raw) as {
+				id: string;
+				orderDraftId: string;
+				paymentReference: string;
+			};
 			return {
 				type: "charge.succeeded",
 				orderDraftId: body.orderDraftId,

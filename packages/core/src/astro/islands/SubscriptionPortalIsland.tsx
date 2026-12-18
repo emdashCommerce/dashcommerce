@@ -177,7 +177,7 @@ export default function SubscriptionPortalIsland({ token, text }: SubscriptionPo
 			<section className="dc-sub-portal">
 				<p>{t("sub.linkExpired", text)}</p>
 				{newLink === "sent" ? (
-					<p role="status">{t("sub.newLinkSent", text)}</p>
+					<p aria-live="polite">{t("sub.newLinkSent", text)}</p>
 				) : (
 					<div className="dc-actions">
 						<button type="button" onClick={requestNewLink} disabled={newLink === "sending"}>
