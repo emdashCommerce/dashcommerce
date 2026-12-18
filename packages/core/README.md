@@ -469,8 +469,10 @@ The plugin sends these transactional emails via `ctx.email.send` (HTML + plain t
 |---|---|---|
 | Order receipt | `emails/receipt` | Webhook `charge.succeeded` / `checkout.session.completed` |
 | Refund | `emails/refund` | Webhook `charge.refunded` or admin refund POST |
-| Subscription renewed | `emails/subscription-renewed` | Webhook `invoice.payment_succeeded` (cycle only) |
+| Subscription started | `emails/subscription-started` | The webhook or return check that first finds a subscription active or trialing with a customer |
+| Subscription renewed | `emails/subscription-renewed` | Webhook `invoice.payment_succeeded` (cycle only), or a provider's renewal charge |
 | Dunning | `emails/dunning` | Webhook `invoice.payment_failed` |
+| Subscription link | `emails/subscription-link` | `POST /subscriptions/new-link` from an expired subscription link, at most once per 5 minutes |
 | Abandoned cart | `emails/abandoned-cart` | Hourly cron, per `settings:abandonedCartDelayHours` |
 | Review request | `emails/review-request` | Order status → `completed` on physical items |
 | Vendor invite | `emails/vendor-onboarding` | `startOnboarding()` in `vendors/onboarding.ts` |
@@ -479,7 +481,7 @@ The plugin sends these transactional emails via `ctx.email.send` (HTML + plain t
 | Vendor settings link | `emails/vendor-settings-link` | `POST /admin/vendors/settings-link` |
 | Vendor new order | `emails/vendor-order` | Order creation, beside the receipt: one per vendor with lines on the order |
 
-All senders are idempotent via `ctx.kv` de-dup keys.
+All senders are idempotent via `ctx.kv` de-dup keys. The subscription emails carry a signed link to the subscription's own page (`/subscriptions/<token>`): 7 days in emails, 1 hour on the account page.
 
 Authorised extensions also see an `integration_events` outbox (`order.paid`, `order.cancelled`, `order.refunded`). Auth is `X-DashCommerce-Extension-Secret` matching `settings:extensionSecret`. See [docs/specs/extension-api.md](../../docs/specs/extension-api.md). EmDash plugins cannot call each other in-process.
 
