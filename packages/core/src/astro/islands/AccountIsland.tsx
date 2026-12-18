@@ -247,8 +247,10 @@ function Subscriptions() {
 							{s.cancelAtPeriodEnd ? "ends" : "renews"} {day(s.currentPeriodEnd)}
 							{s.manageUrl && (
 								<>
-									{" · "}
-									<a href={s.manageUrl}>Manage</a>
+									{" ·"}
+									<a className="acc-link" href={s.manageUrl}>
+										Manage
+									</a>
 								</>
 							)}
 						</li>
