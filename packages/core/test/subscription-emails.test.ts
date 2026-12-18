@@ -7,6 +7,10 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import type { PluginContext, RouteContext } from "emdash";
 import {
+	composeSubscriptionStarted,
+	sendSubscriptionStartedOnce,
+} from "../src/emails/subscription-started";
+import {
 	type NormalizedPaymentEvent,
 	type PaymentProvider,
 	type ProviderSubscriptionInfo,
@@ -15,7 +19,6 @@ import {
 	resetPaymentProviders,
 } from "../src/payment-provider";
 import sandbox from "../src/sandbox-entry";
-import { composeSubscriptionStarted } from "../src/emails/subscription-started";
 import { linkFirstPeriodOrder } from "../src/subscriptions/create";
 import { handleInvoicePaymentFailed } from "../src/subscriptions/dunning";
 import { verifyToken } from "../src/subscriptions/tokens";
@@ -203,6 +206,88 @@ describe("the subscription started email", () => {
 			id,
 		});
 		expect(sent.filter(isStarted)).toHaveLength(1);
+	});
+
+	it("goes out when a Stripe subscription created incomplete becomes active", async () => {
+		const { ctx, getCol } = stripeShop();
+		getCol("customers").set("cust_1", { ...customer, stripeCustomerId: "cus_known" });
+		const sent = captureEmails(ctx);
+		const created = stripeSubscription("evt_c", "customer.subscription.created", "cus_known");
+		created.data.object.status = "incomplete";
+		await sendStripeEvent(ctx, created);
+		expect(sent.filter(isStarted)).toHaveLength(0);
+
+		await sendStripeEvent(
+			ctx,
+			stripeSubscription("evt_u", "customer.subscription.updated", "cus_known"),
+		);
+		expect(sent.filter(isStarted)).toHaveLength(1);
+	});
+
+	it("is not sent when a past-due subscription recovers", async () => {
+		const { ctx, getCol } = stripeShop();
+		getCol("customers").set("cust_1", { ...customer, stripeCustomerId: "cus_known" });
+		getCol("subscriptions").set("s_due", {
+			...baseSub,
+			status: "past_due",
+			stripeSubscriptionId: "sub_new",
+		});
+		const sent = captureEmails(ctx);
+		await sendStripeEvent(
+			ctx,
+			stripeSubscription("evt_u", "customer.subscription.updated", "cus_known"),
+		);
+		expect(sent.filter(isStarted)).toHaveLength(0);
+	});
+
+	it("sends once when a second webhook arrives while the first is sending", async () => {
+		const { ctx } = stripeShop();
+		const sent: SentEmail[] = [];
+		let release = () => {};
+		const slow = new Promise<void>((r) => {
+			release = r;
+		});
+		(ctx as unknown as { email: unknown }).email = {
+			async send(m: SentEmail) {
+				sent.push(m);
+				await slow;
+			},
+		};
+		const sub = {
+			...baseSub,
+			id: "s1",
+			stripeSubscriptionId: "sub_123",
+		} as unknown as Subscription;
+		const first = sendSubscriptionStartedOnce(ctx, sub);
+		while (sent.length === 0) await new Promise((r) => setTimeout(r, 1));
+		const second = sendSubscriptionStartedOnce(ctx, sub);
+		await new Promise((r) => setTimeout(r, 20));
+		release();
+		await Promise.all([first, second]);
+		expect(sent).toHaveLength(1);
+	});
+
+	it("clears its marker when the send fails, so a retry can send", async () => {
+		const { ctx } = stripeShop();
+		const sent: SentEmail[] = [];
+		let fail = true;
+		(ctx as unknown as { email: unknown }).email = {
+			async send(m: SentEmail) {
+				if (fail) throw new Error("mail down");
+				sent.push(m);
+			},
+		};
+		const sub = {
+			...baseSub,
+			id: "s1",
+			stripeSubscriptionId: "sub_123",
+		} as unknown as Subscription;
+		await sendSubscriptionStartedOnce(ctx, sub);
+		expect(sent).toHaveLength(0);
+		fail = false;
+		await sendSubscriptionStartedOnce(ctx, sub);
+		await sendSubscriptionStartedOnce(ctx, sub);
+		expect(sent).toHaveLength(1);
 	});
 
 	it("is not sent for a subscription that already had its customer", async () => {

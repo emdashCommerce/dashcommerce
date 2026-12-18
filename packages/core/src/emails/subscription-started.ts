@@ -8,9 +8,9 @@
 import type { PluginContext } from "emdash";
 import { intervalLabel } from "../astro/interval-label";
 import {
+	type StorefrontTextMap,
 	loadStorefrontTextOverridesFromKv,
 	t,
-	type StorefrontTextMap,
 } from "../astro/storefront-text";
 import { normalizeProductFields } from "../products/normalize";
 import { renewalAmountOf } from "../subscriptions/renewal-amount";
@@ -106,10 +106,27 @@ export const subscriptionStartedSentKey = (subscriptionId: string) =>
 const STARTED_STATUSES: ReadonlySet<Subscription["status"]> = new Set(["active", "trialing"]);
 
 /**
+ * Whether this write is the one that starts the subscription for its
+ * customer: afterwards it has a customer and is active or trialing, and
+ * before it had no customer or had not started (Stripe creates it as
+ * incomplete when the first payment needs 3-D Secure or settles later).
+ * A renewal, a recovery from past due or a trial turning active is not a
+ * start, and a subscription already live before this email never gets one.
+ */
+export function startsWithThisWrite(
+	before: Subscription | null | undefined,
+	after: Subscription,
+): boolean {
+	if (!after.customerId || !STARTED_STATUSES.has(after.status)) return false;
+	return !before?.customerId || before.status === "incomplete";
+}
+
+/**
  * Send the started email unless it has gone out already. Callers call it
- * only from the write that gave the subscription its customer, so a
- * subscription that existed before this email never gets one. Never
- * throws: a failed email must not fail the webhook that created the row.
+ * from the write that starts the subscription (`startsWithThisWrite`).
+ * The marker is claimed before sending, so two webhooks arriving together
+ * send one email; a failed send clears it. Never throws: a failed email
+ * must not fail the webhook that created the row.
  */
 export async function sendSubscriptionStartedOnce(
 	ctx: PluginContext,
@@ -119,12 +136,16 @@ export async function sendSubscriptionStartedOnce(
 	try {
 		const key = subscriptionStartedSentKey(sub.id);
 		if (await ctx.kv.get(key)) return;
+		await ctx.kv.set(key, new Date().toISOString());
 		const customer = await (
 			ctx.storage as unknown as {
 				customers: { get(id: string): Promise<Customer | null> };
 			}
 		).customers.get(sub.customerId);
-		if (!customer?.email) return;
+		if (!customer?.email) {
+			await ctx.kv.delete(key);
+			return;
+		}
 
 		const { subject, text, html } = composeSubscriptionStarted({
 			customer,
@@ -134,8 +155,12 @@ export async function sendSubscriptionStartedOnce(
 			manageUrl: await subscriptionManageUrl(ctx, sub),
 			text: await loadStorefrontTextOverridesFromKv(ctx.kv),
 		});
-		await ctx.email.send({ to: customer.email, subject, text, html });
-		await ctx.kv.set(key, new Date().toISOString());
+		try {
+			await ctx.email.send({ to: customer.email, subject, text, html });
+		} catch (err) {
+			await ctx.kv.delete(key);
+			throw err;
+		}
 	} catch (err) {
 		ctx.log.warn("Subscription started email skipped", {
 			subscriptionId: sub.id,
