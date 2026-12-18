@@ -88,6 +88,17 @@ export function composeSubscriptionStarted(
 	};
 }
 
+/** The subscribed product's name, or the shop's name if it is gone. */
+export async function subscriptionProductTitle(
+	ctx: PluginContext,
+	sub: Pick<Subscription, "productId">,
+): Promise<string> {
+	const product =
+		ctx.content && sub.productId ? await ctx.content.get("products", sub.productId) : null;
+	const title = product ? normalizeProductFields(product.data as Record<string, unknown>).title : "";
+	return title || ctx.site.name;
+}
+
 /** Set once the email has gone out, so later webhooks send no second one. */
 export const subscriptionStartedSentKey = (subscriptionId: string) =>
 	`state:subStartedEmailSent:${subscriptionId}`;
@@ -115,16 +126,10 @@ export async function sendSubscriptionStartedOnce(
 		).customers.get(sub.customerId);
 		if (!customer?.email) return;
 
-		const product =
-			ctx.content && sub.productId ? await ctx.content.get("products", sub.productId) : null;
-		const productTitle = product
-			? normalizeProductFields(product.data as Record<string, unknown>).title
-			: "";
-
 		const { subject, text, html } = composeSubscriptionStarted({
 			customer,
 			subscription: sub,
-			productTitle: productTitle || ctx.site.name,
+			productTitle: await subscriptionProductTitle(ctx, sub),
 			siteName: ctx.site.name,
 			manageUrl: await subscriptionManageUrl(ctx, sub),
 			text: await loadStorefrontTextOverridesFromKv(ctx.kv),
