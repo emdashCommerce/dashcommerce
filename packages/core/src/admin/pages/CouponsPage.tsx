@@ -24,8 +24,15 @@ import {
 } from "../kit";
 import { EmptyState } from "../ui/EmptyState";
 import { StatusBadge } from "../ui/StatusBadge";
+import { minorUnitsFactor } from "../../money";
 import type { Coupon, DiscountType, Vendor } from "../../types";
 import { T } from "../theme";
+
+/** A fixed amount in major units, with the currency's own number of decimals. */
+function toMajor(minor: number, currency: string): string {
+	const factor = minorUnitsFactor(currency);
+	return (minor / factor).toFixed(String(factor).length - 1);
+}
 
 const DISCOUNT_TYPES: { value: DiscountType; label: string }[] = [
 	{ value: "percent_cart", label: "% off cart" },
@@ -133,7 +140,7 @@ export function CouponsPage() {
 									isPercent(c.discountType)
 										? `${c.discountValue}%`
 										: isFixed(c.discountType)
-											? `${(c.discountValue / 100).toFixed(2)} ${c.currency ?? ""}`
+											? `${toMajor(c.discountValue, c.currency ?? "USD")} ${c.currency ?? ""}`
 											: "—",
 							},
 							...(showOwner
@@ -273,7 +280,9 @@ function CouponEditor({
 		initial && isPercent(initial.discountType) ? initial.discountValue : 10,
 	);
 	const [fixedMajor, setFixedMajor] = useState<number | null>(
-		initial && isFixed(initial.discountType) ? initial.discountValue / 100 : 5,
+		initial && isFixed(initial.discountType)
+			? initial.discountValue / minorUnitsFactor(initial.currency ?? "USD")
+			: 5,
 	);
 	const [currency, setCurrency] = useState<string | null>(
 		initial?.currency ?? currencies[0] ?? "USD",
@@ -414,8 +423,8 @@ function CouponEditor({
 							<NumberInput
 								value={fixedMajor}
 								onChange={(v) => setFixedMajor(v ?? null)}
-								min={0.01}
-								step={0.01}
+								min={1 / minorUnitsFactor(currency ?? "USD")}
+								step={1 / minorUnitsFactor(currency ?? "USD")}
 								prefix={currency ?? "USD"}
 								disabled={saving}
 							/>
@@ -527,7 +536,7 @@ function CouponEditor({
 							const discountValue = isPercent(discountType)
 								? percentValue ?? 0
 								: isFixed(discountType)
-									? Math.round((fixedMajor ?? 0) * 100)
+									? Math.round((fixedMajor ?? 0) * minorUnitsFactor(currency ?? "USD"))
 									: 0;
 							const payload: Partial<Coupon> = {
 								code: code.trim().toUpperCase(),
