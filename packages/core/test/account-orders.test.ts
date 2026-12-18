@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { verifyDownloadToken } from "../src/downloads/tokens";
 import { accountRoutes } from "../src/routes/account";
+import { verifyToken } from "../src/subscriptions/tokens";
 import { signedIn } from "./helpers/accounts-harness";
 
 const orders = accountRoutes["account/orders"];
@@ -120,6 +121,48 @@ describe("account orders", () => {
 			items: Array<{ id: string }>;
 		};
 		expect(body.items.map((s) => s.id)).toEqual(["s1"]);
+	});
+
+	it("gives each live subscription a one-hour manage link, and none once cancelled", async () => {
+		const h = await signedIn();
+		const base = {
+			productId: "prod_ticket",
+			currency: "USD",
+			unitAmount: { currency: "USD", amount: 500 },
+			quantity: 1,
+			interval: "month",
+			intervalCount: 1,
+			currentPeriodStart: "2026-01-01T00:00:00.000Z",
+			currentPeriodEnd: "2026-02-01T00:00:00.000Z",
+			cancelAtPeriodEnd: false,
+			createdAt: "2026-01-01T00:00:00.000Z",
+			updatedAt: "2026-01-01T00:00:00.000Z",
+			customerId: h.customerId,
+		};
+		h.getCol("subscriptions").set("s1", {
+			...base,
+			status: "active",
+			stripeSubscriptionId: "paystack:PLN_live",
+		});
+		h.getCol("subscriptions").set("s2", {
+			...base,
+			status: "canceled",
+			stripeSubscriptionId: "sub_gone",
+		});
+		const before = Date.now();
+		const body = (await (await h.call(subscriptions, { cookie: h.cookie })).json()) as {
+			items: Array<{ id: string; manageUrl: string | null }>;
+		};
+		const byId = Object.fromEntries(body.items.map((s) => [s.id, s.manageUrl]));
+		expect(byId.s2).toBeNull();
+		const url = byId.s1 ?? "";
+		const prefix = url.slice(0, url.indexOf("/subscriptions/") + "/subscriptions/".length);
+		expect(prefix.endsWith("/subscriptions/")).toBe(true);
+		const token = decodeURIComponent(url.slice(prefix.length));
+		expect(await verifyToken(h.ctx, token)).toEqual({ ok: true, subscriptionId: "paystack:PLN_live" });
+		const exp = Number(token.split(".")[1]);
+		expect(exp).toBeGreaterThanOrEqual(before + 60 * 60 * 1000);
+		expect(exp).toBeLessThan(before + 60 * 60 * 1000 + 10_000);
 	});
 
 	it("portal is 409 'No billing account yet' without stripeCustomerId", async () => {

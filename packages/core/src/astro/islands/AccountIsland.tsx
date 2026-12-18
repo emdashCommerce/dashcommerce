@@ -36,6 +36,8 @@ interface SubscriptionRow {
 	unitAmount: Money;
 	currentPeriodEnd: string;
 	cancelAtPeriodEnd: boolean;
+	/** Signed link to the subscription's own page; null once cancelled. */
+	manageUrl?: string | null;
 }
 
 export interface AccountIslandProps {
@@ -243,6 +245,12 @@ function Subscriptions() {
 						<li key={s.id}>
 							{formatMoney(s.renewalAmount ?? s.unitAmount)} · {s.status} ·{" "}
 							{s.cancelAtPeriodEnd ? "ends" : "renews"} {day(s.currentPeriodEnd)}
+							{s.manageUrl && (
+								<>
+									{" · "}
+									<a href={s.manageUrl}>Manage</a>
+								</>
+							)}
 						</li>
 					))}
 				</ul>
