@@ -11,6 +11,7 @@
 
 import type { PluginContext, StorageCollection } from "emdash";
 import { randomId } from "../util/ids";
+import { sendSubscriptionStartedOnce } from "../emails/subscription-started";
 import type {
 	Customer,
 	IsoDateTime,
@@ -170,6 +171,11 @@ export async function upsertFromStripe(
 	};
 
 	await subsStore(ctx).put(record.id, record);
+	// A subscription event can beat checkout and arrive with no customer;
+	// the started email goes with whichever write first knows who it is.
+	if (!existing?.customerId && record.customerId) {
+		await sendSubscriptionStartedOnce(ctx, record);
+	}
 	return record;
 }
 
@@ -238,11 +244,13 @@ export async function linkFirstPeriodOrder(
 	sub: Subscription,
 ): Promise<void> {
 	if (!sub.customerId && order.customerId) {
-		await subsStore(ctx).put(sub.id, {
+		const withCustomer = {
 			...sub,
 			customerId: order.customerId,
 			updatedAt: new Date().toISOString(),
-		});
+		};
+		await subsStore(ctx).put(sub.id, withCustomer);
+		await sendSubscriptionStartedOnce(ctx, withCustomer);
 	}
 	if (order.subscriptionIds?.includes(sub.id)) return;
 	const orders = (ctx.storage as unknown as { orders: StorageCollection<Order> }).orders;

@@ -39,11 +39,17 @@ describe("storefront text tabs", () => {
 			"Refund",
 			"Failed payment",
 			"Subscription renewal",
+			"Subscription started",
+			"Subscription link",
 			"Review request",
 			"Counter payment link",
 		]);
 		const receipt = emails?.sections.find((s) => s.title === "Order receipt");
 		expect(receipt?.entries.every((e) => e.key.startsWith("email.receipt."))).toBe(true);
+		const started = emails?.sections.find((s) => s.title === "Subscription started");
+		expect(started?.entries.map((e) => e.key)).toContain("email.subscriptionStarted.manage");
+		const link = emails?.sections.find((s) => s.title === "Subscription link");
+		expect(link?.entries.map((e) => e.key)).toContain("email.subscriptionLink.button");
 	});
 
 	it("shows a key it does not know about under Other", () => {

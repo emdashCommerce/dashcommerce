@@ -10,6 +10,7 @@
 
 import type { PluginContext, StorageCollection } from "emdash";
 import { money } from "../money";
+import { sendSubscriptionStartedOnce } from "../emails/subscription-started";
 import type { NormalizedPaymentEvent } from "../payment-provider/types";
 import type {
 	CurrencyCode,
@@ -378,6 +379,9 @@ export async function upsertProviderSubscription(
 		updatedAt: now,
 	};
 	await providerSubsStore(ctx).put(record.id, record);
+	if (!existing?.customerId && record.customerId) {
+		await sendSubscriptionStartedOnce(ctx, record);
+	}
 	if (input.providerSubscriptionRef) {
 		await rememberProviderSubscriptionRef(
 			ctx,

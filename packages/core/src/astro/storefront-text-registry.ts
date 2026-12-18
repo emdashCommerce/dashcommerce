@@ -717,7 +717,24 @@ export const STOREFRONT_TEXT_GROUPS: readonly StorefrontTextGroup[] = [
 			{ key: "sub.pause", label: "Pause", default: "Pause" },
 			{ key: "sub.resume", label: "Resume", default: "Resume" },
 			{ key: "sub.manageBilling", label: "Manage billing", default: "Manage billing on Stripe →" },
-			{ key: "sub.invalidLink", label: "Invalid link", default: "Invalid link" },
+			{
+				key: "sub.invalidLink",
+				label: "Invalid link",
+				default: "This link isn't valid. Use the link in your latest subscription email.",
+			},
+			{
+				key: "sub.linkExpired",
+				label: "Expired link",
+				default:
+					"This link has expired. We can email a new one to the address on your subscription.",
+			},
+			{ key: "sub.sendNewLink", label: "Email a new link", default: "Email me a new link" },
+			{ key: "sub.sendingNewLink", label: "Sending a new link", default: "Sending…" },
+			{
+				key: "sub.newLinkSent",
+				label: "New link sent",
+				default: "If we have an email address for this subscription, a new link is on its way.",
+			},
 			{ key: "sub.actionFailed", label: "Action failed", default: "Action failed" },
 			{ key: "sub.portalFailed", label: "Portal failed", default: "Could not open billing portal" },
 		],
@@ -929,6 +946,62 @@ export const STOREFRONT_TEXT_GROUPS: readonly StorefrontTextGroup[] = [
 				key: "email.renewal.preheader",
 				label: "Renewal preheader",
 				default: "Renewed — {amount}",
+			},
+			{
+				key: "email.subscriptionStarted.subject",
+				label: "Subscription started subject",
+				default: "Your {product} subscription at {site}",
+			},
+			{
+				key: "email.subscriptionStarted.preheader",
+				label: "Subscription started preheader",
+				default: "Thanks for subscribing to {product}",
+			},
+			{
+				key: "email.subscriptionStarted.heading",
+				label: "Subscription started heading",
+				default: "Your subscription has started",
+			},
+			{
+				key: "email.subscriptionStarted.body",
+				label: "Subscription started body",
+				default: "Thanks for subscribing to {product}: {amount} every {interval}.",
+			},
+			{
+				key: "email.subscriptionStarted.trial",
+				label: "Trial end line",
+				default: "Your free trial runs until {date}.",
+			},
+			{
+				key: "email.subscriptionStarted.nextBill",
+				label: "Next payment line",
+				default: "Next payment: {date}.",
+			},
+			{
+				key: "email.subscriptionStarted.manage",
+				label: "Manage button",
+				description: "Opens the subscriber's own page, where they can cancel.",
+				default: "Manage subscription",
+			},
+			{
+				key: "email.subscriptionLink.subject",
+				label: "Subscription link subject",
+				default: "Your subscription link for {site}",
+			},
+			{
+				key: "email.subscriptionLink.heading",
+				label: "Subscription link heading",
+				default: "Manage your subscription",
+			},
+			{
+				key: "email.subscriptionLink.body",
+				label: "Subscription link body",
+				default: "Here is a new link to your {product} subscription. It works for 7 days.",
+			},
+			{
+				key: "email.subscriptionLink.button",
+				label: "Subscription link button",
+				default: "Open my subscription",
 			},
 			{
 				key: "email.vendor.inviteSubject",

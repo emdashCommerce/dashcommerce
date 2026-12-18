@@ -281,11 +281,20 @@ describe("hosted payment settled on return", () => {
 		const { ctx, getCol } = setup(withSubscription, "flw", {
 			cart: subscriptionCart("sess_sub_return"),
 		});
+		const sent: Array<{ subject: string }> = [];
+		(ctx as unknown as { email: unknown }).email = {
+			async send(m: { subject: string }) {
+				sent.push(m);
+			},
+		};
 
 		expect((await poll(ctx)).status).toBe("ready");
+		await poll(ctx);
 
 		expect(orders(getCol)[0]?.subscriptionIds?.length).toBe(1);
 		expect(getCol("subscriptions").size).toBe(1);
+		// The started email goes out once, from the return check as from a webhook.
+		expect(sent.filter((m) => m.subject.endsWith("subscription at Shop"))).toHaveLength(1);
 	});
 
 	it("lets the webhook link a subscription the provider's status left out", async () => {

@@ -15,9 +15,11 @@ import {
 	resetPaymentProviders,
 } from "../src/payment-provider";
 import sandbox from "../src/sandbox-entry";
+import { composeSubscriptionStarted } from "../src/emails/subscription-started";
+import { linkFirstPeriodOrder } from "../src/subscriptions/create";
 import { handleInvoicePaymentFailed } from "../src/subscriptions/dunning";
 import { verifyToken } from "../src/subscriptions/tokens";
-import type { CartState } from "../src/types";
+import type { CartState, Order, Subscription } from "../src/types";
 import { deliverWebhook, makeRouteContext, ticketCart } from "./helpers/route-harness";
 
 afterEach(() => resetPaymentProviders());
@@ -132,6 +134,132 @@ describe("the Stripe renewal email", () => {
 		expect(renewals).toHaveLength(1);
 		expect(renewals[0]?.text).not.toContain("https://shop.example/account");
 		expect(await manageLinkIn(ctx, renewals[0])).toEqual({ ok: true, subscriptionId: "sub_123" });
+	});
+});
+
+const stripeSubscription = (eventId: string, type: string, customer: string) => ({
+	id: eventId,
+	type,
+	data: {
+		object: {
+			id: "sub_new",
+			customer,
+			status: "active",
+			cancel_at_period_end: false,
+			current_period_start: 1_767_225_600,
+			current_period_end: 1_769_904_000,
+			items: {
+				data: [
+					{
+						quantity: 1,
+						current_period_start: 1_767_225_600,
+						current_period_end: 1_769_904_000,
+						price: {
+							currency: "kes",
+							unit_amount: 300_000,
+							recurring: { interval: "month", interval_count: 1 },
+						},
+					},
+				],
+			},
+			metadata: { dashcommerceProductId: "prod_ticket" },
+		},
+	},
+});
+
+const isStarted = (m: SentEmail) => m.subject.endsWith("subscription at Shop");
+
+describe("the subscription started email", () => {
+	it("goes out once when a Stripe subscription is created for a known customer", async () => {
+		const { ctx, getCol } = stripeShop();
+		getCol("customers").set("cust_1", { ...customer, stripeCustomerId: "cus_known" });
+		const sent = captureEmails(ctx);
+		const created = stripeSubscription("evt_c", "customer.subscription.created", "cus_known");
+		expect((await sendStripeEvent(ctx, created)).status).toBe(200);
+		const updated = stripeSubscription("evt_u", "customer.subscription.updated", "cus_known");
+		expect((await sendStripeEvent(ctx, updated)).status).toBe(200);
+
+		const started = sent.filter(isStarted);
+		expect(started).toHaveLength(1);
+		expect(started[0]?.to).toBe("subscriber@example.com");
+		expect(started[0]?.subject).toBe("Your Matchday ticket subscription at Shop");
+		expect(started[0]?.text).toContain("Thanks for subscribing to Matchday ticket: KES");
+		expect(started[0]?.text).toContain("Next payment: February 1, 2026.");
+		expect(await manageLinkIn(ctx, started[0])).toEqual({ ok: true, subscriptionId: "sub_new" });
+	});
+
+	it("waits for the customer when the Stripe event beats checkout", async () => {
+		const { ctx, getCol } = stripeShop();
+		const sent = captureEmails(ctx);
+		const created = stripeSubscription("evt_c", "customer.subscription.created", "cus_unknown");
+		await sendStripeEvent(ctx, created);
+		expect(sent.filter(isStarted)).toHaveLength(0);
+
+		const [id, row] = [...getCol("subscriptions").entries()].find(
+			([, r]) => (r as Subscription).stripeSubscriptionId === "sub_new",
+		) as [string, Subscription];
+		await linkFirstPeriodOrder(
+			ctx,
+			{ id: "o1", customerId: "cust_1" } as unknown as Order,
+			{ ...row, id },
+		);
+		expect(sent.filter(isStarted)).toHaveLength(1);
+	});
+
+	it("is not sent for a subscription that already had its customer", async () => {
+		const { ctx } = stripeShop();
+		const sent = captureEmails(ctx);
+		await sendStripeEvent(ctx, {
+			...stripeSubscription("evt_u", "customer.subscription.updated", "cus_any"),
+			data: {
+				object: {
+					...stripeSubscription("x", "x", "cus_any").data.object,
+					id: "sub_123",
+				},
+			},
+		});
+		expect(sent.filter(isStarted)).toHaveLength(0);
+	});
+
+	it("goes out once for a provider subscription's first charge, not for its renewals", async () => {
+		const { ctx, current } = acmeShop();
+		const sent = captureEmails(ctx);
+		const first = { id: "evt_first", orderDraftId: DRAFT_ID, paymentReference: "pay_first" };
+		await deliverAcme(ctx, first);
+		await deliverAcme(ctx, { ...first, id: "evt_first_again" });
+		current.paymentReference = "pay_renewal";
+		await deliverAcme(ctx, { id: "evt_renewal", orderDraftId: "", paymentReference: "pay_renewal" });
+
+		const started = sent.filter(isStarted);
+		expect(started).toHaveLength(1);
+		expect(started[0]?.to).toBe("supporter@example.com");
+		expect(await manageLinkIn(ctx, started[0])).toEqual({
+			ok: true,
+			subscriptionId: "acme:PLN_links",
+		});
+	});
+
+	it("sends nothing, and fails nothing, without an email provider", async () => {
+		const { ctx, getCol } = acmeShop();
+		const first = { id: "evt_first", orderDraftId: DRAFT_ID, paymentReference: "pay_first" };
+		expect((await deliverAcme(ctx, first)).status).toBe(200);
+		expect(getCol("subscriptions").size).toBe(1);
+	});
+
+	it("takes the shop's own wording", () => {
+		const email = composeSubscriptionStarted({
+			customer: { firstName: "Wanjiru" },
+			subscription: { ...baseSub, id: "s1", stripeSubscriptionId: "sub_1" } as unknown as Subscription,
+			productTitle: "Coffee box",
+			siteName: "Shop",
+			manageUrl: "https://shop.example/subscriptions/x",
+			text: {
+				"email.subscriptionStarted.subject": "Karibu to {product}",
+				"email.subscriptionStarted.manage": "Simamia",
+			},
+		});
+		expect(email.subject).toBe("Karibu to Coffee box");
+		expect(email.html).toContain(">Simamia</a>");
 	});
 });
 
