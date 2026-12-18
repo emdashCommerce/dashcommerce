@@ -340,6 +340,8 @@ const hcText = {
 </style>
 
 <script>
+  import { minorUnitsFactor } from "../minor-units";
+
   type OnPageCheckoutClient = {
     open(
       client: Record<string, string>,
@@ -623,9 +625,10 @@ const hcText = {
   // --- 2. Render shipping-method radios -----------------------------------
   function formatMoney(m: Money): string {
     try {
-      return new Intl.NumberFormat(undefined, { style: "currency", currency: m.currency }).format(m.amount / 100);
+      return new Intl.NumberFormat(undefined, { style: "currency", currency: m.currency }).format(m.amount / minorUnitsFactor(m.currency));
     } catch {
-      return `${(m.amount / 100).toFixed(2)} ${m.currency}`;
+      const factor = minorUnitsFactor(m.currency);
+      return `${(m.amount / factor).toFixed(String(factor).length - 1)} ${m.currency}`;
     }
   }
   function renderMethods(options: ShippingOption[]) {

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { extractErrorMessage } from "../extract-error-message";
+import { minorUnitsFactor } from "../minor-units";
 import { t, type StorefrontTextMap } from "../storefront-text";
 
 export interface VariantOption {
@@ -55,9 +56,11 @@ function inStock(v: VariantOption): boolean {
 
 function formatMoney(amountMinor: number, currency: string, locale: string): string {
 	try {
-		return new Intl.NumberFormat(locale, { style: "currency", currency }).format(amountMinor / 100);
+		return new Intl.NumberFormat(locale, { style: "currency", currency }).format(
+			amountMinor / minorUnitsFactor(currency),
+		);
 	} catch {
-		return `${currency} ${amountMinor / 100}`;
+		return `${currency} ${amountMinor / minorUnitsFactor(currency)}`;
 	}
 }
 
