@@ -45,7 +45,7 @@ export const BUILTIN_SKINS: readonly BuiltinSkin[] = [
 				"#ffb020"
 			],
 			"css": "skin.css",
-			"description": "Light warm-grey shelves with quiet type. Hero copy card grows with the headline, wraps long words, and keeps WCAG AA contrast.",
+			"description": "Light, warm grey shelves, quiet type.",
 			"author": "DashCommerce",
 			"license": "MIT",
 			"colors": [
@@ -239,7 +239,7 @@ export const BUILTIN_SKINS: readonly BuiltinSkin[] = [
 				"#ff5c8a"
 			],
 			"css": "skin.css",
-			"description": "Thick outlines, colour tiles, sticker prices. Hero card fits long uppercase headlines; square cards and 44px actions.",
+			"description": "Thick outlines, colour tiles, sticker prices.",
 			"author": "DashCommerce",
 			"license": "MIT",
 			"colors": [
@@ -433,7 +433,7 @@ export const BUILTIN_SKINS: readonly BuiltinSkin[] = [
 				"#c6f36d"
 			],
 			"css": "skin.css",
-			"description": "Hairlines, spot-lit products, mono prices. Dark-mode form controls, lime focus rings, and a wrapping hero panel.",
+			"description": "Hairlines, spot-lit products, mono prices.",
 			"author": "DashCommerce",
 			"license": "MIT",
 			"colors": [
