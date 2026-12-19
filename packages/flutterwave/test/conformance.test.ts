@@ -90,6 +90,9 @@ describePaymentProviderConformance("PaymentProvider conformance (Flutterwave)", 
 				status: "successful",
 			});
 		}
+		if (parsed.pathname === "/v3/payments/link/disable" && method === "POST") {
+			return flutterwaveOk(true);
+		}
 		if (parsed.pathname === "/v3/payment-plans/4242/cancel" && method === "PUT") {
 			return flutterwaveOk({ id: 4242, status: "cancelled" });
 		}
@@ -103,6 +106,11 @@ describePaymentProviderConformance("PaymentProvider conformance (Flutterwave)", 
 				data: { id: 777, status: "cancelled", plan: { id: 4242 } },
 			}),
 		],
+	},
+	cancelCheckout: {
+		checkoutReference: TX_REF,
+		checkoutUrl: "https://checkout.flutterwave.com/v3/hosted/pay/conformance",
+		orderDraftId: DRAFT_ID,
 	},
 	registry: {
 		register: () => {

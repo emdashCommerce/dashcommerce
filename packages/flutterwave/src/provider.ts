@@ -13,6 +13,8 @@
 
 import { minorUnitsFactor } from "@dashcommerce/core/payment-provider";
 import type {
+	CancelCheckoutInput,
+	CancelCheckoutResult,
 	ConnectionCheckResult,
 	CreatePayoutAccountInput,
 	CreateRefundInput,
@@ -425,6 +427,7 @@ interface FlutterwaveWebhookEvent {
 
 interface FlutterwaveVerifyData extends FlutterwaveChargeData {
 	amount_settled?: number | string;
+	created_at?: string;
 }
 
 interface FlutterwaveRefundData {
@@ -709,6 +712,54 @@ async function resolveTransactionId(
 		);
 	}
 	return id;
+}
+
+/**
+ * How long a `pending` transaction can still be completed. A mobile-money
+ * prompt or a 3DS page has long timed out by then; one left `pending` after
+ * that is abandoned, and a late success is still held as a duplicate.
+ */
+const PENDING_STILL_PAYABLE_MS = 15 * 60 * 1000;
+
+/** Whether a pending transaction is young enough to still be paid. */
+function pendingStillPayable(createdAt: string | undefined): boolean {
+	const created = Date.parse(createdAt ?? "");
+	if (Number.isNaN(created)) return false;
+	return Date.now() - created < PENDING_STILL_PAYABLE_MS;
+}
+
+/**
+ * Whether an earlier checkout was paid, from its `tx_ref`. Flutterwave
+ * reports no transaction for a link nobody has paid on. A `pending` one
+ * counts as processing only while it is young (see above), so an abandoned
+ * charge never blocks the shopper for good.
+ */
+async function earlierCheckoutStatus(
+	ctx: PaymentProviderRuntimeContext,
+	client: FlutterwaveCallOptions["client"],
+	reference: string,
+): Promise<CancelCheckoutResult["status"] | "unpaid"> {
+	let data: FlutterwaveVerifyData;
+	try {
+		data = await call<FlutterwaveVerifyData>(ctx, {
+			client,
+			method: "GET",
+			path: `/transactions/verify_by_reference?tx_ref=${encodeURIComponent(reference)}`,
+		});
+	} catch (err) {
+		if (err instanceof FlutterwaveApiError && /no transaction|not found/i.test(err.message)) {
+			return "unpaid";
+		}
+		throw err;
+	}
+	if (data.tx_ref?.trim() !== reference) {
+		throw new Error("Flutterwave verified a different checkout reference");
+	}
+	const status = TRANSACTION_STATUS[data.status?.toLowerCase() ?? ""];
+	if (status === "succeeded") return "paid";
+	if (status === "pending") return pendingStillPayable(data.created_at) ? "processing" : "unpaid";
+	if (status === "failed") return "unpaid";
+	throw new Error(`Unrecognised Flutterwave status: ${data.status ?? "(missing)"}`);
 }
 
 /**
@@ -1331,6 +1382,42 @@ export const flutterwavePaymentProvider: PaymentProvider = {
 				? data.processor_response
 				: `Unrecognised Flutterwave status: ${data.status ?? "(missing)"}`,
 		};
+	},
+
+	/**
+	 * Disables the hosted checkout link (`POST /payments/link/disable`), then
+	 * checks whether the earlier checkout was paid anyway: a mobile-money
+	 * prompt may still be completing. Flutterwave's docs don't say whether
+	 * disabling the link stops a page already open on it; the check covers a
+	 * payment made there. An on-page (Inline) checkout has no link to
+	 * disable, so unless it was paid the provider can't say it was stopped.
+	 */
+	async cancelCheckout(
+		ctx: PaymentProviderRuntimeContext,
+		input: CancelCheckoutInput,
+		credentials: PaymentProviderCredentials,
+	): Promise<CancelCheckoutResult> {
+		const client = toFlutterwaveClient(credentials);
+		if (input.checkoutUrl) {
+			try {
+				await call(ctx, {
+					client,
+					path: "/payments/link/disable",
+					body: { link: input.checkoutUrl },
+				});
+			} catch (err) {
+				// Already disabled: nobody can pay on it.
+				if (!(err instanceof FlutterwaveApiError) || !/currently inactive/i.test(err.message)) {
+					throw err;
+				}
+			}
+		}
+		const status = await earlierCheckoutStatus(ctx, client, input.checkoutReference);
+		if (status !== "unpaid") return { status };
+		if (!input.checkoutUrl) {
+			throw new Error("Flutterwave has no way to stop an on-page checkout that hasn't been paid");
+		}
+		return { status: "cancelled" };
 	},
 
 	async getSubscription(

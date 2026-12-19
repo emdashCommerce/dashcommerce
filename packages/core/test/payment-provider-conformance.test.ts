@@ -13,6 +13,7 @@ import {
 	getPaymentProvider,
 	registerPaymentProvider,
 	resetPaymentProviders,
+	stripePaymentProvider,
 } from "../src/payment-provider";
 import {
 	type PaymentProviderConformanceOptions,
@@ -319,5 +320,94 @@ describe("conformance kit: refund refusals", () => {
 			createProviderForHttpError: () => failing(() => new RefundRefusedError("Bad gateway")),
 		};
 		await expect(run(options, "providerErrors")).rejects.toThrow("may hide a refund");
+	});
+});
+
+describe("conformance kit: cancelCheckout check", () => {
+	const input = {
+		checkoutReference: "cs_test_earlier",
+		checkoutUrl: "https://checkout.stripe.com/c/pay/cs_test_earlier",
+		orderDraftId: "0123456789abcdef0123456789abcdef",
+	};
+	const json = (body: unknown, status = 200) =>
+		new Response(JSON.stringify(body), {
+			status,
+			headers: { "Content-Type": "application/json" },
+		});
+	const cancelCheck = (
+		provider: PaymentProvider,
+		overrides: Partial<PaymentProviderConformanceOptions> = {},
+	) => {
+		const check = paymentProviderConformanceChecks({
+			createProvider: () => provider,
+			credentials: { secretKey: "test", webhookSecret: WEBHOOK_SECRET },
+			paymentReference: "mock_pay_conformance",
+			webhook: { rawBody: WEBHOOK_BODY, secret: WEBHOOK_SECRET, sign: () => "signed" },
+			respond: () => json({ status: "cancelled" }),
+			registry: { register: () => {}, get: () => undefined },
+			cancelCheckout: input,
+			...overrides,
+		}).find((c) => c.id === "cancelCheckout");
+		if (!check) throw new Error("cancelCheckout check missing");
+		return check.run();
+	};
+
+	/** Stops a checkout through one provider call, as a real adapter would. */
+	function withCancel(overrides: Partial<PaymentProvider> = {}): PaymentProvider {
+		return {
+			...createMockPaymentProvider({ id: "conformance-cancel" }),
+			async cancelCheckout(ctx) {
+				const res = await ctx.http?.fetch("https://provider.example/cancel", { method: "POST" });
+				if (!res?.ok) throw new Error(`provider answered ${res?.status}`);
+				return { status: "cancelled" };
+			},
+			...overrides,
+		};
+	}
+
+	it("passes Stripe, which expires the Checkout Session", async () => {
+		const calls: string[] = [];
+		await cancelCheck(stripePaymentProvider, {
+			respond: ({ url, method }) => {
+				calls.push(`${method} ${new URL(url).pathname}`);
+				return json({ id: input.checkoutReference, object: "checkout.session", status: "expired" });
+			},
+		});
+		expect(calls).toEqual(["POST /v1/checkout/sessions/cs_test_earlier/expire"]);
+	});
+
+	it("passes a provider that follows the contract", async () => {
+		await cancelCheck(withCancel());
+	});
+
+	it("skips a provider without cancelCheckout", async () => {
+		await cancelCheck(createMockPaymentProvider({ id: "conformance-plain" }), {
+			cancelCheckout: undefined,
+		});
+	});
+
+	it("asks for fixtures when the provider has cancelCheckout", async () => {
+		await expect(cancelCheck(withCancel(), { cancelCheckout: undefined })).rejects.toThrow(
+			/needs `cancelCheckout` fixtures/,
+		);
+	});
+
+	it("fails an unknown status", async () => {
+		const provider = withCancel({
+			async cancelCheckout() {
+				return { status: "gone" } as unknown as { status: "cancelled" };
+			},
+		});
+		await expect(cancelCheck(provider)).rejects.toThrow(/must return \{ status/);
+	});
+
+	it("fails a provider that reports cancelled despite a provider error", async () => {
+		const provider = withCancel({
+			async cancelCheckout(ctx) {
+				await ctx.http?.fetch("https://provider.example/cancel", { method: "POST" });
+				return { status: "cancelled" };
+			},
+		});
+		await expect(cancelCheck(provider)).rejects.toThrow(/despite a provider HTTP error/);
 	});
 });

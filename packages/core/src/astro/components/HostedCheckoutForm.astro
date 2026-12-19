@@ -93,6 +93,7 @@ const hcText = {
   saveDetailsFailedTpl: t("checkout.saveDetailsFailed", text),
   startFailed: t("checkout.startFailed", text),
   couldNotStart: t("checkout.couldNotStart", text),
+  earlierPaymentProcessing: t("checkout.earlierPaymentProcessing", text),
   paymentNotCompleted: t("checkout.paymentNotCompleted", text),
   redirecting: t("checkout.redirecting", text, { provider: providerLabel }),
   openingPayment: t("checkout.openingPayment", text),
@@ -1064,7 +1065,12 @@ const hcText = {
         body: JSON.stringify(selectedProvider && !freeOrder ? { providerId: selectedProvider.value } : {}),
       });
       if (!res.ok) {
-        throw new Error(await errorMessage(res, TXT.startFailed ?? "Payment couldn't start. Please try again in a moment."));
+        const failed = (await res.json().catch(() => ({}))) as { error?: unknown; code?: string };
+        throw new Error(
+          failed.code === "earlier_payment_processing"
+            ? TXT.earlierPaymentProcessing ?? "Your earlier payment is still going through. Check your email for a receipt before paying again."
+            : extractErrorMessage(failed, TXT.startFailed ?? "Payment couldn't start. Please try again in a moment."),
+        );
       }
       const body = (await res.json()) as {
         kind?: "redirect" | "on_page";

@@ -14,6 +14,8 @@ import {
 	type CreateCheckoutSessionInput,
 	type StripeCheckoutSession,
 	createCheckoutSession,
+	expireCheckoutSession,
+	retrieveCheckoutSession,
 } from "../stripe/checkout-sessions";
 import { StripeApiError, type StripeClientOptions } from "../stripe/client";
 import { listAccountCountries } from "../stripe/connect";
@@ -27,6 +29,8 @@ import { verifyStripeSignature } from "../stripe/webhook-verify";
 import { addressFromProviderSession, withBillingShippingFallback } from "./addresses";
 import { RefundRefusedError } from "./errors";
 import type {
+	CancelCheckoutInput,
+	CancelCheckoutResult,
 	CreateRefundInput,
 	InitCheckoutInput,
 	InitCheckoutResult,
@@ -308,6 +312,18 @@ function parseStripeEvent(rawBody: string): {
 	}
 }
 
+/**
+ * Where a Checkout Session that Stripe wouldn't expire stands. A complete
+ * session whose payment hasn't arrived (a bank debit, say) is processing.
+ */
+function sessionOutcome(session: StripeCheckoutSession): CancelCheckoutResult["status"] {
+	if (session.status === "expired") return "cancelled";
+	if (session.status === "complete") {
+		return session.payment_status === "unpaid" ? "processing" : "paid";
+	}
+	throw new Error(`Stripe could not expire the checkout (status ${session.status ?? "unknown"})`);
+}
+
 export const stripePaymentProvider: PaymentProvider = {
 	id: "stripe",
 	label: "Stripe",
@@ -521,6 +537,25 @@ export const stripePaymentProvider: PaymentProvider = {
 
 	formatAmount(amount: number, currency: string): string {
 		return format(money(currency, amount));
+	},
+
+	/** Expires the Checkout Session; `checkoutReference` is the session id. */
+	async cancelCheckout(
+		ctx: PaymentProviderRuntimeContext,
+		input: CancelCheckoutInput,
+		credentials: PaymentProviderCredentials,
+	): Promise<CancelCheckoutResult> {
+		const pluginCtx = asPluginContext(ctx);
+		const client = toStripeClient(credentials);
+		try {
+			await expireCheckoutSession(pluginCtx, input.checkoutReference, client);
+			return { status: "cancelled" };
+		} catch (err) {
+			// Stripe answers 400 for a session that is no longer open.
+			if (!(err instanceof StripeApiError) || err.status !== 400) throw err;
+		}
+		const session = await retrieveCheckoutSession(pluginCtx, input.checkoutReference, client);
+		return { status: sessionOutcome(session) };
 	},
 
 	async getPaymentStatus(
