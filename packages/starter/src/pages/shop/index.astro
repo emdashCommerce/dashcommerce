@@ -5,6 +5,8 @@ import Shop from "../../layouts/Shop.astro";
 import ProductArt from "../../components/ProductArt.astro";
 import { formatPrice, type PriceMap } from "../../lib/price";
 import { loadStorefrontTextOverrides, shopperCurrency, t } from "@dashcommerce/core/astro";
+import { LiveSoldOut, stockCardId } from "@dashcommerce/core/astro";
+import { SANDBOXED } from "../../lib/edition";
 
 export const prerender = false;
 
@@ -54,6 +56,9 @@ const productCards = products.map((p) => {
     label:   typeLabels[(p.data.type as string) ?? ""] ?? (p.data.type as string) ?? "product",
   };
 });
+// Content ids of tracked cards, for live "Sold out" (see LiveSoldOut).
+// The sandboxed edition has no /stock route, so nothing opts in there.
+const stockIds = products.map((p) => (SANDBOXED ? undefined : stockCardId(p)));
 
 const availableTypes = Array.from(new Set(allProducts.map((p) => p.data.type as string))).filter(Boolean);
 const tabs = ["all", ...availableTypes];
@@ -114,12 +119,12 @@ const shopHeroNl = shopHeroTitle.indexOf("\n");
       </div>
     ) : (
       <ul class="product-grid" role="list">
-        {productCards.map((c) => (
+        {productCards.map((c, i) => (
           <li>
-            <a href={c.href} class="pcard" aria-label={`${c.title}${c.price ? ` — ${c.price}` : ""}`}>
+            <a href={c.href} class="pcard" aria-label={`${c.title}${c.price ? ` — ${c.price}` : ""}`} data-dc-stock-id={stockIds[i]}>
               <div class="pcard-img" style={`background: ${c.grad};`}>
                 {c.image ? <Image image={c.image} alt={c.title} /> : <ProductArt type={c.type} title={c.title} />}
-                {c.isOut  && <span class="pcard-badge pcard-badge-out">{t("product.soldOut", text)}</span>}
+                {(c.isOut || stockIds[i]) && <span class="pcard-badge pcard-badge-out" data-dc-sold-out-badge hidden={!c.isOut}>{t("product.soldOut", text)}</span>}
                 {c.isFeat && <span class="pcard-badge pcard-badge-feat">{t("product.featured", text)}</span>}
                 <div class="pcard-view">{t("product.viewShort", text)}</div>
               </div>
@@ -137,6 +142,7 @@ const shopHeroNl = shopHeroTitle.indexOf("\n");
     )}
   </div>
 
+  {stockIds.some(Boolean) && <LiveSoldOut />}
 </Shop>
 
 <style>
@@ -257,6 +263,7 @@ const shopHeroNl = shopHeroTitle.indexOf("\n");
   }
   .pcard-badge-out  { background: var(--ember);  color: #fff; }
   .pcard-badge-feat { background: var(--gold); color: #0b0b0b; }
+  .pcard-badge-out:not([hidden]) + .pcard-badge-feat { display: none; }
 
   .pcard-body {
     padding: 1rem 1.125rem 1.25rem;

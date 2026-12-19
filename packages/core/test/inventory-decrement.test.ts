@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { type LiveStockItem, liveStockLines } from "../src/admin/panels/LiveStockPanel";
 import {
 	decrementForOrderItem,
 	OversoldError,
@@ -496,6 +497,48 @@ describe("GET /stock", () => {
 		expect(body.items[0]?.productId).toBe("p1");
 		expect(body.items[0]?.tracked).toBe(true);
 		expect(body.items[0]?.onHand).toBe(24);
+	});
+
+	async function stockItem(ctx: import("emdash").PluginContext) {
+		const { stockRoutes } = await import("../src/routes/stock");
+		const request = new Request("http://test/stock?ids=p1");
+		const res = (await stockRoutes.stock.handler(
+			{ ...ctx, request } as unknown as import("emdash").RouteContext,
+			ctx,
+		)) as Response;
+		const body = (await res.json()) as { items: LiveStockItem[] };
+		return body.items[0] as LiveStockItem & { untrackedVariants?: number };
+	}
+
+	it("counts active variants that don't track stock, and still leaves them out of variants", async () => {
+		// A card treats a product as sold out only when every active variant
+		// is at 0, so it needs to know an untracked one exists.
+		const { ctx } = makeCtx({
+			product: baseProduct({ stockQuantity: 5 }),
+			variantStock: null,
+		});
+		const item = await stockItem(ctx);
+		expect(item.variants).toBeUndefined();
+		expect(item.untrackedVariants).toBe(1);
+		// The admin Live stock panel reads it as before.
+		expect(liveStockLines(item)).toEqual(["5 in stock now"]);
+	});
+
+	it("keeps the admin panel's untracked message when product and variant don't track stock", async () => {
+		const { ctx } = makeCtx({
+			product: baseProduct({ manageStock: false, stockQuantity: null }),
+			variantStock: null,
+		});
+		const item = await stockItem(ctx);
+		expect(item.untrackedVariants).toBe(1);
+		expect(liveStockLines(item)).toEqual(["Stock is not tracked for this product."]);
+	});
+
+	it("leaves untrackedVariants out when every active variant tracks stock", async () => {
+		const { ctx } = makeCtx({ product: baseProduct(), variantStock: 2 });
+		const item = await stockItem(ctx);
+		expect(item.variants).toEqual([expect.objectContaining({ variantId: "v1", onHand: 2 })]);
+		expect("untrackedVariants" in item).toBe(false);
 	});
 });
 

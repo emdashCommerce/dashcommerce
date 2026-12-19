@@ -4,6 +4,8 @@ import Shop from "../../layouts/Shop.astro";
 import ProductArt from "../../components/ProductArt.astro";
 import { formatPrice, type PriceMap } from "../../lib/price";
 import { loadStorefrontTextOverrides, shopperCurrency, t } from "@dashcommerce/core/astro";
+import { LiveSoldOut, stockCardId } from "@dashcommerce/core/astro";
+import { SANDBOXED } from "../../lib/edition";
 
 export const prerender = false;
 
@@ -30,6 +32,9 @@ const bg =
   "radial-gradient(ellipse at 50% 50%, #1a1a1a 0%, #0b0b0b 70%)";
 
 const products = await getEntriesByTerm("products", "product_category", slug);
+// Content id a tracked card opts in with, for live "Sold out" (see LiveSoldOut).
+// The sandboxed edition has no /stock route, so nothing opts in there.
+const cardStockId = (p: (typeof products)[number]) => (SANDBOXED ? undefined : stockCardId(p));
 
 const currency = await shopperCurrency(Astro.cookies, Astro.request);
 const fmt = (priceMap?: PriceMap) => formatPrice(priceMap, currency);
@@ -113,11 +118,12 @@ const otherCategories = allTerms
           const href  = `/shop/${p.data.slug ?? p.id}`;
           const isOut = p.data.stock_status === "outofstock";
           const isFeat = Boolean(p.data.featured);
+          const stockId = cardStockId(p);
           return (
             <li>
-              <a href={href} class="cat-card" aria-label={`${p.data.title}${price ? ` — ${price}` : ""}`}>
+              <a href={href} class="cat-card" aria-label={`${p.data.title}${price ? ` — ${price}` : ""}`} data-dc-stock-id={stockId}>
                 <div class="cat-card-img" style={`background: ${grad};`}>
-                  {isOut  && <span class="cat-badge cat-badge-out">{t("product.soldOut", text)}</span>}
+                  {(isOut || stockId) && <span class="cat-badge cat-badge-out" data-dc-sold-out-badge hidden={!isOut}>{t("product.soldOut", text)}</span>}
                   {isFeat && <span class="cat-badge cat-badge-feat">{t("product.featured", text)}</span>}
                   <div class="cat-card-view">{t("product.viewShort", text)}</div>
                   <ProductArt type={type} title={String(p.data.title ?? "")} />
@@ -136,6 +142,7 @@ const otherCategories = allTerms
     )}
   </div>
 
+  {products.some((p) => cardStockId(p)) && <LiveSoldOut />}
 </Shop>
 
 <style>
@@ -257,6 +264,7 @@ const otherCategories = allTerms
   }
   .cat-badge-out  { background: var(--ember); color: #fff; }
   .cat-badge-feat { background: var(--gold); color: #0b0b0b; }
+  .cat-badge-out:not([hidden]) + .cat-badge-feat { display: none; }
   .cat-card-body {
     padding: 1rem 1.125rem 1.25rem;
     display: flex; flex-direction: column; gap: .35rem; flex: 1;
