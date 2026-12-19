@@ -1062,6 +1062,7 @@ export const cartRoutes = {
 					id: chosen.methodId,
 					label: chosen.label,
 					amount: chosen.amount,
+					...(chosen.pickup ? { pickup: chosen.pickup } : {}),
 				},
 			};
 			// Drops the method again when the platform ships none of the lines.

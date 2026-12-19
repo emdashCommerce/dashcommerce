@@ -390,6 +390,11 @@ export const STOREFRONT_TEXT_GROUPS: readonly StorefrontTextGroup[] = [
 			{ key: "checkout.postal", label: "Postal code", default: "Postal code" },
 			{ key: "checkout.optional", label: "Optional suffix", default: "(optional)" },
 			{ key: "checkout.region", label: "State or region", default: "State or region" },
+			{ key: "checkout.pickup", label: "Pickup heading", default: "Pickup" },
+			{ key: "checkout.pickupTitle", label: "Pickup details heading", default: "Pickup details" },
+			{ key: "checkout.pickupFrom", label: "Pickup: collect from", default: "Collect from" },
+			{ key: "checkout.pickupHours", label: "Pickup: opening hours", default: "Opening hours" },
+			{ key: "checkout.pickupDirections", label: "Pickup: directions", default: "Directions" },
 			{
 				key: "checkout.regionChoose",
 				label: "Choose a region",
@@ -446,6 +451,11 @@ export const STOREFRONT_TEXT_GROUPS: readonly StorefrontTextGroup[] = [
 			},
 			{ key: "checkout.addressKindBilling", label: "Billing address phrase", default: "billing address, " },
 			{ key: "checkout.addressKindFull", label: "Full address phrase", default: "full address, " },
+			{
+				key: "checkout.payHintStripePickup",
+				label: "Pay hint (Stripe hosted, pickup)",
+				default: "You'll be redirected to Stripe to enter your email and card details. We never see your card.",
+			},
 			{
 				key: "checkout.trialNote",
 				label: "Free trial note",
@@ -571,6 +581,11 @@ export const STOREFRONT_TEXT_GROUPS: readonly StorefrontTextGroup[] = [
 				default: "A receipt has been sent to {email}.",
 			},
 			{ key: "order.thankYouTitle", label: "Thank-you page title", default: "Thank you" },
+			{
+				key: "order.pickupBring",
+				label: "Pickup reminder",
+				default: "Bring your order number when you collect.",
+			},
 			{
 				key: "order.trialRunsUntil",
 				label: "Free trial running",
@@ -746,6 +761,22 @@ export const STOREFRONT_TEXT_GROUPS: readonly StorefrontTextGroup[] = [
 				description: "The formatted email. Plain text, not HTML: {total} is shown in bold.",
 				default: "Thanks for your order. Your payment of {total} has been received — we'll email again when it ships.",
 			},
+			{
+				key: "email.receipt.thanksPickupText",
+				label: "Receipt thanks, pickup (text)",
+				default: "Thanks for your order. Payment received — bring your order number when you collect.",
+			},
+			{
+				key: "email.receipt.thanksPickupHtml",
+				label: "Receipt thanks, pickup",
+				description: "The formatted email. Plain text, not HTML: {total} is shown in bold.",
+				default:
+					"Thanks for your order. Your payment of {total} has been received — bring your order number when you collect.",
+			},
+			{ key: "email.receipt.pickup", label: "Pickup heading", default: "Pickup" },
+			{ key: "email.receipt.pickupFrom", label: "Pickup: collect from", default: "Collect from" },
+			{ key: "email.receipt.pickupHours", label: "Pickup: opening hours", default: "Opening hours" },
+			{ key: "email.receipt.pickupDirections", label: "Pickup: directions", default: "Directions" },
 			{ key: "email.receipt.items", label: "Items heading", default: "Items" },
 			{ key: "email.receipt.summary", label: "Summary heading", default: "Summary" },
 			{ key: "email.receipt.viewOrder", label: "View order", default: "View order" },

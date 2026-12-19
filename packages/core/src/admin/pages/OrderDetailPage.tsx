@@ -273,11 +273,17 @@ function OrderHeader({
 						<MoneyDisplay value={order.refundedTotal} />
 					</span>
 				</div>
-				{shipTo && (
+				{order.pickup ? (
+					<div style={{ fontSize: 13, color: T.text, whiteSpace: "pre-line" }}>
+						<strong>Pickup{order.shippingMethodLabel ? ` · ${order.shippingMethodLabel}` : ""}:</strong>{" "}
+						{order.pickup.location ?? "No location set on the pickup method"}
+						{order.pickup.hours && <div>Hours: {order.pickup.hours}</div>}
+					</div>
+				) : shipTo ? (
 					<div style={{ fontSize: 13, color: T.text }}>
 						<strong>Ship to:</strong> {shipTo}
 					</div>
-				)}
+				) : null}
 				{targets.length > 0 && (
 					<div style={{ ...rowStyle, marginTop: 4 }}>
 						<span style={{ fontSize: 13, color: T.text }}>Move to:</span>
