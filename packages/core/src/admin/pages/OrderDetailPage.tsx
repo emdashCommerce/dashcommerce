@@ -8,6 +8,7 @@
  */
 
 import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
+import { regionName } from "../../data/regions";
 import { format as formatMoney, minorUnitsFactor } from "../../money";
 import {
 	Alert,
@@ -721,14 +722,19 @@ export function soldByLabel(order: Pick<Order, "soldByName">): string {
 
 /**
  * The "Ship to" line, or null when the order has no street or town (a
- * counter sale stores only the shop's country).
+ * counter sale stores only the shop's country). The region is named
+ * ("Nairobi City", not "30"); one the tables don't know shows as stored.
  */
 export function shipToLine(
-	address: Pick<Order["shippingAddress"], "line1" | "city" | "country"> | undefined,
+	address: Pick<Order["shippingAddress"], "line1" | "city" | "region" | "country"> | undefined,
 ): string | null {
 	if (!address) return null;
 	const line1 = address.line1?.trim() ?? "";
 	const city = address.city?.trim() ?? "";
 	if (!line1 && !city) return null;
-	return [line1, city, address.country].filter((part) => part && part.trim() !== "").join(", ");
+	const code = address.region?.trim() ?? "";
+	const region = code ? regionName(address.country, code) : "";
+	return [line1, city, region, address.country]
+		.filter((part) => part && part.trim() !== "")
+		.join(", ");
 }

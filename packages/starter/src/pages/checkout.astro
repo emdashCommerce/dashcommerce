@@ -133,7 +133,14 @@ const text = await loadStorefrontTextOverrides();
             <input required type="email" id="email" autocomplete="email" placeholder={t("checkout.emailPlaceholder", text)} />
           </label>
 
-          <fieldset class="co-fieldset">
+          <fieldset
+            class="co-fieldset"
+            id="shipping-fieldset"
+            data-region-choose={t("checkout.regionChoose", text)}
+            data-region-elsewhere={t("checkout.regionElsewhere", text)}
+            data-area-choose={t("checkout.areaChoose", text)}
+            data-area-elsewhere={t("checkout.areaElsewhere", text)}
+          >
             <legend class="co-legend">{t("checkout.shippingAddress", text)}</legend>
 
             <div class="co-row-2">
@@ -155,7 +162,7 @@ const text = await loadStorefrontTextOverrides();
                 <span>{t("checkout.cityShort", text)}</span>
                 <input required id="city" autocomplete="shipping address-level2" />
               </label>
-              <label class="co-label">
+              <label class="co-label" id="region-text-field">
                 <span>{t("checkout.stateRegion", text)}</span>
                 <input required id="region" placeholder={t("checkout.regionPlaceholder", text)} autocomplete="shipping address-level1" />
               </label>
@@ -171,6 +178,14 @@ const text = await loadStorefrontTextOverrides();
                   <option value={c.code} selected={c.code === selectedCountry}>{c.name}</option>
                 ))}
               </select>
+            </label>
+            <label class="co-label" id="region-field" hidden>
+              <span id="region-label">{t("checkout.region", text)}</span>
+              <select id="regionSelect" autocomplete="shipping address-level1"></select>
+            </label>
+            <label class="co-label" id="area-field" hidden>
+              <span>{t("checkout.area", text)}</span>
+              <select id="area"></select>
             </label>
           </fieldset>
 
@@ -362,6 +377,7 @@ const text = await loadStorefrontTextOverrides();
   .co-label input,
   .co-label select { inline-size: 100%; min-inline-size: 0; box-sizing: border-box; }
   .co-label select { min-block-size: 2.6rem; }
+  .co-label[hidden] { display: none; }
   .co-label input::placeholder { color: var(--text-subtle); }
   .co-label input:focus,
   .co-label select:focus {
@@ -421,6 +437,8 @@ const text = await loadStorefrontTextOverrides();
 </style>
 
 <script>
+  import { type LocationPicker, mountLocationPicker } from "@dashcommerce/core/astro/location-picker";
+
   // Bail early when the page is rendered in hosted mode — the DOM
   // this script drives (contact form, payment step) only exists on
   // the embedded-Elements path. HostedCheckoutForm.astro has its own
@@ -452,6 +470,11 @@ const text = await loadStorefrontTextOverrides();
     billing?: Record<string, string>;
     sameAsShipping?: boolean;
   };
+  /** The county and area lists; set up below, once the form is found. */
+  let picker: LocationPicker | null = null;
+  /** A saved region and area, selected once their lists load. */
+  let savedRegion: string | undefined;
+  let savedCity: string | undefined;
   const setVal = (id: string, val: string | undefined) => {
     if (!val) return;
     const el = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null;
@@ -467,6 +490,7 @@ const text = await loadStorefrontTextOverrides();
       setVal("line1",      s.line1);      setVal("city",       s.city);
       setVal("region",     s.region);     setVal("postalCode", s.postalCode);
       setVal("country",    s.country);
+      savedRegion = s.region; savedCity = s.city;
       if (pf.sameAsShipping === false && sameAsShipping) {
         sameAsShipping.checked = false;
         const b = pf.billing ?? {};
@@ -498,6 +522,7 @@ const text = await loadStorefrontTextOverrides();
       setVal("line1", a.line1);         setVal("city", a.city);
       setVal("region", a.region);       setVal("postalCode", a.postalCode);
       setVal("country", a.country);
+      picker?.prefill(a.region, a.city);
     })
     .catch(() => { /* not signed in, or accounts off */ });
 
@@ -520,6 +545,79 @@ const text = await loadStorefrontTextOverrides();
   sameAsShipping?.addEventListener("change", syncBillingVisibility);
   syncBillingVisibility();
 
+  // ---- Where it ships ------------------------------------------------------
+  //
+  // The county and area lists hosted checkout offers (Nairobi City,
+  // Westlands), where shipping zones name them. Each choice re-quotes
+  // shipping, so the order summary lists the options for that place before
+  // the shopper continues.
+  const API = "/_emdash/api/plugins/dashcommerce";
+  const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T | null;
+  const shippingFieldset = byId<HTMLFieldSetElement>("shipping-fieldset");
+  const countrySelect = byId<HTMLSelectElement>("country");
+  const regionField = byId<HTMLElement>("region-field");
+  const regionSelect = byId<HTMLSelectElement>("regionSelect");
+  const areaField = byId<HTMLElement>("area-field");
+  const areaSelect = byId<HTMLSelectElement>("area");
+  if (form && shippingFieldset && countrySelect && regionField && regionSelect && areaField && areaSelect) {
+    /** The last location quoted: the same one again would only clear the chosen option. */
+    let lastQuoted = "";
+    const quoteShipping = async () => {
+      if (!picker?.complete()) return;
+      const body = JSON.stringify({
+        country: picker.country(),
+        region: picker.region(),
+        postalCode: byId<HTMLInputElement>("postalCode")?.value.trim() ?? "",
+        // Only while the area list shows; otherwise the cart keeps its town.
+        ...(areaField.hidden ? {} : { area: picker.area() }),
+      });
+      if (body === lastQuoted) return;
+      lastQuoted = body;
+      try {
+        const res = await fetch(`${API}/cart/shipping-location`, {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body,
+        });
+        if (!res.ok) {
+          lastQuoted = "";
+          return;
+        }
+        window.dispatchEvent(new CustomEvent("dashcommerce:cart-updated", { detail: { silent: true } }));
+      } catch {
+        lastQuoted = "";
+        /* offline: the summary keeps its options, and payment re-quotes */
+      }
+    };
+    const labels = shippingFieldset.dataset;
+    picker = mountLocationPicker(
+      API,
+      {
+        country: countrySelect,
+        regionField,
+        regionLabel: byId("region-label"),
+        region: regionSelect,
+        regionTextField: byId("region-text-field"),
+        regionText: byId<HTMLInputElement>("region"),
+        areaField,
+        area: areaSelect,
+        city: byId<HTMLInputElement>("city"),
+      },
+      {
+        labels: {
+          regionChoose: labels.regionChoose,
+          regionElsewhere: labels.regionElsewhere,
+          areaChoose: labels.areaChoose,
+          areaElsewhere: labels.areaElsewhere,
+        },
+        onChange: quoteShipping,
+      },
+    );
+    picker.prefill(savedRegion, savedCity);
+    byId<HTMLInputElement>("postalCode")?.addEventListener("change", quoteShipping);
+  }
+
   if (form && paymentSec && contactSec && submitBtn) {
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -534,7 +632,7 @@ const text = await loadStorefrontTextOverrides();
       const shippingAddress = {
         firstName: v("firstName"), lastName: v("lastName"),
         line1: v("line1"), city: v("city"),
-        region: v("region"), postalCode: v("postalCode"),
+        region: picker ? picker.region() : v("region"), postalCode: v("postalCode"),
         country: v("country").toUpperCase(),
       };
       const useSame = !sameAsShipping || sameAsShipping.checked;
@@ -552,7 +650,13 @@ const text = await loadStorefrontTextOverrides();
           method: "POST",
           credentials: "include",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email: v("email"), billingAddress, shippingAddress }),
+          body: JSON.stringify({
+            email: v("email"),
+            billingAddress,
+            shippingAddress,
+            // The chosen area is the shipping town, so the rate quoted for it holds.
+            ...(picker?.area() ? { area: picker.area() } : {}),
+          }),
         });
         if (!res.ok) {
           const body = await res.json().catch(() => ({}));
