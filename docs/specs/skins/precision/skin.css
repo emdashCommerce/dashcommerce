@@ -1,8 +1,73 @@
 /*
- * Dark precision: DashCommerce reference skin (token contract v1).
+ * precision: DashCommerce storefront skin v2 (token contract v1).
  * Ported from the DashCommerce demo store's live template layer: every
  * html[data-template] selector became html[data-skin="precision"]. See ../README.md.
  */
+html[data-skin="precision"] {
+	color-scheme: dark;
+	--bg: #0a0a0b;
+	--bg-2: #0e0e10;
+	--bg-3: color-mix(in srgb, var(--surface) 46%, var(--surface-2));
+	--surface: #111113;
+	--surface-2: #19191c;
+	--text: #ededf0;
+	--text-mid: color-mix(in srgb, var(--text) 52%, var(--text-muted));
+	--text-muted: #a1a1aa;
+	--text-subtle: color-mix(in srgb, var(--text-muted) 86%, var(--bg));
+	--accent: #c6f36d;
+	--accent-on: var(--bg);
+	--gold: var(--accent);
+	--gold-light: #d7ff8f;
+	--gold-dim: color-mix(in srgb, var(--accent) 12%, transparent);
+	--ember: #ff6b5e;
+	--ember-bg: color-mix(in srgb, var(--ember) 12%, transparent);
+	--success: #6be39b;
+	--success-bg: color-mix(in srgb, var(--success) 12%, transparent);
+	--border: #232327;
+	--border-mid: #2e2e33;
+	--border-strong: color-mix(in srgb, var(--text-muted) 39%, var(--bg));
+	--hero-bg: var(--bg);
+	--button-bg: var(--accent);
+	--button-text: var(--accent-on);
+	--focus: var(--accent);
+	--placeholder: color-mix(in srgb, var(--text-muted) 96%, var(--bg));
+	--accent-line: color-mix(in srgb, var(--accent) 37%, var(--bg));
+	--accent-line-dim: color-mix(in srgb, var(--accent) 29%, var(--bg));
+	--header-bg: color-mix(in srgb, var(--bg) 78%, transparent);
+	--header-bg-scrolled: color-mix(in srgb, var(--bg) 94%, transparent);
+	--overlay: color-mix(in srgb, var(--bg) 80%, transparent);
+	--ink: #000000;
+	--shadow-mega: color-mix(in srgb, var(--ink) 70%, transparent);
+	--shadow-drawer: color-mix(in srgb, var(--ink) 60%, transparent);
+	--stage: var(--bg-3);
+	--tile: var(--bg-3);
+	--tile-ink: var(--text);
+	--art-ink: color-mix(in srgb, var(--text) 73%, var(--text-muted));
+	--art-shine: var(--bg);
+	--art-shadow: color-mix(in srgb, var(--ink) 55%, transparent);
+	--band-bg: var(--bg-2);
+	--band-ink: var(--text);
+	--band-mute: var(--text-muted);
+	--band-accent: var(--accent);
+	--grad-from: color-mix(in srgb, var(--surface-2) 99%, var(--bg));
+	--grad-to: color-mix(in srgb, var(--text) 6%, var(--surface-2));
+	--grad-amber: linear-gradient(135deg, var(--grad-from), var(--grad-to));
+	--grad-blue: linear-gradient(135deg, var(--grad-from), var(--grad-to));
+	--grad-green: linear-gradient(135deg, var(--grad-from), var(--grad-to));
+	--grad-purple: linear-gradient(135deg, var(--grad-from), var(--grad-to));
+	--font-display: "Inter Tight", "Inter", "Helvetica Neue", Arial, sans-serif;
+	--font-serif: var(--font-display);
+	--font-sans: "Inter", "Helvetica Neue", Arial, sans-serif;
+	--font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+	--radius: 8px;
+	--radius-lg: 12px;
+	--radius-xl: 14px;
+	--wide: 84rem;
+	--narrow: 48rem;
+	--dur: 0.22s;
+	--ease: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
 html[data-skin="precision"] .tpl-art {
 	position: absolute;
 	inset: 0;
@@ -33,24 +98,24 @@ html[data-skin="precision"] .tpl-art-line {
 	stroke-linecap: round;
 }
 html[data-skin="precision"] .tpl-art-shine {
-	stroke: var(--art-shine, #fff);
+	stroke: var(--art-shine);
 	stroke-opacity: 0.45;
 	stroke-width: 5;
 	stroke-linecap: round;
 	fill: none;
 }
 html[data-skin="precision"] .tpl-art-edge {
-	stroke: var(--art-shine, #fff);
+	stroke: var(--art-shine);
 	stroke-opacity: 0.5;
 	stroke-width: 3.5;
 	stroke-linecap: round;
 }
 html[data-skin="precision"] .tpl-art-dot {
-	fill: var(--art-shine, #fff);
+	fill: var(--art-shine);
 	fill-opacity: 0.55;
 }
 html[data-skin="precision"] .tpl-art-shadow {
-	fill: var(--art-shadow, rgba(0, 0, 0, 0.12));
+	fill: var(--art-shadow);
 }
 html[data-skin="precision"]
 	:is(
@@ -175,7 +240,6 @@ html[data-skin="precision"] .hero-slide {
 	position: relative;
 	inset: auto;
 	grid-area: 1 / 1;
-	background: var(--hero-bg) !important;
 	padding: clamp(2.5rem, 6vw, 5rem) 0 clamp(4rem, 7vw, 6rem);
 }
 /* The slide's background media and overlay are the merchant's: never hidden. Only decorations go. */
@@ -237,8 +301,29 @@ html[data-skin="precision"] .hero-product-type {
 html[data-skin="precision"] .hero-controls {
 	bottom: 1.5rem;
 }
+/* Templates with text-panel hooks (data-hero-width) give .hero-copy a definite width for its size container; fit-content would collapse it (templates-and-skins.md 5.1.1). */
+html[data-skin="precision"] .hero-copy:not([data-hero-width]) {
+	width: auto;
+	max-width: min(100%, 46rem);
+	min-width: 0;
+}
+html[data-skin="precision"] :is(.hero-layout-full:has(.hero-bg-media), .hero-bg-custom) .hero-copy:not([data-hero-width]) {
+	width: fit-content;
+}
 html[data-skin="precision"] .hero-headline {
 	white-space: pre-line;
+	overflow-wrap: break-word;
+	word-break: normal;
+	max-width: 100%;
+	min-width: 0;
+	text-wrap: balance;
+}
+html[data-skin="precision"] .hero-sub {
+	max-width: min(42ch, 100%);
+	overflow-wrap: break-word;
+}
+html[data-skin="precision"] .hero-cta-row {
+	max-width: 100%;
 }
 /* Full width (the slide's Layout field): the merchant's image or video fills the slide and the
    copy sits on a card in this skin's style, so it reads over any photo. */
@@ -253,13 +338,12 @@ html[data-skin="precision"] .hero-layout-full:has(.hero-bg-media) {
 html[data-skin="precision"] .hero-layout-full:has(.hero-bg-media) .hero-slide-inner {
 	width: 100%;
 }
-html[data-skin="precision"] .hero-layout-full:has(.hero-bg-media) .hero-copy {
-	max-width: 34rem;
-	background: color-mix(in srgb, var(--bg) 80%, transparent);
+html[data-skin="precision"] :is(.hero-layout-full:has(.hero-bg-media), .hero-bg-custom) .hero-copy:not([data-hero-panel="none"]) {
+	background: color-mix(in srgb, var(--bg) 88%, transparent);
 	color: var(--text);
 	border: 1px solid var(--border-mid);
 	border-radius: var(--radius-lg);
-	padding: clamp(1.5rem, 3vw, 2.25rem);
+	padding: clamp(1.2rem, 2.4vw, 2.25rem);
 	-webkit-backdrop-filter: blur(14px);
 	backdrop-filter: blur(14px);
 }
@@ -534,53 +618,7 @@ html[data-skin="precision"]
 	:is(.product-badge-feat, .product-badge-out, .pcard-badge, .cat-badge, .tag-badge, .blog-pill) {
 	z-index: 2;
 }
-html[data-skin="precision"] {
-	color-scheme: dark;
-	--bg: #0a0a0b;
-	--bg-2: #0e0e10;
-	--bg-3: #151518;
-	--surface: #111113;
-	--surface-2: #19191c;
-	--text: #ededf0;
-	--text-mid: #c9c9d0;
-	--text-muted: #a1a1aa;
-	--text-subtle: #8c8c96;
-	--gold: #c6f36d;
-	--gold-light: #d7ff8f;
-	--gold-dim: rgba(198, 243, 109, 0.12);
-	--ember: #ff6b5e;
-	--success: #6be39b;
-	--border: #232327;
-	--border-mid: #2e2e33;
-	--border-strong: #45454c;
-	--accent: #c6f36d;
-	--accent-on: #0a0a0b;
-	--button-bg: #c6f36d;
-	--button-text: #0a0a0b;
-	--focus: #c6f36d;
-	--hero-bg: #0a0a0b;
-	--font-display: "Inter Tight", "Inter", "Helvetica Neue", Arial, sans-serif;
-	--font-serif: var(--font-display);
-	--font-sans: "Inter", "Helvetica Neue", Arial, sans-serif;
-	--font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
-	--radius: 8px;
-	--radius-lg: 12px;
-	--radius-xl: 14px;
-	--stage: #151518;
-	--tile: #151518;
-	--tile-ink: #ededf0;
-	--art-ink: #d9d9df;
-	--art-shine: #0a0a0b;
-	--art-shadow: rgba(0, 0, 0, 0.55);
-	--band-bg: #0e0e10;
-	--band-ink: #ededf0;
-	--band-mute: #a1a1aa;
-	--band-accent: #c6f36d;
-	--grad-amber: linear-gradient(135deg, #1c1c20, #26262c);
-	--grad-blue: linear-gradient(135deg, #1c1c20, #26262c);
-	--grad-green: linear-gradient(135deg, #1c1c20, #26262c);
-	--grad-purple: linear-gradient(135deg, #1c1c20, #26262c);
-}
+
 html[data-skin="precision"],
 html[data-skin="precision"] body {
 	background: var(--bg);
@@ -689,11 +727,11 @@ html[data-skin="precision"] .ann-sep {
 	color: var(--gold);
 }
 html[data-skin="precision"] .site-header {
-	background: #0a0a0bc7;
+	background: var(--header-bg);
 	border-bottom: 1px solid var(--border);
 }
 html[data-skin="precision"] .site-header.scrolled {
-	background: #0a0a0bf0;
+	background: var(--header-bg-scrolled);
 	border-color: var(--border);
 }
 html[data-skin="precision"] .site-logo-text {
@@ -721,9 +759,9 @@ html[data-skin="precision"] .nav-link.is-accent {
 	color: var(--gold);
 }
 html[data-skin="precision"] .mega-menu {
-	background: #0e0e10;
+	background: var(--bg-2);
 	border-color: var(--border-mid);
-	box-shadow: 0 30px 80px #000000b3;
+	box-shadow: 0 30px 80px var(--shadow-mega);
 }
 html[data-skin="precision"] .mega-cat {
 	border: 1px solid var(--border);
@@ -745,11 +783,11 @@ html[data-skin="precision"] .nav-trigger {
 	border-radius: 8px;
 }
 html[data-skin="precision"] .mobile-nav-panel {
-	background: #0a0a0b;
+	background: var(--bg);
 	border-color: var(--border);
 }
 html[data-skin="precision"] .site-header:has(.mobile-nav[open]) {
-	background: #0a0a0b;
+	background: var(--bg);
 }
 html[data-skin="precision"] .mobile-nav-link {
 	font-family: var(--font-display);
@@ -757,16 +795,17 @@ html[data-skin="precision"] .mobile-nav-link {
 	letter-spacing: -0.03em;
 }
 html[data-skin="precision"] .hero-slide {
-	--hero-bg: #0a0a0b;
+	--hero-bg: var(--bg);
 }
 html[data-skin="precision"] .hero-headline {
-	font-size: clamp(2.8rem, 6vw, 5.4rem);
+	font-size: clamp(1.8rem, 1.1rem + 4.4vw, 4.2rem);
+	line-height: 1.08;
 }
 html[data-skin="precision"] .hero-sub {
 	color: var(--text-muted);
 }
 html[data-skin="precision"] .hero-product-card {
-	background: #0e0e10;
+	background: var(--bg-2);
 	border: 1px solid var(--border-mid);
 	border-radius: 14px;
 	box-shadow: none;
@@ -901,15 +940,15 @@ html[data-skin="precision"] :is(.product-card-type, .pcard-type) {
 	letter-spacing: 0;
 }
 html[data-skin="precision"] :is(.product-card-hover, .pcard-view, .cat-card-view, .tag-card-view) {
-	background: #0a0a0bcc;
+	background: var(--overlay);
 	color: var(--text);
 	font-family: var(--font-mono);
 }
 html[data-skin="precision"]
 	:is(.product-badge-feat, .pcard-badge-feat, .cat-badge-feat, .tag-badge-feat) {
-	background: #0a0a0b !important;
+	background: var(--bg) !important;
 	color: var(--gold) !important;
-	border: 1px solid #3c4a22;
+	border: 1px solid var(--accent-line-dim);
 	border-radius: 6px;
 	z-index: 2;
 	font-family: var(--font-mono);
@@ -944,7 +983,7 @@ html[data-skin="precision"] .trust-desc {
 }
 html[data-skin="precision"]
 	:is(.shop-hero, .cat-hero, .tag-hero, .cart-hero, .co-hero, .blog-hero, .article-hero) {
-	background: #0a0a0b !important;
+	background: var(--bg) !important;
 	border-bottom: 1px solid var(--border);
 }
 html[data-skin="precision"] :is(.cat-desc, .tag-desc, .cat-count, .tag-count) {
@@ -965,7 +1004,7 @@ html[data-skin="precision"] :is(.filter-tab, .cat-nav-link, .tag-nav-link, .pdp-
 }
 html[data-skin="precision"] .filter-tab.active {
 	background: transparent;
-	border-color: #4d5e2a;
+	border-color: var(--accent-line);
 	color: var(--gold) !important;
 }
 html[data-skin="precision"] .filter-count {
@@ -979,12 +1018,12 @@ html[data-skin="precision"] :is(.cat-nav-strip, .tag-nav-strip) {
 html[data-skin="precision"] .pdp-main-img {
 	border: 1px solid var(--border);
 	border-radius: 14px;
-	background: #151518 !important;
+	background: var(--bg-3) !important;
 }
 html[data-skin="precision"] .blog-pill {
 	background: var(--gold);
 	color: var(--accent-on);
-	border: 1px solid #3c4a22;
+	border: 1px solid var(--accent-line-dim);
 	border-radius: 6px;
 	font-family: var(--font-mono);
 	text-transform: none;
@@ -1000,7 +1039,7 @@ html[data-skin="precision"] .blog-chip {
 	letter-spacing: 0;
 }
 html[data-skin="precision"] .blog-chip.is-active {
-	border-color: #4d5e2a;
+	border-color: var(--accent-line);
 	color: var(--gold);
 	background: transparent;
 }
@@ -1031,7 +1070,7 @@ html[data-skin="precision"] .dc-product-meta {
 }
 html[data-skin="precision"] .dc-qty-row input[type="number"],
 html[data-skin="precision"] .dc-variant-picker select {
-	background: #0e0e10;
+	background: var(--bg-2);
 	border-color: var(--border-mid);
 	border-radius: 8px;
 }
@@ -1042,9 +1081,9 @@ html[data-skin="precision"] .pdp-chip-hash {
 	color: var(--gold);
 }
 html[data-skin="precision"] .dc-cart-drawer {
-	background: #0a0a0b !important;
+	background: var(--bg) !important;
 	border-left: 1px solid var(--border-mid);
-	box-shadow: -40px 0 120px #0009;
+	box-shadow: -40px 0 120px var(--shadow-drawer);
 }
 html[data-skin="precision"] .dc-cart-drawer h3 {
 	font-family: var(--font-display);
@@ -1080,7 +1119,7 @@ html[data-skin="precision"] .social-link {
 	color: var(--text-muted);
 }
 html[data-skin="precision"] .newsletter-form input {
-	background: #0e0e10;
+	background: var(--bg-2);
 	border-color: var(--border-mid);
 	border-radius: 8px;
 	color: var(--text);
@@ -1094,9 +1133,120 @@ html[data-skin="precision"] .cat-nav-all {
 }
 
 /* Required tokens the demo inherited from the starter; a skin sets every required token itself. */
-html[data-skin="precision"] {
-	--ember-bg: rgba(255, 107, 94, 0.12);
-	--success-bg: rgba(107, 227, 155, 0.12);
-	--wide: 84rem;
-	--narrow: 48rem;
+
+
+/* precision: dark-mode controls, lime focus, spot-lit cards */
+html[data-skin="precision"] :is(input, textarea, select, button) {
+	color-scheme: dark;
+}
+html[data-skin="precision"] ::selection {
+	background: var(--gold);
+	color: var(--accent-on);
+}
+html[data-skin="precision"] :focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 3px;
+}
+html[data-skin="precision"] :is(.btn-primary, .btn-ghost, .btn-secondary, .dc-btn-primary, .dc-qty-row > button, .dc-checkout-button, .dc-external-cta, .newsletter-form button, .dc-cart-trigger) {
+	min-height: 44px;
+}
+html[data-skin="precision"] :is(.icon-btn, .dc-cart-trigger, .nav-trigger) {
+	min-width: 44px;
+	min-height: 44px;
+}
+html[data-skin="precision"] :is(.newsletter-form input, .dc-qty-row input[type="number"], .dc-variant-picker select, .dc-coupon-form input, .dc-coupon-form button) {
+	min-height: 44px;
+}
+html[data-skin="precision"] .marquee-strip {
+	min-height: 44px;
+}
+html[data-skin="precision"] .ann-msg {
+	line-height: 1.45;
+}
+@media (max-width: 480px) {
+	html[data-skin="precision"] :is(.hero-layout-full:has(.hero-bg-media), .hero-bg-custom) .hero-copy:not([data-hero-panel="none"]) {
+		width: 100%;
+		max-width: 100%;
+		padding: 1.15rem 1.05rem;
+	}
+	html[data-skin="precision"] .hero-cta-row :is(.btn-primary, .btn-ghost) {
+		justify-content: center;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	html[data-skin="precision"] :is(.marquee-track, .ann-track) {
+		animation: none !important;
+	}
+}
+
+html[data-skin="precision"] input:-webkit-autofill,
+html[data-skin="precision"] input:-webkit-autofill:hover,
+html[data-skin="precision"] input:-webkit-autofill:focus {
+	-webkit-box-shadow: 0 0 0 1000px var(--bg-2) inset;
+	-webkit-text-fill-color: var(--text);
+	caret-color: var(--text);
+}
+html[data-skin="precision"] :is(.product-card-img, .pcard-img, .cat-card-img, .tag-card-img, .related-img) {
+	aspect-ratio: 4 / 3;
+	background: var(--stage) !important;
+}
+html[data-skin="precision"] :is(.product-card-img, .pcard-img) img,
+html[data-skin="precision"] .product-card-photo {
+	inset: 0.7rem;
+	width: auto;
+	height: auto;
+	border-radius: 8px;
+}
+html[data-skin="precision"] :is(.product-card, .pcard):hover {
+	border-color: var(--accent-line);
+	box-shadow: 0 0 0 1px var(--accent-line);
+}
+html[data-skin="precision"] :is(.product-card-price, .pcard-price) {
+	color: var(--gold);
+	font-size: 0.92rem;
+}
+html[data-skin="precision"] :is(.product-badge-feat, .pcard-badge-feat) {
+	border-color: var(--accent-line);
+}
+html[data-skin="precision"] .marquee-item,
+html[data-skin="precision"] .ann-msg {
+	color: var(--text-mid);
+	font-size: 0.78rem;
+}
+html[data-skin="precision"] .dc-cart-trigger:hover {
+	border-color: var(--gold) !important;
+	color: var(--gold) !important;
+}
+html[data-skin="precision"] .icon-btn {
+	border: 1px solid var(--border-mid);
+	border-radius: 8px;
+	color: var(--text-mid);
+}
+html[data-skin="precision"] .icon-btn:hover {
+	border-color: var(--border-strong);
+	color: var(--text);
+	background: var(--surface);
+}
+html[data-skin="precision"] .nav-link {
+	padding: 0.5rem 0.75rem;
+}
+html[data-skin="precision"] :is(.newsletter-form input, .dc-qty-row input[type="number"], .dc-variant-picker select):focus-visible {
+	border-color: var(--gold);
+}
+html[data-skin="precision"] .newsletter-form input::placeholder {
+	color: var(--placeholder);
+}
+html[data-skin="precision"] .site-header {
+	background: var(--header-bg);
+}
+html[data-skin="precision"] .btn-primary:hover {
+	background: var(--gold-light);
+	color: var(--accent-on);
+}
+html[data-skin="precision"] .footer-col a:hover {
+	color: var(--gold);
+}
+
+html[data-skin="precision"] .hero-slide:not(.hero-bg-custom) {
+	background: var(--hero-bg) !important;
 }

@@ -34,7 +34,7 @@ export const BUILTIN_SKINS: readonly BuiltinSkin[] = [
 		"manifest": {
 			"id": "calm",
 			"name": "Calm shelf",
-			"version": "0.1.0",
+			"version": "0.2.0",
 			"core": ">=0.8.0 <1.0.0",
 			"tokenContract": 1,
 			"colorScheme": "light",
@@ -221,14 +221,14 @@ export const BUILTIN_SKINS: readonly BuiltinSkin[] = [
 				}
 			]
 		},
-		"hash": "62e34670ab021c5c",
-		"size": 27597
+		"hash": "a9250e748eb5eb0b",
+		"size": 33357
 	},
 	{
 		"manifest": {
 			"id": "bold",
 			"name": "Bold blocks",
-			"version": "0.1.0",
+			"version": "0.2.0",
 			"core": ">=0.8.0 <1.0.0",
 			"tokenContract": 1,
 			"colorScheme": "light",
@@ -415,14 +415,14 @@ export const BUILTIN_SKINS: readonly BuiltinSkin[] = [
 				}
 			]
 		},
-		"hash": "af6d716bb8449fbf",
-		"size": 31797
+		"hash": "02e0333f6e86a734",
+		"size": 35950
 	},
 	{
 		"manifest": {
 			"id": "precision",
 			"name": "Dark precision",
-			"version": "0.1.0",
+			"version": "0.2.0",
 			"core": ">=0.8.0 <1.0.0",
 			"tokenContract": 1,
 			"colorScheme": "dark",
@@ -609,7 +609,7 @@ export const BUILTIN_SKINS: readonly BuiltinSkin[] = [
 				}
 			]
 		},
-		"hash": "b2f7175ca586405c",
-		"size": 28008
+		"hash": "5d0068d0b932f118",
+		"size": 33477
 	}
 ];

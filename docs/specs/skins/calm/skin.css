@@ -1,8 +1,88 @@
 /*
- * Calm shelf: DashCommerce reference skin (token contract v1).
+ * calm: DashCommerce storefront skin v2 (token contract v1).
  * Ported from the DashCommerce demo store's live template layer: every
  * html[data-template] selector became html[data-skin="calm"]. See ../README.md.
  */
+html[data-skin="calm"] {
+	color-scheme: light;
+	--bg: #ffffff;
+	--bg-2: #f3f2ed;
+	--bg-3: var(--bg-2);
+	--surface: var(--bg);
+	--surface-2: #ecebe4;
+	--text: #121218;
+	--text-mid: color-mix(in srgb, var(--text) 86%, var(--bg));
+	--text-muted: #55555f;
+	--text-subtle: color-mix(in srgb, var(--text-muted) 91%, var(--bg));
+	--text-secondary: color-mix(in srgb, var(--text) 26%, var(--text-muted));
+	--accent: var(--text);
+	--accent-on: var(--bg);
+	--gold: var(--text);
+	--gold-light: var(--text-mid);
+	--brand: #ffb020;
+	--brand-text: #8a5200;
+	--gold-dim: color-mix(in srgb, var(--brand) 22%, transparent);
+	--ember: #b42318;
+	--ember-bg: color-mix(in srgb, var(--ember) 12%, transparent);
+	--success: #1f7a45;
+	--success-bg: color-mix(in srgb, var(--success) 12%, transparent);
+	--border: color-mix(in srgb, var(--text) 9%, transparent);
+	--border-mid: color-mix(in srgb, var(--text) 15%, transparent);
+	--border-strong: color-mix(in srgb, var(--text) 28%, transparent);
+	--hero-bg: var(--bg-2);
+	--button-bg: var(--accent);
+	--button-text: var(--accent-on);
+	--button-hover: var(--text-mid);
+	--ghost-bg: var(--surface-2);
+	--ghost-hover: color-mix(in srgb, var(--surface-2) 95%, var(--text));
+	--filter-hover: color-mix(in srgb, var(--surface-2) 98%, var(--text));
+	--focus: var(--brand-text);
+	--placeholder: color-mix(in srgb, var(--text-muted) 96%, var(--bg));
+	--header-bg: color-mix(in srgb, var(--bg) 86%, transparent);
+	--shadow: color-mix(in srgb, var(--text) 12%, transparent);
+	--shadow-strong: color-mix(in srgb, var(--text) 14%, transparent);
+	--shadow-hero: color-mix(in srgb, var(--text) 45%, transparent);
+	--ink-faint: color-mix(in srgb, var(--text) 7%, transparent);
+	--ink-ghost: color-mix(in srgb, var(--text) 25%, transparent);
+	--ann-bg: var(--text);
+	--ann-text: var(--bg-2);
+	--tile: var(--bg-2);
+	--tile-2: color-mix(in srgb, var(--surface-2) 76%, var(--bg-2));
+	--tile-3: color-mix(in srgb, var(--brand) 5%, var(--bg-2));
+	--tile-4: color-mix(in srgb, var(--surface-2) 79%, var(--bg));
+	--tile-ink: var(--text);
+	--art-ink: color-mix(in srgb, var(--text) 96%, var(--bg));
+	--art-shine: var(--bg);
+	--art-shadow: color-mix(in srgb, var(--text) 8%, transparent);
+	--band-bg: var(--bg-2);
+	--band-ink: var(--text);
+	--band-mute: var(--text-muted);
+	--band-accent: var(--brand-text);
+	--grad-amber-from: color-mix(in srgb, var(--brand) 32%, var(--bg));
+	--grad-amber-to: color-mix(in srgb, var(--brand) 50%, var(--bg));
+	--grad-blue-from: color-mix(in srgb, #9bbde2 35%, var(--bg));
+	--grad-blue-to: color-mix(in srgb, #5f92d1 35%, var(--bg));
+	--grad-green-from: color-mix(in srgb, var(--success) 17%, var(--bg));
+	--grad-green-to: color-mix(in srgb, var(--success) 28%, var(--bg));
+	--grad-purple-from: color-mix(in srgb, #c0ace0 35%, var(--bg));
+	--grad-purple-to: color-mix(in srgb, #9270d1 35%, var(--bg));
+	--grad-amber: linear-gradient(135deg, var(--grad-amber-from), var(--grad-amber-to));
+	--grad-blue: linear-gradient(135deg, var(--grad-blue-from), var(--grad-blue-to));
+	--grad-green: linear-gradient(135deg, var(--grad-green-from), var(--grad-green-to));
+	--grad-purple: linear-gradient(135deg, var(--grad-purple-from), var(--grad-purple-to));
+	--font-display: "Nunito Sans", "Helvetica Neue", Arial, sans-serif;
+	--font-serif: var(--font-display);
+	--font-sans: "Inter", "Helvetica Neue", Arial, sans-serif;
+	--font-mono: "Inter", "Helvetica Neue", Arial, sans-serif;
+	--radius: 10px;
+	--radius-lg: 16px;
+	--radius-xl: 24px;
+	--wide: 84rem;
+	--narrow: 48rem;
+	--dur: 0.28s;
+	--ease: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
 html[data-skin="calm"] .tpl-art {
 	position: absolute;
 	inset: 0;
@@ -33,24 +113,24 @@ html[data-skin="calm"] .tpl-art-line {
 	stroke-linecap: round;
 }
 html[data-skin="calm"] .tpl-art-shine {
-	stroke: var(--art-shine, #fff);
+	stroke: var(--art-shine);
 	stroke-opacity: 0.45;
 	stroke-width: 5;
 	stroke-linecap: round;
 	fill: none;
 }
 html[data-skin="calm"] .tpl-art-edge {
-	stroke: var(--art-shine, #fff);
+	stroke: var(--art-shine);
 	stroke-opacity: 0.5;
 	stroke-width: 3.5;
 	stroke-linecap: round;
 }
 html[data-skin="calm"] .tpl-art-dot {
-	fill: var(--art-shine, #fff);
+	fill: var(--art-shine);
 	fill-opacity: 0.55;
 }
 html[data-skin="calm"] .tpl-art-shadow {
-	fill: var(--art-shadow, rgba(0, 0, 0, 0.12));
+	fill: var(--art-shadow);
 }
 html[data-skin="calm"]
 	:is(
@@ -175,7 +255,6 @@ html[data-skin="calm"] .hero-slide {
 	position: relative;
 	inset: auto;
 	grid-area: 1 / 1;
-	background: var(--hero-bg) !important;
 	padding: clamp(2.5rem, 6vw, 5rem) 0 clamp(4rem, 7vw, 6rem);
 }
 /* The slide's background media and overlay are the merchant's: never hidden. Only decorations go. */
@@ -237,8 +316,29 @@ html[data-skin="calm"] .hero-product-type {
 html[data-skin="calm"] .hero-controls {
 	bottom: 1.5rem;
 }
+/* Templates with text-panel hooks (data-hero-width) give .hero-copy a definite width for its size container; fit-content would collapse it (templates-and-skins.md 5.1.1). */
+html[data-skin="calm"] .hero-copy:not([data-hero-width]) {
+	width: auto;
+	max-width: min(100%, 46rem);
+	min-width: 0;
+}
+html[data-skin="calm"] :is(.hero-layout-full:has(.hero-bg-media), .hero-bg-custom) .hero-copy:not([data-hero-width]) {
+	width: fit-content;
+}
 html[data-skin="calm"] .hero-headline {
 	white-space: pre-line;
+	overflow-wrap: break-word;
+	word-break: normal;
+	max-width: 100%;
+	min-width: 0;
+	text-wrap: balance;
+}
+html[data-skin="calm"] .hero-sub {
+	max-width: min(42ch, 100%);
+	overflow-wrap: break-word;
+}
+html[data-skin="calm"] .hero-cta-row {
+	max-width: 100%;
 }
 /* Full width (the slide's Layout field): the merchant's image or video fills the slide and the
    copy sits on a card in this skin's style, so it reads over any photo. */
@@ -253,13 +353,12 @@ html[data-skin="calm"] .hero-layout-full:has(.hero-bg-media) {
 html[data-skin="calm"] .hero-layout-full:has(.hero-bg-media) .hero-slide-inner {
 	width: 100%;
 }
-html[data-skin="calm"] .hero-layout-full:has(.hero-bg-media) .hero-copy {
-	max-width: 34rem;
+html[data-skin="calm"] :is(.hero-layout-full:has(.hero-bg-media), .hero-bg-custom) .hero-copy:not([data-hero-panel="none"]) {
 	background: var(--bg);
 	color: var(--text);
 	border-radius: var(--radius-xl);
-	padding: clamp(1.5rem, 3vw, 2.5rem);
-	box-shadow: 0 24px 60px -28px rgba(0, 0, 0, 0.45);
+	padding: clamp(1.25rem, 2.6vw, 2.5rem);
+	box-shadow: 0 24px 60px -28px var(--shadow-hero);
 }
 @media (max-width: 900px) {
 	html[data-skin="calm"] .hero-slide-inner.container {
@@ -529,60 +628,10 @@ html[data-skin="calm"]
 	:is(.product-badge-feat, .product-badge-out, .pcard-badge, .cat-badge, .tag-badge, .blog-pill) {
 	z-index: 2;
 }
-html[data-skin="calm"] {
-	color-scheme: light;
-	--bg: #ffffff;
-	--bg-2: #f3f2ed;
-	--bg-3: #f3f2ed;
-	--surface: #ffffff;
-	--surface-2: #ecebe4;
-	--text: #121218;
-	--text-mid: #34343c;
-	--text-muted: #55555f;
-	--text-subtle: #66666f;
-	--gold: #121218;
-	--gold-light: #34343c;
-	--gold-dim: rgba(255, 176, 32, 0.22);
-	--brand: #ffb020;
-	--brand-text: #8a5200;
-	--ember: #b42318;
-	--success: #1f7a45;
-	--border: rgba(18, 18, 24, 0.09);
-	--border-mid: rgba(18, 18, 24, 0.15);
-	--border-strong: rgba(18, 18, 24, 0.28);
-	--accent: #121218;
-	--accent-on: #ffffff;
-	--button-bg: #121218;
-	--button-text: #ffffff;
-	--focus: #8a5200;
-	--hero-bg: #f3f2ed;
-	--font-display: "Nunito Sans", "Helvetica Neue", Arial, sans-serif;
-	--font-serif: var(--font-display);
-	--font-sans: "Inter", "Helvetica Neue", Arial, sans-serif;
-	--font-mono: "Inter", "Helvetica Neue", Arial, sans-serif;
-	--radius: 10px;
-	--radius-lg: 16px;
-	--radius-xl: 24px;
-	--tile: #f3f2ed;
-	--tile-2: #eeede6;
-	--tile-3: #f6f1e4;
-	--tile-4: #efefea;
-	--tile-ink: #121218;
-	--art-ink: #1b1b22;
-	--art-shine: #ffffff;
-	--art-shadow: rgba(18, 18, 24, 0.08);
-	--band-bg: #f3f2ed;
-	--band-ink: #121218;
-	--band-mute: #55555f;
-	--band-accent: #8a5200;
-	--grad-amber: linear-gradient(135deg, #fbe3b5, #f6d08a);
-	--grad-blue: linear-gradient(135deg, #dce8f5, #c7d9ef);
-	--grad-green: linear-gradient(135deg, #dcefe2, #c4e3cf);
-	--grad-purple: linear-gradient(135deg, #e9e2f4, #d9cdef);
-}
+
 html[data-skin="calm"],
 html[data-skin="calm"] body {
-	background: #fff;
+	background: var(--bg);
 	color: var(--text);
 	font-family: var(--font-sans);
 }
@@ -660,15 +709,15 @@ html[data-skin="calm"]
 	border-radius: 999px !important;
 }
 html[data-skin="calm"] .btn-primary:hover {
-	background: #34343c;
+	background: var(--text-mid);
 }
 html[data-skin="calm"] .btn-ghost {
-	background: #ecebe4;
+	background: var(--surface-2);
 	border-color: transparent;
 	color: var(--text);
 }
 html[data-skin="calm"] .btn-ghost:hover {
-	background: #e2e1d9;
+	background: var(--ghost-hover);
 	color: var(--text);
 	border-color: transparent;
 }
@@ -676,18 +725,18 @@ html[data-skin="calm"] .dc-qty-row > button {
 	border-radius: 999px;
 }
 html[data-skin="calm"] .ann-bar {
-	background: #121218;
+	background: var(--text);
 	border-bottom: 0;
 }
 html[data-skin="calm"] .ann-msg {
-	color: #f3f2ed;
+	color: var(--bg-2);
 }
 html[data-skin="calm"] .ann-sep {
 	color: var(--brand);
 }
 html[data-skin="calm"] .site-header,
 html[data-skin="calm"] .site-header.scrolled {
-	background: #ffffffdb;
+	background: var(--header-bg);
 	border-bottom: 1px solid var(--border);
 }
 html[data-skin="calm"] .site-logo-text {
@@ -715,19 +764,19 @@ html[data-skin="calm"] .nav-link.is-accent {
 	color: var(--brand-text);
 }
 html[data-skin="calm"] .mega-menu {
-	background: #fff;
-	box-shadow: 0 24px 60px #1212181f;
+	background: var(--bg);
+	box-shadow: 0 24px 60px var(--shadow);
 	border-color: var(--border);
 }
 html[data-skin="calm"] .mega-cat-body strong {
-	color: #121218;
+	color: var(--text);
 }
 html[data-skin="calm"] .mega-cat-body span {
-	color: #44444c;
+	color: var(--text-secondary);
 }
 html[data-skin="calm"] .dc-cart-trigger {
-	background: #121218 !important;
-	color: #fff !important;
+	background: var(--text) !important;
+	color: var(--accent-on) !important;
 	border-radius: 999px;
 	padding: 0.45rem 1rem;
 	font-weight: 600;
@@ -764,8 +813,8 @@ html[data-skin="calm"] .nav-trigger {
 	}
 }
 html[data-skin="calm"] .mobile-nav-panel {
-	background: #fff;
-	box-shadow: 0 24px 48px #12121824;
+	background: var(--bg);
+	box-shadow: 0 24px 48px var(--shadow-strong);
 }
 html[data-skin="calm"] .mobile-nav-link {
 	font-family: var(--font-display);
@@ -773,14 +822,15 @@ html[data-skin="calm"] .mobile-nav-link {
 	letter-spacing: -0.03em;
 }
 html[data-skin="calm"] .site-header:has(.mobile-nav[open]) {
-	background: #fff;
+	background: var(--bg);
 }
 html[data-skin="calm"] .hero-slide {
-	--hero-bg: #ffffff;
+	--hero-bg: var(--bg);
 }
 html[data-skin="calm"] .hero-headline {
-	font-size: clamp(2.6rem, 5.4vw, 4.8rem);
+	font-size: clamp(1.75rem, 1.15rem + 4.2vw, 4.1rem);
 	color: var(--text);
+	line-height: 1.08;
 }
 html[data-skin="calm"] .hero-sub {
 	color: var(--text-muted);
@@ -817,7 +867,7 @@ html[data-skin="calm"] .hero-dot.active {
 	background: var(--text);
 }
 html[data-skin="calm"] .marquee-strip {
-	background: #fff;
+	background: var(--bg);
 	border-color: var(--border);
 }
 html[data-skin="calm"] .marquee-item {
@@ -837,7 +887,7 @@ html[data-skin="calm"] .bento-tile {
 	border: 0;
 }
 html[data-skin="calm"] .bento-tile:not(:has(.bento-img)) .bento-desc {
-	color: #55555f;
+	color: var(--text-muted);
 }
 html[data-skin="calm"] .bento-label {
 	font-family: var(--font-display);
@@ -845,8 +895,8 @@ html[data-skin="calm"] .bento-label {
 	letter-spacing: -0.03em;
 }
 html[data-skin="calm"] .bento-tile:not(:has(.bento-img)) .bento-arrow {
-	border-color: #12121840;
-	color: #121218;
+	border-color: var(--ink-ghost);
+	color: var(--text);
 }
 html[data-skin="calm"] :is(.product-card, .pcard, .cat-card, .tag-card, .related-card) {
 	background: transparent;
@@ -908,7 +958,7 @@ html[data-skin="calm"] :is(.product-card-hover, .pcard-view, .cat-card-view, .ta
 }
 html[data-skin="calm"]
 	:is(.product-badge-feat, .pcard-badge-feat, .cat-badge-feat, .tag-badge-feat) {
-	background: #fff !important;
+	background: var(--bg) !important;
 	color: var(--brand-text) !important;
 	border-radius: 999px;
 	z-index: 2;
@@ -921,12 +971,12 @@ html[data-skin="calm"] .cc-banner-bg-gradient {
 	border-radius: var(--radius-xl);
 }
 html[data-skin="calm"] .cc-banner-cta-secondary {
-	background: #fff;
+	background: var(--bg);
 	color: var(--text);
 	border-color: transparent;
 }
 html[data-skin="calm"] .journal-strip {
-	background: #fff;
+	background: var(--bg);
 }
 html[data-skin="calm"] .journal-card {
 	background: transparent;
@@ -944,7 +994,7 @@ html[data-skin="calm"] .journal-card-meta {
 	color: var(--text-muted);
 }
 html[data-skin="calm"] .trust-strip {
-	background: #fff;
+	background: var(--bg);
 	border-color: var(--border);
 }
 html[data-skin="calm"] .trust-icon {
@@ -958,7 +1008,7 @@ html[data-skin="calm"] .trust-desc {
 }
 html[data-skin="calm"]
 	:is(.shop-hero, .cat-hero, .tag-hero, .cart-hero, .co-hero, .blog-hero, .article-hero) {
-	background: #fff !important;
+	background: var(--bg) !important;
 	border-bottom: 0;
 }
 html[data-skin="calm"] :is(.blog-title, .article-title, .blog-featured-title, .blog-card-title) {
@@ -966,7 +1016,7 @@ html[data-skin="calm"] :is(.blog-title, .article-title, .blog-featured-title, .b
 }
 html[data-skin="calm"] .blog-pill {
 	background: var(--brand);
-	color: #121218;
+	color: var(--text);
 }
 html[data-skin="calm"] .blog-chip {
 	border-radius: 999px;
@@ -975,13 +1025,13 @@ html[data-skin="calm"] .blog-chip {
 	color: var(--text);
 }
 html[data-skin="calm"] .blog-chip.is-active {
-	background: #121218;
-	border-color: #121218;
-	color: #fff;
+	background: var(--text);
+	border-color: var(--text);
+	color: var(--accent-on);
 }
 html[data-skin="calm"] .blog-chip.is-active em {
 	background: transparent;
-	color: #fff;
+	color: var(--accent-on);
 }
 html[data-skin="calm"] .blog-featured {
 	color: var(--text);
@@ -1009,24 +1059,24 @@ html[data-skin="calm"] :is(.filter-tab, .cat-nav-link, .tag-nav-link, .pdp-chip)
 	color: var(--text);
 }
 html[data-skin="calm"] :is(.filter-tab, .cat-nav-link, .tag-nav-link, .pdp-chip):hover {
-	background: #e7e6df;
+	background: var(--filter-hover);
 	border-color: transparent;
 	color: var(--text);
 }
 html[data-skin="calm"] .filter-tab.active {
-	background: #121218;
-	border-color: #121218;
+	background: var(--text);
+	border-color: var(--text);
 }
 html[data-skin="calm"] .filter-count {
-	background: #12121812;
+	background: var(--ink-faint);
 	color: inherit;
 }
 html[data-skin="calm"] .filter-tab.active .filter-count {
 	background: transparent;
-	color: #fff;
+	color: var(--accent-on);
 }
 html[data-skin="calm"] :is(.cat-nav-strip, .tag-nav-strip) {
-	background: #fff;
+	background: var(--bg);
 	border-color: var(--border);
 }
 html[data-skin="calm"] .result-count {
@@ -1048,7 +1098,7 @@ html[data-skin="calm"] .dc-price {
 }
 html[data-skin="calm"] .dc-qty-row input[type="number"],
 html[data-skin="calm"] .dc-variant-picker select {
-	background: #fff;
+	background: var(--bg);
 	border-color: var(--border-strong);
 	border-radius: 999px;
 	color: var(--text);
@@ -1075,9 +1125,9 @@ html[data-skin="calm"]
 	color: var(--text-muted);
 }
 html[data-skin="calm"] .dc-cart-drawer {
-	background: #fff !important;
+	background: var(--bg) !important;
 	border-left: 1px solid var(--border);
-	box-shadow: -24px 0 60px #1212181f;
+	box-shadow: -24px 0 60px var(--shadow);
 }
 html[data-skin="calm"] .dc-cart-drawer h3 {
 	font-family: var(--font-display);
@@ -1117,19 +1167,112 @@ html[data-skin="calm"] .social-link {
 	border-radius: 999px;
 }
 html[data-skin="calm"] .newsletter-form input {
-	background: #fff;
+	background: var(--bg);
 	border-color: var(--border-mid);
 	color: var(--text);
 	border-radius: 999px;
 }
 html[data-skin="calm"] .newsletter-form input::placeholder {
-	color: #6b6b75;
+	color: var(--placeholder);
 }
 
 /* Required tokens the demo inherited from the starter; a skin sets every required token itself. */
-html[data-skin="calm"] {
-	--ember-bg: rgba(180, 35, 24, 0.12);
-	--success-bg: rgba(31, 122, 69, 0.12);
-	--wide: 84rem;
-	--narrow: 48rem;
+
+
+/* calm: readable type, quiet focus, shelf cards */
+html[data-skin="calm"] :focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 3px;
+}
+html[data-skin="calm"] :is(.btn-primary, .btn-ghost, .btn-secondary, .dc-btn-primary, .dc-qty-row > button, .dc-checkout-button, .dc-external-cta, .newsletter-form button, .dc-cart-trigger) {
+	min-height: 44px;
+}
+html[data-skin="calm"] :is(.icon-btn, .dc-cart-trigger, .nav-trigger) {
+	min-width: 44px;
+	min-height: 44px;
+}
+html[data-skin="calm"] :is(.newsletter-form input, .dc-qty-row input[type="number"], .dc-variant-picker select, .dc-coupon-form input, .dc-coupon-form button) {
+	min-height: 44px;
+}
+html[data-skin="calm"] .marquee-strip {
+	min-height: 44px;
+}
+html[data-skin="calm"] .ann-msg {
+	line-height: 1.45;
+}
+@media (max-width: 480px) {
+	html[data-skin="calm"] :is(.hero-layout-full:has(.hero-bg-media), .hero-bg-custom) .hero-copy:not([data-hero-panel="none"]) {
+		width: 100%;
+		max-width: 100%;
+		padding: 1.15rem 1.05rem;
+	}
+	html[data-skin="calm"] .hero-cta-row :is(.btn-primary, .btn-ghost) {
+		justify-content: center;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	html[data-skin="calm"] :is(.marquee-track, .ann-track) {
+		animation: none !important;
+	}
+}
+
+html[data-skin="calm"] :is(.product-card-img, .pcard-img, .cat-card-img, .tag-card-img, .related-img) {
+	aspect-ratio: 4 / 5;
+}
+html[data-skin="calm"] :is(.product-card-photo, .pcard-img img) {
+	transition: transform 0.45s var(--ease);
+}
+html[data-skin="calm"] :is(.product-card, .pcard):hover :is(.product-card-photo, .pcard-img img) {
+	transform: scale(1.03);
+}
+html[data-skin="calm"] :is(.product-card-price, .pcard-price, .cat-card-price, .tag-card-price) {
+	font-weight: 600;
+	letter-spacing: -0.01em;
+}
+html[data-skin="calm"] :is(.product-badge-out, .pcard-badge-out) {
+	background: var(--ember);
+	color: var(--accent-on);
+	border-radius: 999px;
+}
+html[data-skin="calm"] .marquee-item {
+	color: var(--text-secondary);
+	font-size: 0.8125rem;
+}
+html[data-skin="calm"] .ann-msg {
+	color: var(--ann-text);
+	font-size: 0.8125rem;
+}
+html[data-skin="calm"] .dc-cart-trigger:hover {
+	background: var(--button-hover) !important;
+}
+html[data-skin="calm"] .icon-btn {
+	border-radius: 999px;
+	color: var(--text-mid);
+}
+html[data-skin="calm"] .icon-btn:hover {
+	background: var(--bg-2);
+	color: var(--text);
+}
+html[data-skin="calm"] .nav-link {
+	padding: 0.55rem 0.85rem;
+}
+html[data-skin="calm"] :is(.newsletter-form input, .dc-qty-row input[type="number"], .dc-variant-picker select):focus-visible {
+	border-color: var(--focus);
+}
+html[data-skin="calm"] .newsletter-form input::placeholder {
+	color: var(--placeholder);
+}
+html[data-skin="calm"] .btn-primary:focus-visible,
+html[data-skin="calm"] .dc-btn-primary:focus-visible {
+	outline-color: var(--brand);
+}
+html[data-skin="calm"] .footer-col a:focus-visible {
+	color: var(--text);
+}
+html[data-skin="calm"] .site-footer .footer-inner {
+	gap: clamp(1.5rem, 3vw, 3rem);
+}
+
+html[data-skin="calm"] .hero-slide:not(.hero-bg-custom) {
+	background: var(--hero-bg) !important;
 }

@@ -816,8 +816,8 @@ const marqueeLoop = marqueeItems.length
      (docs/specs/templates-and-skins.md §5.1.1).
      Auto: grow to --hero-panel-max (45rem / 720px), then wrap.
      Headline size uses cqi so the longest word fits; overflow-wrap is last resort.
-     Built-in skins still set max-width: 34rem and a large viewport clamp on
-     .hero-headline; the rules below are specific enough to win until v2 zips. */
+     Older and uploaded skins may set a fixed max-width and a large viewport
+     clamp on .hero-headline; the rules below are specific enough to win. */
   .hero-copy {
     /* Definite inline size (not fit-content): container-type:inline-size
        contains inline size, so fit-content would collapse to padding. */
@@ -895,7 +895,7 @@ const marqueeLoop = marqueeItems.length
   :global(html[data-skin]) .hero-layout-full:has(.hero-bg-media) .hero-copy[data-hero-panel="none"] :is(.hero-headline, .hero-sub, .hero-eyebrow) {
     color: #fff;
   }
-  /* Beat built-in skins that cap .hero-copy at 34rem regardless of data-hero-width. */
+  /* Beat skins (the v1 built-ins did) that cap .hero-copy at a fixed width regardless of data-hero-width. */
   :global(html[data-skin]) .hero-layout-full:has(.hero-bg-media) .hero-copy {
     container-type: inline-size;
     width: min(100%, var(--hero-panel-max, 45rem));

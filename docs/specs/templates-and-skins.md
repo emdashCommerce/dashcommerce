@@ -131,7 +131,7 @@ At least cover brand/primary, accent, background, surface, text, muted text, bor
 
 **Rendering.** After the skin stylesheet, `SkinHead` emits a small scoped block `html[data-skin="<id>"]{--token:value}` when the selection differs from scheme `default`. The same text is served from `GET skins/colors?id=<id>&v=<hash>` as `text/css` with `nosniff` and a year's cache when `v` matches. Generating the block is a map merge (no CSS parse). Default scheme and no overrides: nothing is emitted, so existing stores do not change.
 
-v2 marketplace skins (`calm-v2`, `bold-v2`, `precision-v2`) should copy `schemes.json` onto the manifest. Built-in v1 skins ship the same shape: four schemes, id `default` first.
+v2 marketplace skins (`calm-v2`, `bold-v2`, `precision-v2`) should copy `schemes.json` onto the manifest. The built-in skins (v2 designs since core 0.12) ship the same shape: four schemes, id `default` first.
 
 ### 4.4 Distribution
 
