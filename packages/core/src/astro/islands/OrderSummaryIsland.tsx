@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { minorUnitsFactor } from "../minor-units";
+import { orderTotalRows } from "../order-total-rows";
 import { t, type StorefrontTextMap } from "../storefront-text";
 
 interface Money {
@@ -17,6 +18,12 @@ interface Order {
 	orderNumber: string;
 	status: string;
 	customerEmail: string;
+	subtotal: Money;
+	discountTotal: Money;
+	shippingTotal: Money;
+	taxTotal: Money;
+	taxLines?: { label: string; amount: Money; rate?: number }[];
+	inclusiveTax?: { rate: number; label?: string };
 	total: Money;
 	currency: string;
 	/** A free trial started with a card check (routes/orders-public.ts). */
@@ -170,6 +177,7 @@ export default function OrderSummaryIsland({
 					</li>
 				))}
 			</ul>
+			<OrderTotals order={order} text={text} />
 			<p className="dc-total">
 				<strong>{t("cart.total", text)}:</strong> {formatMoney(order.total)}
 			</p>
@@ -217,6 +225,13 @@ export default function OrderSummaryIsland({
           border-bottom: 1px solid var(--border-mid, rgba(76, 175, 120, 0.25));
           color: var(--text, #111);
         }
+        .dc-order-summary .dc-row {
+          display: flex;
+          justify-content: space-between;
+          gap: 1rem;
+          margin: 0.25rem 0;
+          overflow-wrap: anywhere;
+        }
         .dc-trial {
           display: block;
           margin-top: 1rem;
@@ -242,6 +257,23 @@ export default function OrderSummaryIsland({
         }
       `}</style>
 		</section>
+	);
+}
+
+/** The receipt's rows above the total: subtotal, discount, shipping, tax. */
+export function OrderTotals({ order, text }: { order: Order; text?: StorefrontTextMap }) {
+	return (
+		<div>
+			{orderTotalRows(order, text).map((row, i) => (
+				<p className="dc-row" key={`${i}-${row.label}`}>
+					<span>{row.label}</span>
+					<span>
+						{row.deducted ? "−" : ""}
+						{formatMoney(row.amount)}
+					</span>
+				</p>
+			))}
+		</div>
 	);
 }
 
