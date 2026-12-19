@@ -39,9 +39,11 @@ type SubscriptionRow = Subscription & {
 	cancelOptions?: Array<"at_period_end" | "immediate">;
 	/** False when the provider can't resume a cancelled subscription. */
 	canResume?: boolean;
+	/** Whether "Keep subscription" can undo a cancel at period end here. */
+	canKeep?: boolean;
 };
 
-type Action = "cancel-eop" | "cancel-now" | "pause" | "resume";
+type Action = "cancel-eop" | "cancel-now" | "pause" | "resume" | "keep";
 
 interface SubscriptionsFilters {
 	status: SubscriptionStatus | "";
@@ -94,6 +96,12 @@ function cancelOptions(sub: SubscriptionRow): Array<"at_period_end" | "immediate
 
 function isPausable(sub: Subscription): boolean {
 	return (sub.status === "active" || sub.status === "trialing") && !isProviderManaged(sub);
+}
+
+/** A cancel at period end that hasn't happened yet, on a provider that can undo it. */
+function isKeepable(sub: SubscriptionRow): boolean {
+	const ended: SubscriptionStatus[] = ["canceled", "incomplete_expired"];
+	return sub.cancelAtPeriodEnd && !ended.includes(sub.status) && sub.canKeep === true;
 }
 
 function isResumable(sub: SubscriptionRow): boolean {
@@ -168,6 +176,9 @@ export function SubscriptionsPage() {
 				} else if (action === "resume") {
 					await api.post(`${actionBase}&action=resume`, {});
 					toast.success("Subscription resumed");
+				} else if (action === "keep") {
+					await api.post(`${actionBase}&action=keep`, {});
+					toast.success("Subscription will renew");
 				}
 				await reload();
 			} catch (err) {
@@ -369,6 +380,16 @@ function SubscriptionActions({
 
 	return (
 		<div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+			{isKeepable(sub) && (
+				<Button
+					size="sm"
+					variant="secondary"
+					disabled={isPendingHere}
+					onClick={() => onAct("keep")}
+				>
+					{label("keep", "Keep subscription")}
+				</Button>
+			)}
 			{isResumable(sub) && (
 				<Button
 					size="sm"
