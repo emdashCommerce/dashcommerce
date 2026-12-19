@@ -890,6 +890,12 @@ const hcText = {
         // Lines whose seller doesn't ship to this country. Checkout refuses
         // them, so say which before the shopper goes any further.
         const { cart } = (await locRes.json()) as { cart?: CartState };
+        // The server cleared the chosen shipping for the new location, so the
+        // order summary must drop the old shipping, tax and total now, even
+        // if no rates come back for it.
+        window.dispatchEvent(
+          new CustomEvent("dashcommerce:cart-updated", { detail: { silent: true } }),
+        );
         const unshippable = (cart?.items ?? []).filter((l) => cart?.unshippableLineIds?.includes(l.lineId));
         if (unshippable.length > 0) {
           setError(locErr, `These items can't be shipped to that location: ${unshippable.map((l) => l.title).join(", ")}. Remove them from your cart to continue.`);
