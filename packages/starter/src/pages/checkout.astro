@@ -271,8 +271,8 @@ const text = await loadStorefrontTextOverrides();
 
     <!-- Sidebar -->
     <aside class="co-sidebar">
-      {/* Stripe Elements sets up the payment before Pay, so codes are entered on /cart there. */}
-      <CheckoutSidebar shippingPicker={useStripeElements} couponEntry={!useStripeElements} />
+      {/* The Stripe card form follows the cart's total, so codes work here on every checkout. */}
+      <CheckoutSidebar shippingPicker={useStripeElements} couponEntry />
     </aside>
 
   </div>

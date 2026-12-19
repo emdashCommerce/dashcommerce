@@ -488,6 +488,12 @@ export const STOREFRONT_TEXT_GROUPS: readonly StorefrontTextGroup[] = [
 			{ key: "checkout.startFailed", label: "Payment start failed", default: "Payment couldn't start. Please try again in a moment." },
 			{ key: "checkout.couldNotStart", label: "Could not start checkout", default: "Could not start checkout." },
 			{ key: "checkout.paymentFailed", label: "Payment failed", default: "Payment failed" },
+			{
+				key: "checkout.totalChanged",
+				label: "Total changed at Pay",
+				description: "{total} is the new order total.",
+				default: "Your total changed to {total}. Check your order and press Pay again.",
+			},
 			{ key: "checkout.paymentNotCompleted", label: "Payment not completed", default: "Payment not completed. You can try again." },
 			{ key: "checkout.redirecting", label: "Redirecting", default: "Redirecting to {provider}…" },
 			{ key: "checkout.openingPayment", label: "Opening payment", default: "Opening payment page…" },
