@@ -17,7 +17,7 @@
 
 import type { PluginContext, RouteContext } from "emdash";
 import { type PricingPolicy, recalculate } from "../cart/calculate";
-import { createLock, newLock, releaseLock, sumActiveLocksForProduct } from "../cart/lock";
+import { holdStock, releaseLock, sumActiveLocksForProduct } from "../cart/lock";
 import {
 	PRICES_INCLUDE_TAX_UNSUPPORTED,
 	freezeIncludedTax,
@@ -208,10 +208,12 @@ export async function repriceAndCheckStock(ctx: PluginContext, cart: CartState):
 					contentQuantity,
 					...(baselineAt ? { baselineAt } : {}),
 				})) ?? 0;
+			// The shopper's own earlier hold doesn't count against them.
 			const locked = await sumActiveLocksForProduct(
 				ctx,
 				line.productId,
 				line.variantId ?? undefined,
+				{ excludeSessionId: cart.sessionId },
 			);
 			const available = onHand - locked;
 			if (line.quantity > available && fields.backorders === "no") {
@@ -369,7 +371,22 @@ export const checkoutRoutes = {
 			const input = (routeCtx.input ?? {}) as {
 				customerEmail?: string;
 				notes?: string;
+				/** The total the shopper saw on the Pay button. */
+				expectedTotal?: { amount?: unknown; currency?: unknown };
 			};
+			const expected = input.expectedTotal;
+			if (
+				expected !== undefined &&
+				(typeof expected !== "object" ||
+					expected === null ||
+					!Number.isInteger(expected.amount) ||
+					typeof expected.currency !== "string")
+			) {
+				return new Response(
+					JSON.stringify({ error: "expectedTotal must be { amount: integer, currency: string }" }),
+					{ status: 400, headers: { "Content-Type": "application/json" } },
+				);
+			}
 
 			const { sessionId } = resolveSessionId(routeCtx.request);
 			const cart = await getCart(ctx, sessionId);
@@ -473,7 +490,13 @@ export const checkoutRoutes = {
 					{ status: 409 },
 				);
 			}
-			if (totalsChanged(withContact, recalculated)) {
+			// Never charge a total the shopper didn't see: the stored cart may
+			// have changed (another tab) since the Pay button showed it.
+			const differsFromShown =
+				expected !== undefined &&
+				(expected.amount !== recalculated.total.amount ||
+					String(expected.currency).toUpperCase() !== recalculated.total.currency);
+			if (totalsChanged(withContact, recalculated) || differsFromShown) {
 				await save(ctx, recalculated);
 				return new Response(
 					JSON.stringify({
@@ -496,14 +519,10 @@ export const checkoutRoutes = {
 			let reserved = false;
 
 			try {
-				// Stock soft-lock.
-				if (stockEntries.length > 0) {
-					await createLock(
-						ctx,
-						newLock(orderDraftId, sessionId, stockEntries, { ttlMs: LOCK_TTL_MS }),
-					);
-					reserved = true;
-				}
+				// Stock soft-lock. It replaces this shopper's earlier hold, so
+				// pressing Pay again doesn't reserve the same units twice.
+				await holdStock(ctx, orderDraftId, sessionId, stockEntries, { ttlMs: LOCK_TTL_MS });
+				reserved = stockEntries.length > 0;
 
 				// Vendor split (Connect). When enabled and cart has vendor items,
 				// route the PI to the connected account with an application fee.
@@ -809,13 +828,9 @@ export const checkoutRoutes = {
 			let reserved = false;
 
 			try {
-				if (stockEntries.length > 0) {
-					await createLock(
-						ctx,
-						newLock(orderDraftId, sessionId, stockEntries, { ttlMs: LOCK_TTL_MS }),
-					);
-					reserved = true;
-				}
+				// Replaces this shopper's earlier hold, as in create-intent.
+				await holdStock(ctx, orderDraftId, sessionId, stockEntries, { ttlMs: LOCK_TTL_MS });
+				reserved = stockEntries.length > 0;
 
 				await ctx.kv.set(`${DRAFT_PREFIX}${orderDraftId}`, {
 					cart: freezeIncludedTax(recalculated, policy),
