@@ -48,6 +48,7 @@ import {
 	resolveShippingRates,
 	zoneRegions,
 } from "../shipping/calculate";
+import { isPlausiblePostcode, POSTCODE_MAX_LENGTH } from "../shipping/postcodes";
 import type {
 	CartLineItem,
 	CartState,
@@ -261,6 +262,20 @@ async function allShippingRows<T>(store: StorageCollection<T>) {
 		cursor = page.hasMore ? (page.cursor ?? undefined) : undefined;
 	} while (cursor);
 	return rows;
+}
+
+/**
+ * Why a postcode sent to a cart route is refused, or null when it is fine:
+ * absent, empty, or short plain text (see `shipping/postcodes`). Shipping
+ * zones match on it, so it is checked wherever a ship-to address is saved.
+ */
+function postcodeError(value: unknown): string | null {
+	if (value === undefined || value === null) return null;
+	if (typeof value !== "string") return "postalCode must be text";
+	if (!isPlausiblePostcode(value.trim())) {
+		return `postalCode must be up to ${POSTCODE_MAX_LENGTH} letters, digits, spaces or hyphens`;
+	}
+	return null;
 }
 
 export const cartRoutes = {
@@ -590,6 +605,8 @@ export const cartRoutes = {
 		handler: async (routeCtx: RouteContext, ctx: PluginContext) => {
 			const body = routeCtx.input as { address?: CartState["shippingAddress"] };
 			if (!body.address) return errorResponse("address required", 400);
+			const badPostcode = postcodeError(body.address.postalCode);
+			if (badPostcode) return errorResponse(badPostcode, 400);
 			const { sessionId, setCookie } = resolveSessionId(routeCtx.request);
 			const cart = await getOrCreate(ctx, sessionId, await defaultCurrency(ctx));
 			const updated = recalculate(
@@ -619,6 +636,8 @@ export const cartRoutes = {
 				shippingAddress?: CartState["shippingAddress"];
 				notes?: string;
 			};
+			const badPostcode = postcodeError(body.shippingAddress?.postalCode);
+			if (badPostcode) return errorResponse(badPostcode, 400);
 			const { sessionId, setCookie } = resolveSessionId(routeCtx.request);
 			const cart = await getOrCreate(ctx, sessionId, await defaultCurrency(ctx));
 			const next: CartState = { ...cart };
@@ -826,9 +845,9 @@ export const cartRoutes = {
 	 * (name/line1/city/region) will be populated post-redirect from
 	 * `checkout.session.completed`.
 	 *
-	 * The postcode is optional: shipping zones match on country and
-	 * region only, and many addresses have no postcode. It is kept when
-	 * given, for tax rates that match on postcode prefixes.
+	 * The postcode is optional, as many addresses have none. It is kept
+	 * when given, for zones and tax rates that match on postcodes; an
+	 * address without one matches only zones that don't list postcodes.
 	 *
 	 * The region is the ISO 3166-2 subdivision part (`30` for Nairobi City,
 	 * `KE-30`), asked for only when a zone names regions in the country
@@ -849,13 +868,15 @@ export const cartRoutes = {
 			const body = (routeCtx.input ?? {}) as {
 				country?: string;
 				region?: unknown;
-				postalCode?: string;
+				postalCode?: unknown;
 			};
 			const country = typeof body.country === "string" ? body.country.trim().toUpperCase() : "";
-			const postalCode = typeof body.postalCode === "string" ? body.postalCode.trim() : "";
 			if (!/^[A-Z]{2}$/.test(country)) {
 				return errorResponse("country (ISO-2) required", 400);
 			}
+			const badPostcode = postcodeError(body.postalCode);
+			if (badPostcode) return errorResponse(badPostcode, 400);
+			const postalCode = typeof body.postalCode === "string" ? body.postalCode.trim() : "";
 			if (
 				body.region !== undefined &&
 				(typeof body.region !== "string" || body.region.trim().length > 64)
