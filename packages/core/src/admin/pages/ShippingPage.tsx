@@ -11,7 +11,7 @@
  * type and always produces a well-typed ShippingMethodConfig before saving.
  */
 
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useId, useMemo, useState } from "react";
 import {
 	Alert,
 	Button,
@@ -39,8 +39,10 @@ import type {
 	ShippingMethod,
 	ShippingMethodConfig,
 	ShippingMethodType,
+	ShippingRateOption,
 	ShippingZone,
 } from "../../types";
+import type { ZoneMatchReason } from "../../shipping/calculate";
 import { normalizeShippingShape, type ShippingShape } from "../shipping-shape";
 import { getCountryName } from "../../data/countries";
 import { REGION_TABLE, regionCode, regionLabel, regionName } from "../../data/regions";
@@ -234,6 +236,8 @@ export function ShippingPage() {
 					</div>
 				)}
 			</Card>
+
+			<CheckAddressCard zones={data.zones} methods={data.methods} />
 
 			<Card title="Shipping classes">
 				<div
@@ -794,6 +798,195 @@ function ZoneEditor({
 				/>
 			</FormField>
 		</EditorShell>
+	);
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+// Check an address — which zone and rates a shopper would get
+// ────────────────────────────────────────────────────────────────────────────
+
+interface AddressCheck {
+	zone: { id: string; name: string } | null;
+	reason: ZoneMatchReason | null;
+	currencies: Array<{ currency: string; options: ShippingRateOption[] }>;
+}
+
+const REASON_TEXT: Record<ZoneMatchReason, string> = {
+	area: "it lists this area",
+	postcode: "it lists this postcode",
+	region: "it lists this region",
+	country: "it covers the whole country",
+};
+
+/**
+ * Read-only: asks `admin/shipping/check`, which runs checkout's own zone
+ * matching and rate calculation for the address.
+ */
+function CheckAddressCard({
+	zones,
+	methods,
+}: {
+	zones: ShippingZone[];
+	methods: ShippingMethod[];
+}) {
+	const api = usePluginAPI();
+	const countryOpts = useMemo(() => countryOptions(), []);
+	const firstCountry = zones.flatMap((z) => z.locations.map((l) => l.country))[0] ?? null;
+	const [country, setCountry] = useState<string | null>(firstCountry);
+	const [region, setRegion] = useState("");
+	const [area, setArea] = useState("");
+	const [postalCode, setPostalCode] = useState("");
+	const [result, setResult] = useState<AddressCheck | null>(null);
+	const [checking, setChecking] = useState(false);
+	const ids = useId();
+	const table = country ? REGION_TABLE[country] : undefined;
+	// Priced for an empty basket, these show only their base price.
+	const weightBased = useMemo(
+		() => new Set(methods.filter((m) => m.type === "weight_based").map((m) => m.id)),
+		[methods],
+	);
+	// A result is for the address it was asked for: editing clears it.
+	const edit =
+		<T,>(set: (value: T) => void) =>
+		(value: T) => {
+			set(value);
+			setResult(null);
+		};
+
+	async function check(event: FormEvent) {
+		event.preventDefault();
+		if (!country) return;
+		setChecking(true);
+		try {
+			setResult(
+				await api.post<AddressCheck>("admin/shipping/check", {
+					country,
+					region,
+					area,
+					postalCode,
+				}),
+			);
+		} catch (err) {
+			setResult(null);
+			toast.error("Check failed", err instanceof Error ? err.message : undefined);
+		} finally {
+			setChecking(false);
+		}
+	}
+
+	return (
+		<Card title="Check an address">
+			<form onSubmit={check}>
+				<p style={{ margin: "0 0 8px", color: T.textMuted, fontSize: "0.9em" }}>
+					See which zone an address gets, why, and the options a shopper there would be offered in
+					each currency. Nothing is saved.
+				</p>
+				<div
+					style={{
+						display: "grid",
+						gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 12rem), 1fr))",
+						gap: 8,
+					}}
+				>
+					<FormField label="Country" htmlFor={`${ids}-country`}>
+						<Combobox
+							id={`${ids}-country`}
+							value={country}
+							onChange={(next) => {
+								edit(setCountry)(next);
+								setRegion("");
+							}}
+							options={countryOpts}
+							placeholder="Choose a country…"
+						/>
+					</FormField>
+					<FormField label={country ? regionLabel(country) : "Region"} htmlFor={`${ids}-region`}>
+						{table ? (
+							<Select
+								id={`${ids}-region`}
+								value={region}
+								onChange={(e) => edit(setRegion)(e.currentTarget.value)}
+							>
+								<option value="">Elsewhere / not given</option>
+								{table.regions.map((r) => (
+									<option key={r.code} value={r.code}>
+										{r.name}
+									</option>
+								))}
+							</Select>
+						) : (
+							<Input
+								id={`${ids}-region`}
+								value={region}
+								onChange={(e) => edit(setRegion)(e.currentTarget.value)}
+								maxLength={64}
+								placeholder="Code, optional"
+							/>
+						)}
+					</FormField>
+					<FormField label="Area" htmlFor={`${ids}-area`}>
+						<Input
+							id={`${ids}-area`}
+							value={area}
+							onChange={(e) => edit(setArea)(e.currentTarget.value)}
+							maxLength={80}
+							placeholder="e.g. Westlands, optional"
+						/>
+					</FormField>
+					<FormField label="Postcode" htmlFor={`${ids}-postcode`}>
+						<Input
+							id={`${ids}-postcode`}
+							value={postalCode}
+							onChange={(e) => edit(setPostalCode)(e.currentTarget.value)}
+							maxLength={16}
+							placeholder="Optional"
+						/>
+					</FormField>
+				</div>
+				<Button type="submit" variant="primary" disabled={!country || checking}>
+					{checking ? "Checking…" : "Check"}
+				</Button>
+			</form>
+			<div aria-live="polite" style={{ marginTop: result ? 12 : 0 }}>
+				{result &&
+					(result.zone && result.reason ? (
+						<>
+							<p style={{ margin: "0 0 8px" }}>
+								Zone <strong>{result.zone.name}</strong>, because {REASON_TEXT[result.reason]}.
+							</p>
+							{result.currencies.map((c) => (
+								<div key={c.currency} style={{ marginBottom: 8 }}>
+									<strong style={{ fontSize: "0.9em" }}>{c.currency}</strong>
+									{c.options.length === 0 ? (
+										<p style={{ margin: "2px 0 0", color: T.textMuted, fontSize: "0.85em" }}>
+											No method has a price in {c.currency}, so shoppers paying in it see no
+											options.
+										</p>
+									) : (
+										<ul style={{ margin: "2px 0 0", paddingLeft: 18 }}>
+											{c.options.map((o) => (
+												<li key={o.methodId}>
+													{o.label}: {weightBased.has(o.methodId) ? "from " : ""}
+													<MoneyMinor amount={o.amount.amount} currency={o.amount.currency} />
+													{weightBased.has(o.methodId) ? ", plus the weight charge" : ""}
+												</li>
+											))}
+										</ul>
+									)}
+								</div>
+							))}
+							<p style={{ margin: 0, color: T.textMuted, fontSize: "0.85em" }}>
+								Prices are for an empty basket: weight-based rates show their base price, and free
+								shipping with a minimum order isn't listed.
+							</p>
+						</>
+					) : (
+						<p style={{ margin: 0 }}>
+							No zone matches this address, so a shopper there sees no shipping options.
+						</p>
+					))}
+			</div>
+		</Card>
 	);
 }
 
