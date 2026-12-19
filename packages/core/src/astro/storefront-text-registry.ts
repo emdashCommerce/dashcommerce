@@ -390,6 +390,18 @@ export const STOREFRONT_TEXT_GROUPS: readonly StorefrontTextGroup[] = [
 			{ key: "checkout.postal", label: "Postal code", default: "Postal code" },
 			{ key: "checkout.optional", label: "Optional suffix", default: "(optional)" },
 			{ key: "checkout.region", label: "State or region", default: "State or region" },
+			{
+				key: "checkout.regionChoose",
+				label: "Choose a region",
+				description: "First choice in the region list. {label} is the country's word for a region, such as county.",
+				default: "Choose your {label}",
+			},
+			{
+				key: "checkout.regionElsewhere",
+				label: "Elsewhere in the country",
+				description: "Last choice in the region list, for places no shipping zone names.",
+				default: "Elsewhere",
+			},
 			{ key: "checkout.getRates", label: "Get shipping options", default: "Get shipping options →" },
 			{ key: "checkout.lookingUpRates", label: "Looking up rates", default: "Looking up rates…" },
 			{ key: "checkout.chooseShipping", label: "Choose shipping", default: "Choose shipping" },
