@@ -722,8 +722,42 @@ function isActive(href: string | undefined): boolean {
     .nav-trigger { display: flex; }
     .logo { margin-right: auto; }
     .header-actions { margin-left: 0; }
-    /* Hide currency label on small screens, keep swatch */
-    .header-actions :global(.emdash-currency-label) { display: none; }
+  }
+
+  /* Below 1100px the desktop nav, the picker's label and the "empty your
+     cart" hint don't fit in one row, and the cart is pushed off-screen. Keep
+     the picker to its select. The hint stays for screen readers (the
+     select's aria-describedby) and in the select's title. */
+  @media (max-width: 1100px) {
+    .header-actions :global(.dc-currency-switcher__label) { display: none; }
+    .header-actions :global(.dc-currency-switcher__hint) {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border: 0;
+    }
+  }
+
+  /* The menu button and the actions keep their size. On phones a long shop
+     name gives way and ends in an ellipsis instead of pushing the cart off. */
+  .nav-trigger,
+  .header-actions { flex-shrink: 0; }
+  @media (max-width: 480px) {
+    .header-row { gap: .75rem; padding-left: 1rem; padding-right: 1rem; }
+    .header-actions { gap: .25rem; }
+    .header-row .logo { flex-shrink: 1; min-width: 0; }
+    .header-row .logo :global(.site-logo-text) {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .header-row .logo :global(.site-logo-img) { max-width: 100%; }
   }
 
   @media (min-width: 901px) {
