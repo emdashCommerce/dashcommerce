@@ -709,6 +709,20 @@ export const STOREFRONT_TEXT_GROUPS: readonly StorefrontTextGroup[] = [
 			{ key: "email.receipt.viewOrderText", label: "View order (text)", default: "View your order: {url}" },
 			{ key: "email.receipt.downloads", label: "Downloads heading", default: "Downloads" },
 			{ key: "email.receipt.questions", label: "Questions line", default: "Questions? Just reply to this email." },
+			{ key: "email.counterLink.subject", label: "Counter payment link subject", default: "Pay {amount} to {site}" },
+			{ key: "email.counterLink.heading", label: "Counter payment link heading", default: "Pay for your purchase" },
+			{
+				key: "email.counterLink.intro",
+				label: "Counter payment link intro",
+				description: "Plain text, not HTML: {amount} is shown in bold.",
+				default: "Here is the link to pay {amount} for your purchase at {site}.",
+			},
+			{ key: "email.counterLink.button", label: "Counter payment link button", default: "Pay {amount}" },
+			{
+				key: "email.counterLink.done",
+				label: "Counter payment link closing line",
+				default: "Your purchase is complete once the shop's screen shows it as paid.",
+			},
 			{
 				key: "email.abandoned.subjectOne",
 				label: "Abandoned subject (one item)",

@@ -745,7 +745,7 @@ describe("counter sale: currency", () => {
 	});
 });
 
-describe("counter sale: what this version leaves out", () => {
+describe("counter sale: refusals", () => {
 	it("hides every counter route while counter sales are off", async () => {
 		const { ctx, kvStore, started } = shop();
 		kvStore.set("settings:counterSalesEnabled", false);
@@ -756,7 +756,7 @@ describe("counter sale: what this version leaves out", () => {
 		expect(started).toHaveLength(0);
 	});
 
-	it("refuses a vendor's product and leaves it out of the product list", async () => {
+	it("refuses a vendor's product when no method splits the payment, and leaves it out of the list", async () => {
 		const { ctx, products, started } = shop();
 		const mug = products.get("prod_mug");
 		if (!mug) throw new Error("no mug");

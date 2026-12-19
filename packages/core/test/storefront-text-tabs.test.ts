@@ -40,6 +40,7 @@ describe("storefront text tabs", () => {
 			"Failed payment",
 			"Subscription renewal",
 			"Review request",
+			"Counter payment link",
 		]);
 		const receipt = emails?.sections.find((s) => s.title === "Order receipt");
 		expect(receipt?.entries.every((e) => e.key.startsWith("email.receipt."))).toBe(true);
