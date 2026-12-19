@@ -16,8 +16,9 @@
  */
 
 import type { PluginContext, RouteContext } from "emdash";
+import { EARLIER_PAYMENT_PROCESSING, recordAttempt, stopEarlierAttempt } from "../cart/attempt";
 import { type PricingPolicy, recalculate } from "../cart/calculate";
-import { createLock, newLock, releaseLock, sumActiveLocksForProduct } from "../cart/lock";
+import { holdStock, releaseLock, sumActiveLocksForProduct } from "../cart/lock";
 import {
 	PRICES_INCLUDE_TAX_UNSUPPORTED,
 	freezeIncludedTax,
@@ -208,10 +209,12 @@ export async function repriceAndCheckStock(ctx: PluginContext, cart: CartState):
 					contentQuantity,
 					...(baselineAt ? { baselineAt } : {}),
 				})) ?? 0;
+			// The shopper's own earlier hold doesn't count against them.
 			const locked = await sumActiveLocksForProduct(
 				ctx,
 				line.productId,
 				line.variantId ?? undefined,
+				{ excludeSessionId: cart.sessionId },
 			);
 			const available = onHand - locked;
 			if (line.quantity > available && fields.backorders === "no") {
@@ -369,7 +372,22 @@ export const checkoutRoutes = {
 			const input = (routeCtx.input ?? {}) as {
 				customerEmail?: string;
 				notes?: string;
+				/** The total the shopper saw on the Pay button. */
+				expectedTotal?: { amount?: unknown; currency?: unknown };
 			};
+			const expected = input.expectedTotal;
+			if (
+				expected !== undefined &&
+				(typeof expected !== "object" ||
+					expected === null ||
+					!Number.isInteger(expected.amount) ||
+					typeof expected.currency !== "string")
+			) {
+				return new Response(
+					JSON.stringify({ error: "expectedTotal must be { amount: integer, currency: string }" }),
+					{ status: 400, headers: { "Content-Type": "application/json" } },
+				);
+			}
 
 			const { sessionId } = resolveSessionId(routeCtx.request);
 			const cart = await getCart(ctx, sessionId);
@@ -473,7 +491,13 @@ export const checkoutRoutes = {
 					{ status: 409 },
 				);
 			}
-			if (totalsChanged(withContact, recalculated)) {
+			// Never charge a total the shopper didn't see: the stored cart may
+			// have changed (another tab) since the Pay button showed it.
+			const differsFromShown =
+				expected !== undefined &&
+				(expected.amount !== recalculated.total.amount ||
+					String(expected.currency).toUpperCase() !== recalculated.total.currency);
+			if (totalsChanged(withContact, recalculated) || differsFromShown) {
 				await save(ctx, recalculated);
 				return new Response(
 					JSON.stringify({
@@ -491,19 +515,25 @@ export const checkoutRoutes = {
 				});
 			}
 			await save(ctx, recalculated);
+			// Stop the shopper's earlier attempt first, so both can't be paid.
+			if (!(await stopEarlierAttempt(ctx, sessionId))) {
+				return Response.json(EARLIER_PAYMENT_PROCESSING, { status: 409 });
+			}
 
 			const orderDraftId = randomId();
+			// Kept on the draft only, so a late payment for this attempt can
+			// be checked against a later one that was already paid.
+			const startedCart: CartState = {
+				...recalculated,
+				checkoutStartedAt: new Date().toISOString(),
+			};
 			let reserved = false;
 
 			try {
-				// Stock soft-lock.
-				if (stockEntries.length > 0) {
-					await createLock(
-						ctx,
-						newLock(orderDraftId, sessionId, stockEntries, { ttlMs: LOCK_TTL_MS }),
-					);
-					reserved = true;
-				}
+				// Stock soft-lock. It replaces this shopper's earlier hold, so
+				// pressing Pay again doesn't reserve the same units twice.
+				await holdStock(ctx, orderDraftId, sessionId, stockEntries, { ttlMs: LOCK_TTL_MS });
+				reserved = stockEntries.length > 0;
 
 				// Vendor split (Connect). When enabled and cart has vendor items,
 				// route the PI to the connected account with an application fee.
@@ -551,7 +581,7 @@ export const checkoutRoutes = {
 				// Snapshot for webhook replay.
 				await ctx.kv.set(`${DRAFT_PREFIX}${orderDraftId}`, {
 					cart: freezeIncludedTax(
-						sellerSplits ? { ...recalculated, sellerSplits } : recalculated,
+						sellerSplits ? { ...startedCart, sellerSplits } : startedCart,
 						policy,
 					),
 					ttlMs: DRAFT_TTL_MS,
@@ -580,6 +610,12 @@ export const checkoutRoutes = {
 				);
 
 				reserved = false;
+				await recordAttempt(ctx, sessionId, {
+					orderDraftId,
+					providerId: "stripe",
+					kind: "intent",
+					reference: pi.id,
+				});
 				// Return a raw Response to match the wire shape of every other
 				// storefront route (cart/*, orders/*, etc.). Returning a plain
 				// object would trigger emdash's default `apiSuccess(data)`
@@ -775,6 +811,10 @@ export const checkoutRoutes = {
 			// shortcut: a free cart still needs a configured provider to reach this point; move the provider checks below it if free-only stores appear.
 			if (recalculated.total.amount <= 0) {
 				await save(ctx, recalculated);
+				// An earlier paid attempt for this cart could still be paid.
+				if (!(await stopEarlierAttempt(ctx, sessionId))) {
+					return Response.json(EARLIER_PAYMENT_PROCESSING, { status: 409 });
+				}
 				return placeFreeOrder(ctx, recalculated, routeCtx.request, getPublicSiteUrl(ctx));
 			}
 			if (!provider.supportsCurrency(recalculated.currency)) {
@@ -804,21 +844,26 @@ export const checkoutRoutes = {
 				}
 			}
 			await save(ctx, recalculated);
+			// As in create-intent.
+			if (!(await stopEarlierAttempt(ctx, sessionId))) {
+				return Response.json(EARLIER_PAYMENT_PROCESSING, { status: 409 });
+			}
 
 			const orderDraftId = randomId();
+			// On the draft only, as in create-intent.
+			const startedCart: CartState = {
+				...recalculated,
+				checkoutStartedAt: new Date().toISOString(),
+			};
 			let reserved = false;
 
 			try {
-				if (stockEntries.length > 0) {
-					await createLock(
-						ctx,
-						newLock(orderDraftId, sessionId, stockEntries, { ttlMs: LOCK_TTL_MS }),
-					);
-					reserved = true;
-				}
+				// Replaces this shopper's earlier hold, as in create-intent.
+				await holdStock(ctx, orderDraftId, sessionId, stockEntries, { ttlMs: LOCK_TTL_MS });
+				reserved = stockEntries.length > 0;
 
 				await ctx.kv.set(`${DRAFT_PREFIX}${orderDraftId}`, {
-					cart: freezeIncludedTax(recalculated, policy),
+					cart: freezeIncludedTax(startedCart, policy),
 					ttlMs: DRAFT_TTL_MS,
 					createdAt: new Date().toISOString(),
 					providerId: provider.id,
@@ -1253,7 +1298,7 @@ export const checkoutRoutes = {
 				}
 				const snapshot: CheckoutDraftSnapshot = {
 					cart: freezeIncludedTax(
-						sellerSplits ? { ...recalculated, sellerSplits } : recalculated,
+						sellerSplits ? { ...startedCart, sellerSplits } : startedCart,
 						policy,
 					),
 					ttlMs: DRAFT_TTL_MS,
@@ -1272,6 +1317,12 @@ export const checkoutRoutes = {
 					}
 					await ctx.kv.set(draftKey(orderDraftId), snapshot);
 					reserved = false;
+					await recordAttempt(ctx, sessionId, {
+						orderDraftId,
+						providerId: provider.id,
+						kind: "checkout",
+						reference: checkoutResult.checkoutReference,
+					});
 					return new Response(
 						JSON.stringify({
 							kind: "on_page",
@@ -1300,6 +1351,13 @@ export const checkoutRoutes = {
 
 				await ctx.kv.set(draftKey(orderDraftId), snapshot);
 				reserved = false;
+				await recordAttempt(ctx, sessionId, {
+					orderDraftId,
+					providerId: provider.id,
+					kind: "checkout",
+					reference: checkoutResult.checkoutReference,
+					checkoutUrl: checkoutResult.redirectUrl,
+				});
 
 				return new Response(
 					JSON.stringify({

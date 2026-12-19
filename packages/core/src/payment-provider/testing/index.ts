@@ -12,6 +12,8 @@
 import { minorUnitsFactor, parse } from "../../money";
 import { isRefundRefusedError } from "../errors";
 import type {
+	CancelCheckoutInput,
+	CancelCheckoutResult,
 	CreateRefundInput,
 	InitCheckoutInput,
 	InitCheckoutResult,
@@ -36,7 +38,8 @@ export type PaymentProviderConformanceGap =
 	| "refundRefusal"
 	| "registration"
 	| "subscriptions"
-	| "subscriptionTrials";
+	| "subscriptionTrials"
+	| "cancelCheckout";
 
 export interface PaymentProviderConformanceHttpRequest {
 	url: string;
@@ -142,6 +145,11 @@ export interface PaymentProviderConformanceOptions {
 	subscriptions?: PaymentProviderSubscriptionFixtures;
 	/** Free-trial fixtures; see {@link PaymentProviderSubscriptionTrialFixtures}. */
 	subscriptionTrials?: PaymentProviderSubscriptionTrialFixtures;
+	/**
+	 * The earlier checkout to stop; required when the provider implements
+	 * `cancelCheckout`. `respond` answers its HTTP.
+	 */
+	cancelCheckout?: CancelCheckoutInput;
 }
 
 export interface PaymentProviderConformanceCheck {
@@ -382,6 +390,12 @@ function isPaymentStatusResult(value: unknown): value is PaymentStatusResult {
 	if (!value || typeof value !== "object") return false;
 	const result = value as PaymentStatusResult;
 	return result.status === "pending" || result.status === "succeeded" || result.status === "failed";
+}
+
+function isCancelCheckoutResult(value: unknown): value is CancelCheckoutResult {
+	if (!value || typeof value !== "object") return false;
+	const status = (value as CancelCheckoutResult).status;
+	return status === "cancelled" || status === "paid" || status === "processing";
 }
 
 function refundInput(
@@ -799,6 +813,50 @@ async function runRefundRefusal(
 	});
 }
 
+async function runCancelCheckout(options: PaymentProviderConformanceOptions): Promise<void> {
+	await withoutNetwork(async () => {
+		const provider = options.createProvider();
+		if (provider.cancelCheckout === undefined) return;
+		assert(
+			typeof provider.cancelCheckout === "function",
+			"cancelCheckout, when present, must be a function",
+		);
+		const input = options.cancelCheckout;
+		assert(
+			input,
+			"a provider with cancelCheckout needs `cancelCheckout` fixtures in its conformance test",
+		);
+
+		const result = await provider.cancelCheckout(
+			successRuntime(options.respond),
+			input,
+			options.credentials,
+		);
+		assert(
+			isCancelCheckoutResult(result),
+			`cancelCheckout must return { status: "cancelled" | "paid" | "processing" }, got ${JSON.stringify(result)}`,
+		);
+
+		// Core goes on with the new attempt after an error, but must not be
+		// told an earlier checkout was stopped when the provider never said so.
+		let failure: unknown;
+		let answered: unknown;
+		try {
+			answered = await provider.cancelCheckout(errorRuntime(), input, options.credentials);
+		} catch (err) {
+			failure = err;
+		}
+		assert(
+			failure !== undefined,
+			`cancelCheckout returned ${JSON.stringify(answered)} despite a provider HTTP error; throw an Error`,
+		);
+		assert(
+			failure instanceof Error && failure.message.trim().length > 0,
+			`cancelCheckout threw a non-Error value (${String(failure)}); provider errors must be Error instances callers can catch`,
+		);
+	});
+}
+
 function runRegistration(options: PaymentProviderConformanceOptions): void {
 	const provider = options.createProvider();
 	options.registry.register(provider);
@@ -891,6 +949,12 @@ export function paymentProviderConformanceChecks(
 			name: "card-check free trials follow the contract",
 			gap: gaps.subscriptionTrials,
 			run: () => runSubscriptionTrials(options),
+		},
+		{
+			id: "cancelCheckout",
+			name: "cancelCheckout reports where the earlier checkout stands and throws on provider errors",
+			gap: gaps.cancelCheckout,
+			run: () => runCancelCheckout(options),
 		},
 	];
 }

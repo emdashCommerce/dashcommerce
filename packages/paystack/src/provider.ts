@@ -1471,7 +1471,8 @@ export const paystackPaymentProvider: PaymentProvider = {
 		secretKey: {
 			label: "Paystack secret or restricted key",
 			prefixes: ["sk_test_", "sk_live_", "rk_test_", "rk_live_"],
-			help: "Best: a restricted key with transactions:write and disputes_refunds:write only.",
+			// Paystack has no API to cancel one checkout; the timeout is account-wide.
+			help: "Best: a restricted key with transactions:write and disputes_refunds:write only. Paystack can't cancel an earlier checkout. To limit how long an abandoned checkout can still be paid, set Payment Session Timeout in your Paystack dashboard (for example 30 minutes).",
 		},
 		webhookSecret: {
 			label: "Paystack webhook signing secret",

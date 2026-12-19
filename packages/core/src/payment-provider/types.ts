@@ -520,6 +520,25 @@ export interface StartTrialSubscriptionInput {
 	currency: string;
 }
 
+/** The earlier checkout `cancelCheckout` is asked to stop. */
+export interface CancelCheckoutInput {
+	/** The `checkoutReference` that `initCheckout` returned for it. */
+	checkoutReference: string;
+	/** The `redirectUrl` that `initCheckout` returned, for a hosted checkout. */
+	checkoutUrl?: string;
+	orderDraftId: string;
+}
+
+/**
+ * Where the earlier checkout stands. `cancelled` also covers one that had
+ * already expired, been cancelled or failed: it can no longer be paid.
+ * `paid` and `processing` mean it can't be stopped, so core refuses the new
+ * attempt.
+ */
+export interface CancelCheckoutResult {
+	status: "cancelled" | "paid" | "processing";
+}
+
 export interface PaymentStatusResult {
 	status: "pending" | "succeeded" | "failed";
 	paymentReference?: string;
@@ -732,6 +751,21 @@ export interface PaymentProvider {
 		paymentReference: string,
 		credentials: PaymentProviderCredentials,
 	): Promise<PaymentStatusResult>;
+
+	/**
+	 * Optional: stop an earlier checkout that hasn't been paid, so pressing
+	 * Pay again doesn't leave two payable at once. Core calls it before it
+	 * starts the shopper's next attempt. Throw an `Error` when the provider
+	 * can't say (an outage or an unclear answer); core then logs a warning
+	 * and goes on, and a late payment for the earlier attempt is still held
+	 * as a duplicate. Without this method the earlier checkout stays open
+	 * until the provider expires it.
+	 */
+	cancelCheckout?(
+		ctx: PaymentProviderRuntimeContext,
+		input: CancelCheckoutInput,
+		credentials: PaymentProviderCredentials,
+	): Promise<CancelCheckoutResult>;
 
 	/**
 	 * Provider-managed subscription lifecycle. Optional and independent;
