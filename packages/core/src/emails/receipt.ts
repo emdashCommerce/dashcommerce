@@ -18,7 +18,7 @@ import {
 } from "../astro/storefront-text";
 import { taxRows } from "../astro/tax-rows";
 import type { Order, OrderItem } from "../types";
-import { formatMoney, greet } from "./format";
+import { formatMoney, greetAddress } from "./format";
 import { escapeHtml, renderHtml } from "./layout";
 
 interface ReceiptDownload {
@@ -53,7 +53,7 @@ export function composeOrderReceipt(input: ComposeReceiptInput): ComposedEmail {
 	const subject = t("email.receipt.subject", text, vars);
 
 	const textLines = [
-		greet(order.billingAddress.firstName, text),
+		greetAddress(order.billingAddress, text),
 		"",
 		t("email.receipt.thanksText", text),
 		"",
@@ -128,7 +128,7 @@ export function composeOrderReceipt(input: ComposeReceiptInput): ComposedEmail {
 
 	const body = `
 	<h1>${escapeHtml(t("email.receipt.heading", text, vars))}</h1>
-	<p>${escapeHtml(greet(order.billingAddress.firstName, text))}</p>
+	<p>${escapeHtml(greetAddress(order.billingAddress, text))}</p>
 	<p>${interpolate(escapeHtml(t("email.receipt.thanksHtml", text)), { total: `<strong>${escapeHtml(formatMoney(order.total))}</strong>` })}</p>
 
 	<h2>${escapeHtml(t("email.receipt.items", text))}</h2>

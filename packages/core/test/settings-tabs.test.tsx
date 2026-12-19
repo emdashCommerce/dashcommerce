@@ -78,5 +78,8 @@ describe("Settings tabs", () => {
 		expect(tabForKey("downloadTokenTtlHours")).toBe("downloads");
 		expect(tabForKey("downloadGrantExpiryDays")).toBe("downloads");
 		expect(tabForKey("abandonedCartDelayHours")).toBe("marketing");
+		expect(tabForKey("counterSalesEnabled")).toBe("counter");
+		expect(tabForKey("counterIdleMinutes")).toBe("counter");
+		expect(tabForKey("storeEmail")).toBe("counter");
 	});
 });

@@ -6,7 +6,7 @@
 import type { PluginContext } from "emdash";
 import { loadStorefrontTextOverridesFromKv, t, type StorefrontTextMap } from "../astro/storefront-text";
 import type { Order, Refund } from "../types";
-import { formatMoney, greet } from "./format";
+import { formatMoney, greetAddress } from "./format";
 import { escapeHtml, renderHtml } from "./layout";
 import type { ComposedEmail } from "./receipt";
 
@@ -30,7 +30,7 @@ export function composeRefundReceipt(
 	const subject = t("email.refund.subject", text, vars);
 
 	const textBody = [
-		greet(order.billingAddress.firstName, text),
+		greetAddress(order.billingAddress, text),
 		"",
 		t("email.refund.body", text, vars),
 		refund.reason ? t("email.refund.reason", text, vars) : "",
@@ -44,7 +44,7 @@ export function composeRefundReceipt(
 
 	const body = `
 	<h1>${escapeHtml(t("email.refund.heading", text))}</h1>
-	<p>${escapeHtml(greet(order.billingAddress.firstName, text))}</p>
+	<p>${escapeHtml(greetAddress(order.billingAddress, text))}</p>
 	<p>${escapeHtml(t("email.refund.body", text, vars))}</p>
 	${refund.reason ? `<p class="muted">${escapeHtml(t("email.refund.reason", text, vars))}</p>` : ""}
 	<p>${escapeHtml(t("email.refund.timing", text))}</p>
