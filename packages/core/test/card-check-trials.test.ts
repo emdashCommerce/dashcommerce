@@ -256,6 +256,32 @@ describe("card-check free trials", () => {
 		expect(await ctx.kv.list("card-check:pending:")).toEqual([]);
 	});
 
+	it("sends one started email that gives the trial's end date", async () => {
+		acme();
+		const { ctx, getCol } = makeRouteContext(SETTINGS);
+		const sent: Array<{ subject: string; text: string }> = [];
+		(ctx as unknown as { email: unknown }).email = {
+			async send(m: { subject: string; text: string }) {
+				sent.push(m);
+			},
+		};
+		await withDraft(ctx);
+
+		await deliver(ctx, { charge: true });
+		await deliver(ctx, { charge: true, eventId: "evt_check_again" });
+
+		const started = sent.filter((m) => m.subject.endsWith("subscription at Shop"));
+		expect(started).toHaveLength(1);
+		const check = checkOf(onlyOrder(getCol));
+		const trialEnd = new Date(check.trialEndsAt).toLocaleDateString("en-US", {
+			year: "numeric",
+			month: "long",
+			day: "numeric",
+		});
+		expect(started[0]?.text).toContain(`Your free trial runs until ${trialEnd}.`);
+		expect(started[0]?.text).toContain("https://shop.example/subscriptions/acme:PLN_trial.");
+	});
+
 	it("does nothing more when the charge is delivered again", async () => {
 		const acmePay = acme();
 		const { ctx, getCol } = makeRouteContext(SETTINGS);

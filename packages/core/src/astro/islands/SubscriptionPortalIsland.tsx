@@ -6,10 +6,10 @@ import { t, type StorefrontTextMap } from "../storefront-text";
 /**
  * Subscription self-service island.
  *
- * Customers arrive here via a signed token link emailed with their
- * subscription receipt (`/account/subscription?token=…`). The token
- * proves ownership; no login is required (DashCommerce uses
- * email-gated accounts).
+ * Customers arrive here via a signed link (`/subscriptions/<token>`) from
+ * their subscription emails or their account page. The token proves
+ * ownership; no login is required. An expired link offers to email a
+ * fresh one to the address on the subscription.
  *
  * Cancel / Pause / Resume forward to the subscription's provider. For
  * Stripe we also expose a "Manage billing" button that redirects to the
@@ -56,10 +56,21 @@ function formatMoney(m: Money, locale = "en-US") {
 
 const API = "/_emdash/api/plugins/dashcommerce";
 
+type LinkProblem = "expired" | "invalid";
+
+/** An expired or bad link, from the code the subscription routes send with a 401. */
+export function linkProblem(res: Response, body: { code?: string }): LinkProblem | null {
+	if (res.status !== 401) return null;
+	return body.code === "link_expired" ? "expired" : "invalid";
+}
+
 export default function SubscriptionPortalIsland({ token, text }: SubscriptionPortalIslandProps) {
 	const [sub, setSub] = useState<Subscription | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [pending, setPending] = useState(false);
+	const [link, setLink] = useState<LinkProblem | null>(null);
+	const [newLink, setNewLink] = useState<"idle" | "sending" | "sent">("idle");
+	const [newLinkError, setNewLinkError] = useState<string | null>(null);
 
 	async function reload() {
 		try {
@@ -69,7 +80,10 @@ export default function SubscriptionPortalIsland({ token, text }: SubscriptionPo
 			const body = (await res.json()) as {
 				subscription?: Subscription;
 				error?: unknown;
+				code?: string;
 			};
+			const problem = linkProblem(res, body);
+			if (problem) return setLink(problem);
 			if (!res.ok) {
 				setError(extractErrorMessage(body, t("sub.invalidLink", text)));
 				return;
@@ -99,8 +113,11 @@ export default function SubscriptionPortalIsland({ token, text }: SubscriptionPo
 					...(action === "cancel" ? { mode: providerManaged ? "immediate" : "at_period_end" } : {}),
 				}),
 			});
-			const body = (await res.json()) as { error?: unknown };
-			if (!res.ok) {
+			const body = (await res.json()) as { error?: unknown; code?: string };
+			const problem = linkProblem(res, body);
+			if (problem) {
+				setLink(problem);
+			} else if (!res.ok) {
 				setError(extractErrorMessage(body, t("sub.actionFailed", text)));
 			} else {
 				await reload();
@@ -122,7 +139,13 @@ export default function SubscriptionPortalIsland({ token, text }: SubscriptionPo
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ token, returnUrl: window.location.href }),
 			});
-			const body = (await res.json()) as { url?: string; error?: unknown };
+			const body = (await res.json()) as { url?: string; error?: unknown; code?: string };
+			const problem = linkProblem(res, body);
+			if (problem) {
+				setLink(problem);
+				setPending(false);
+				return;
+			}
 			if (!res.ok || !body.url) {
 				setError(extractErrorMessage(body, t("sub.portalFailed", text)));
 				setPending(false);
@@ -135,6 +158,43 @@ export default function SubscriptionPortalIsland({ token, text }: SubscriptionPo
 		}
 	}
 
+	async function requestNewLink() {
+		setNewLink("sending");
+		setNewLinkError(null);
+		try {
+			const res = await fetch(`${API}/subscriptions/new-link`, {
+				method: "POST",
+				credentials: "include",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ token }),
+			});
+			if (res.ok) return setNewLink("sent");
+			if (res.status === 401) return setLink("invalid");
+			setNewLinkError(t("sub.actionFailed", text));
+		} catch {
+			setNewLinkError(t("cart.networkError", text));
+		}
+		setNewLink("idle");
+	}
+
+	if (link === "invalid") return <p role="alert">{t("sub.invalidLink", text)}</p>;
+	if (link === "expired") {
+		return (
+			<section className="dc-sub-portal">
+				<p>{t("sub.linkExpired", text)}</p>
+				{newLink === "sent" ? (
+					<p aria-live="polite">{t("sub.newLinkSent", text)}</p>
+				) : (
+					<div className="dc-actions">
+						<button type="button" onClick={requestNewLink} disabled={newLink === "sending"}>
+							{newLink === "sending" ? t("sub.sendingNewLink", text) : t("sub.sendNewLink", text)}
+						</button>
+					</div>
+				)}
+				{newLinkError && <p role="alert">{newLinkError}</p>}
+			</section>
+		);
+	}
 	if (error) return <p role="alert">{error}</p>;
 	if (!sub) return <p>{t("sub.loading", text)}</p>;
 

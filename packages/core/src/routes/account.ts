@@ -37,6 +37,7 @@ import type {
 	Subscription,
 } from "../types";
 import { toPublicOrder, toPublicOrderItem } from "./orders-public";
+import { ACCOUNT_LINK_TTL_MS, subscriptionManageUrl } from "../subscriptions/tokens";
 import { toPublicSubscription } from "./subscriptions-public";
 import { isValidCountryCode } from "../astro/countries";
 import type { Address, CountryCode } from "../types";
@@ -323,9 +324,19 @@ const handleSubscriptions = withAccount(async (_r, ctx, { customer }) => {
 		where: { customerId: customer.id },
 		limit: 100,
 	});
-	return json({
-		items: res.items.map((r) => toPublicSubscription({ ...(r.data as Subscription), id: r.id })),
-	});
+	const items = await Promise.all(
+		res.items.map(async (r) => {
+			const sub = { ...(r.data as Subscription), id: r.id };
+			// The route already limits rows to the signed-in customer, so each
+			// link only ever opens that customer's own subscription.
+			const manageUrl =
+				sub.status === "canceled"
+					? null
+					: await subscriptionManageUrl(ctx, sub, { ttlMs: ACCOUNT_LINK_TTL_MS });
+			return { ...toPublicSubscription(sub), manageUrl };
+		}),
+	);
+	return json({ items });
 });
 
 const handlePortal = withAccount(

@@ -317,6 +317,8 @@ export const STOREFRONT_TEXT_TABS: readonly StorefrontTextTab[] = [
 			{ title: "Refund", prefixes: ["email.refund."] },
 			{ title: "Failed payment", prefixes: ["email.dunning."] },
 			{ title: "Subscription renewal", prefixes: ["email.renewal."] },
+			{ title: "Subscription started", prefixes: ["email.subscriptionStarted."] },
+			{ title: "Subscription link", prefixes: ["email.subscriptionLink."] },
 			{ title: "Review request", prefixes: ["email.review."] },
 			{ title: "Counter payment link", prefixes: ["email.counterLink."] },
 		],

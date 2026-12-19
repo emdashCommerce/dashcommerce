@@ -12,7 +12,9 @@
  *   - refund receipt             → routes/webhook.ts (charge.refunded)
  *   - abandoned cart             → abandoned-cart/recover.ts cron
  *   - dunning / payment-failed   → subscriptions/dunning.ts
- *   - subscription renewed       → routes/webhook.ts (invoice.payment_succeeded, cycle)
+ *   - subscription renewed       → routes/webhook.ts (Stripe cycle invoice; provider renewal charge)
+ *   - subscription started       → subscriptions/create.ts, subscriptions/provider.ts (first customer)
+ *   - subscription link          → routes/subscriptions-public.ts (subscriptions/new-link)
  *   - review request             → routes/admin-api.ts (order status → completed)
  *   - vendor invite              → vendors/onboarding.ts
  *   - vendor activated           → routes/webhook.ts (account.updated)
@@ -36,6 +38,11 @@ export {
 	composeSubscriptionRenewed,
 	sendSubscriptionRenewed,
 } from "./subscription-renewed";
+export { composeSubscriptionLink, sendSubscriptionLink } from "./subscription-link";
+export {
+	composeSubscriptionStarted,
+	sendSubscriptionStartedOnce,
+} from "./subscription-started";
 export {
 	composeVendorActivated,
 	composeVendorInvite,
