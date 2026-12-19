@@ -95,6 +95,7 @@ import {
 import { sendSettingsLink } from "../vendors/settings-token";
 import { parseShippingRules, storeCurrencies } from "../vendors/shipping";
 import { randomId } from "../util/ids";
+import { parseAreaList } from "../shipping/areas";
 import { parsePostcodeEntry, POSTCODE_MAX_ENTRIES } from "../shipping/postcodes";
 import { syncPayoutsFromStripe } from "../vendors/payouts";
 import { EDITOR_ROUTE_PERMISSION } from "./route-permissions";
@@ -1060,7 +1061,12 @@ function validateShippingZone(
 			) {
 				return { ok: false, error: "each location needs a country code" };
 			}
-			const l = loc as { country: string; regions?: unknown; postcodes?: unknown };
+			const l = loc as {
+				country: string;
+				regions?: unknown;
+				postcodes?: unknown;
+				areas?: unknown;
+			};
 			if (!/^[A-Z]{2}$/.test(l.country)) {
 				return {
 					ok: false,
@@ -1081,6 +1087,11 @@ function validateShippingZone(
 				const postcodes = validateZonePostcodes(l.country, l.postcodes);
 				if (!postcodes.ok) return postcodes;
 				if (postcodes.value.length > 0) location.postcodes = postcodes.value;
+			}
+			if (l.areas !== undefined) {
+				const areas = parseAreaList(l.areas);
+				if (!areas.ok) return { ok: false, error: `${l.country}: ${areas.error}` };
+				if (areas.value.length > 0) location.areas = areas.value;
 			}
 			locations.push(location);
 		}
