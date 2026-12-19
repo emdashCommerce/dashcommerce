@@ -90,7 +90,19 @@ describePaymentProviderConformance("PaymentProvider conformance (Flutterwave)", 
 				status: "successful",
 			});
 		}
+		if (parsed.pathname === "/v3/payment-plans/4242/cancel" && method === "PUT") {
+			return flutterwaveOk({ id: 4242, status: "cancelled" });
+		}
 		throw new Error(`Flutterwave conformance fixture has no response for ${method} ${url}`);
+	},
+	subscriptions: {
+		action: { providerSubscriptionId: "4242" },
+		webhookBodies: [
+			JSON.stringify({
+				event: "subscription.cancelled",
+				data: { id: 777, status: "cancelled", plan: { id: 4242 } },
+			}),
+		],
 	},
 	registry: {
 		register: () => {

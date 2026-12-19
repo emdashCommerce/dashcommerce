@@ -25,10 +25,11 @@
  */
 
 import type { PluginContext, RouteContext } from "emdash";
+import { isSubscriptionActionRefusedError } from "../payment-provider";
 import { createBillingPortalSession } from "../stripe/checkout-sessions";
 import type { StripeClientOptions } from "../stripe/client";
 import { findSubscription } from "../subscriptions/create";
-import { cancel, pause, resume } from "../subscriptions/lifecycle";
+import { cancel, pause, providerCanResume, resume } from "../subscriptions/lifecycle";
 import { renewalAmountOf } from "../subscriptions/renewal-amount";
 import { verifyToken } from "../subscriptions/tokens";
 import type { Customer, Subscription } from "../types";
@@ -65,6 +66,8 @@ export interface PublicSubscription {
 	cancelAtPeriodEnd: boolean;
 	/** Gateway that owns the subscription. Unset means Stripe. */
 	providerId?: string;
+	/** Whether the provider can resume it once cancelled or paused. */
+	canResume: boolean;
 }
 
 export function toPublicSubscription(sub: Subscription): PublicSubscription {
@@ -79,6 +82,7 @@ export function toPublicSubscription(sub: Subscription): PublicSubscription {
 		currentPeriodEnd: sub.currentPeriodEnd,
 		cancelAtPeriodEnd: sub.cancelAtPeriodEnd,
 		...(sub.providerId ? { providerId: sub.providerId } : {}),
+		canResume: providerCanResume(sub),
 	};
 }
 
@@ -144,6 +148,11 @@ async function handleCancel(routeCtx: RouteContext, _ctx?: PluginContext): Promi
 		});
 		return jsonResponse({ status: updated.status });
 	} catch (err) {
+		// The provider said no (already inactive, can't be reactivated):
+		// tell the customer why rather than answer 500.
+		if (isSubscriptionActionRefusedError(err)) {
+			return jsonResponse({ error: err.message, code: err.code }, 409);
+		}
 		ctx.log.error("Subscription cancel failed", {
 			subscriptionId: loaded.subscription.id,
 			error: err instanceof Error ? err.message : String(err),
@@ -200,6 +209,11 @@ async function handleResume(routeCtx: RouteContext, _ctx?: PluginContext): Promi
 		});
 		return jsonResponse({ status: updated.status });
 	} catch (err) {
+		// The provider said no (already inactive, can't be reactivated):
+		// tell the customer why rather than answer 500.
+		if (isSubscriptionActionRefusedError(err)) {
+			return jsonResponse({ error: err.message, code: err.code }, 409);
+		}
 		ctx.log.error("Subscription resume failed", {
 			subscriptionId: loaded.subscription.id,
 			error: err instanceof Error ? err.message : String(err),

@@ -12,7 +12,18 @@ interface Props {
   token: string;
 }
 
-const { token } = Astro.props;
+// A provider subscription's id has a colon (`paystack:PLN_…`), which a link
+// may carry encoded as %3A, and the route param arrives still encoded.
+// Tokens never contain a literal "%", so decoding once is safe.
+function decodeToken(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+const token = decodeToken(Astro.props.token);
 const text = await loadStorefrontTextOverrides();
 ---
 <SubscriptionPortalIsland client:load token={token} text={text} />

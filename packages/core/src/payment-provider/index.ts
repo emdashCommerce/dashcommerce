@@ -16,10 +16,14 @@ export type {
 	ProviderCredentialSetting,
 } from "./credentials";
 export {
+	CheckoutRefusedError,
 	CurrencyNotSupportedError,
+	isCheckoutRefusedError,
 	isCurrencyNotSupportedError,
 	isSplitNotPossibleError,
+	isSubscriptionActionRefusedError,
 	SplitNotPossibleError,
+	SubscriptionActionRefusedError,
 } from "./errors";
 export { createMockPaymentProvider } from "./mock-provider";
 export type { MockPaymentProviderOptions } from "./mock-provider";
@@ -62,6 +66,7 @@ export type {
 	CreatePayoutAccountInput,
 	ResolvePayoutAccountInput,
 	PaymentStatusResult,
+	ProviderSubscriptionActionInput,
 	ProviderSubscriptionInfo,
 	RefundResult,
 	VerifyWebhookInput,
