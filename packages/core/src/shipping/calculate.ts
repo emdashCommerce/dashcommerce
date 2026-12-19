@@ -210,6 +210,50 @@ export function pickupDetails(raw: PickupDetails | undefined): PickupDetails {
 	return out;
 }
 
+/** Storage may hold `enabled` as 1. */
+function isEnabled(method: ShippingMethod): boolean {
+	return method.enabled === true || (method.enabled as unknown) === 1;
+}
+
+/** A title compared without case or extra spaces; "" when there is none. */
+function titleKey(title: unknown): string {
+	return typeof title === "string" ? title.trim().replace(/\s+/g, " ").toLowerCase() : "";
+}
+
+/**
+ * The enabled methods checkout offers an address: those of the zone
+ * `pickZone` picks, then the local pickup methods of every other zone that
+ * covers the address, in zone order. So pickup set once on a country-wide
+ * zone stays on offer where a region zone sets the delivery rate. A pickup
+ * whose title the picked zone already offers is left out, so a pickup
+ * copied into the narrower zone doesn't show twice. Delivery methods of
+ * other zones are never offered: the picked zone's prices stand.
+ */
+export function methodsForAddress(
+	address: Address,
+	zones: ShippingZone[],
+	methods: ShippingMethod[],
+): { zone: ShippingZone; methods: ShippingMethod[] } | null {
+	const zone = pickZone(address, zones);
+	if (!zone) return null;
+	const own = methods.filter((m) => m.zoneId === zone.id && isEnabled(m));
+	const titles = new Set(own.map((m) => titleKey(m.title)));
+	const pickups: ShippingMethod[] = [];
+	const others = [...zones]
+		.sort((a, b) => a.order - b.order)
+		.filter((z) => z.id !== zone.id && matchesZone(address, z));
+	for (const other of others) {
+		for (const m of methods) {
+			if (m.zoneId !== other.id || !isEnabled(m) || m.config.type !== "local_pickup") continue;
+			const key = titleKey(m.title);
+			if (key && titles.has(key)) continue;
+			if (key) titles.add(key);
+			pickups.push(m);
+		}
+	}
+	return { zone, methods: [...own, ...pickups] };
+}
+
 export interface CalculateRatesInput {
 	items: CartLineItem[];
 	currency: string;

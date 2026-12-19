@@ -44,7 +44,7 @@ import { getVariant } from "../products/variants";
 import {
 	calculateRates,
 	checkedRegion,
-	pickZone,
+	methodsForAddress,
 	resolveShippingRates,
 	zoneAreas,
 	zoneRegions,
@@ -340,20 +340,8 @@ export const cartRoutes = {
 				allShippingRows(stores.shipping_zones),
 				allShippingRows(stores.shipping_methods),
 			]);
-			const available = new Set(
-				zones
-					.filter(
-						({ id }) =>
-							calculateRates({
-								items: platformItems,
-								currency: cart.currency,
-								methods: methods.filter((method) => method.zoneId === id),
-								couponsGiveFreeShipping: cart.coupons.some(
-									(coupon) => coupon.freeShipping && !coupon.vendorId,
-								),
-							}).length,
-					)
-					.map(({ id }) => id),
+			const couponsGiveFreeShipping = cart.coupons.some(
+				(coupon) => coupon.freeShipping && !coupon.vendorId,
 			);
 			const regionsByCountry = new Map<string, Set<string>>();
 			for (const zone of zones) {
@@ -371,11 +359,22 @@ export const cartRoutes = {
 				.sort(([a], [b]) => a.localeCompare(b))
 				.flatMap(([country, configured]) => {
 					const supportsRegion = (region: string) => {
-						const zone = pickZone(
+						// The methods checkout would offer there, pickups of broader
+						// zones included, so this list agrees with the options.
+						const offered = methodsForAddress(
 							{ country, region, city: "", line1: "", firstName: "", lastName: "", postalCode: "" },
 							zones,
+							methods,
 						);
-						return zone !== null && available.has(zone.id);
+						return (
+							offered !== null &&
+							calculateRates({
+								items: platformItems,
+								currency: cart.currency,
+								methods: offered.methods,
+								couponsGiveFreeShipping,
+							}).length > 0
+						);
 					};
 					const anyRegion = supportsRegion("");
 					const regions = [...configured].filter(supportsRegion).sort();
@@ -1038,20 +1037,23 @@ export const cartRoutes = {
 			}));
 			const items = await platformShippedItems(ctx, cart.items);
 			const required = items.some((item) => !item.isDigital);
-			const zone = pickZone(cart.shippingAddress, zones);
 			// When every physical line is a vendor's there is nothing for the
 			// platform to quote.
-			if (!zone || (!required && cart.items.some((item) => !item.isDigital))) {
+			if (!required && cart.items.some((item) => !item.isDigital)) {
 				return jsonResponse({ options: [], required }, withSessionCookie(setCookie));
 			}
 			// Fetch all methods and filter in JS — EmDash's .where builds SQLite-style
 			// SQL that breaks on Postgres (syntax error near "="). This fetch+filter
 			// approach works across both databases.
-			const methods = (await methodsStore.query({ limit: 200 })).items
-				.map((r) => ({ ...r.data, id: r.id }))
-				.filter(
-					(m) => m.zoneId === zone.id && (m.enabled === true || (m.enabled as unknown) === 1),
-				);
+			const offered = methodsForAddress(
+				cart.shippingAddress,
+				zones,
+				(await methodsStore.query({ limit: 200 })).items.map((r) => ({ ...r.data, id: r.id })),
+			);
+			if (!offered) {
+				return jsonResponse({ options: [], required }, withSessionCookie(setCookie));
+			}
+			const methods = offered.methods;
 
 			const options = await resolveShippingRates({ ctx, cart: { ...cart, items }, methods });
 			return jsonResponse({ options, required }, withSessionCookie(setCookie));
@@ -1096,22 +1098,21 @@ export const cartRoutes = {
 				...r.data,
 				id: r.id,
 			}));
-			const zone = pickZone(cart.shippingAddress, zones);
-			if (!zone) {
-				return errorResponse("No shipping zone matches the address", 409, setCookie);
-			}
 			// Fetch all methods and filter in JS — EmDash's .where builds SQLite-style
 			// SQL that breaks on Postgres (syntax error near "="). This fetch+filter
 			// approach works across both databases.
-			const methods = (await methodsStore.query({ limit: 200 })).items
-				.map((r) => ({ ...r.data, id: r.id }))
-				.filter(
-					(m) => m.zoneId === zone.id && (m.enabled === true || (m.enabled as unknown) === 1),
-				);
+			const offered = methodsForAddress(
+				cart.shippingAddress,
+				zones,
+				(await methodsStore.query({ limit: 200 })).items.map((r) => ({ ...r.data, id: r.id })),
+			);
+			if (!offered) {
+				return errorResponse("No shipping zone matches the address", 409, setCookie);
+			}
 			const options = await resolveShippingRates({
 				ctx,
 				cart: { ...cart, items: await platformShippedItems(ctx, cart.items) },
-				methods,
+				methods: offered.methods,
 			});
 			const chosen = options.find((o) => o.methodId === body.methodId);
 			if (!chosen) {

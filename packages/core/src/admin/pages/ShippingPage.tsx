@@ -1151,7 +1151,7 @@ function MethodEditor({
 					<FormField
 						label="Pickup location"
 						htmlFor={pickupIds.location}
-						description="The address shoppers collect from. Shown at checkout and on the order."
+						description="The address shoppers collect from. Shown at checkout and on the order. Offered to every address this zone covers, even where a narrower zone sets the delivery rates."
 					>
 						<textarea
 							id={pickupIds.location}

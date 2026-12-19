@@ -8,7 +8,7 @@
 import type { PluginContext } from "emdash";
 import type { CartState, ShippingMethod, ShippingZone } from "../types";
 import { platformShippedItems } from "../vendors/shipping";
-import { calculateRates, pickZone, resolveShippingRates } from "./calculate";
+import { calculateRates, methodsForAddress, resolveShippingRates } from "./calculate";
 
 /**
  * Pure helper: re-quote given methods already loaded (for unit tests).
@@ -77,16 +77,22 @@ export async function requoteShipping(ctx: PluginContext, cart: CartState): Prom
 		...r.data,
 		id: r.id,
 	}));
-	const zone = pickZone(cart.shippingAddress, zones);
-	if (!zone) {
+	// The zone's methods plus pickups of other zones that cover the address,
+	// so a chosen pickup from a broader zone survives the re-quote.
+	const offered = methodsForAddress(
+		cart.shippingAddress,
+		zones,
+		(await methodsStore.query({ limit: 200 })).items.map((r) => ({ ...r.data, id: r.id })),
+	);
+	if (!offered) {
 		return { ...cart, shippingMethod: undefined };
 	}
 
-	const methods = (await methodsStore.query({ limit: 200 })).items
-		.map((r) => ({ ...r.data, id: r.id }))
-		.filter((m) => m.zoneId === zone.id && (m.enabled === true || (m.enabled as unknown) === 1));
-
-	const options = await resolveShippingRates({ ctx, cart: { ...cart, items }, methods });
+	const options = await resolveShippingRates({
+		ctx,
+		cart: { ...cart, items },
+		methods: offered.methods,
+	});
 	const chosen = options.find((o) => o.methodId === cart.shippingMethod?.id);
 	if (!chosen) {
 		return { ...cart, shippingMethod: undefined };
