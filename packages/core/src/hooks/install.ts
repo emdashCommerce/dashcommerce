@@ -123,6 +123,7 @@ export async function onInstall(
 	await setIfMissing(ctx, "settings:taxMode", "flat");
 	await setIfMissing(ctx, "settings:flatTaxRatePercent", 0);
 	await setIfMissing(ctx, "settings:taxAppliesToShipping", false);
+	await setIfMissing(ctx, "settings:pricesIncludeTax", false);
 
 	// Inventory + review policy.
 	await setIfMissing(ctx, "settings:reviewsRequireApproval", true);

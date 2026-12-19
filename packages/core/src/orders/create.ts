@@ -21,10 +21,12 @@
  */
 
 import type { PluginContext, StorageCollection } from "emdash";
+import { recalculate } from "../cart/calculate";
 import { releaseLock } from "../cart/lock";
 import { type IssuedGrant, issueGrantsForOrder } from "../downloads/grant";
 import { OversoldError, decrementForOrderItem } from "../inventory/decrement";
 import { money, zero } from "../money";
+import { tableTaxResolver } from "../tax/calculate";
 import type { StripePaymentIntent } from "../stripe/payment-intents";
 import type {
 	CartState,
@@ -356,6 +358,37 @@ async function releaseOrderClaim(ctx: PluginContext, claimId: string): Promise<v
 	}
 }
 
+/**
+ * Settle the tax inside a cart priced under the shop's inclusive setting. The
+ * address may only be known now (hosted checkout collects it at the gateway),
+ * and may differ from the one the shopper started with. The tax is worked out
+ * from the final address with the policy frozen into the draft, so later changes
+ * to settings or the tax table cannot move it. The charge never moves: if the
+ * total would differ, or the draft carries no frozen policy (an older draft),
+ * the cart is kept as it was quoted. The frozen table never reaches the order.
+ */
+function settleIncludedTax(cart: CartState): CartState {
+	const details = cart.inclusiveTax;
+	if (details?.source !== "store") return cart;
+	const { frozen, ...kept } = details;
+	const plain: CartState = { ...cart, inclusiveTax: kept };
+	if (!frozen) return plain;
+	const priced = recalculate(plain, {
+		taxMode: frozen.mode,
+		flatTaxPercent: frozen.flatPercent,
+		taxAppliesToShipping: frozen.freightAll,
+		pricesIncludeTax: true,
+		...(frozen.mode === "table" ? { taxResolver: tableTaxResolver(frozen.rates) } : {}),
+	});
+	if (priced.total.amount !== cart.total.amount || !priced.inclusiveTax) return plain;
+	return {
+		...plain,
+		taxLines: priced.taxLines,
+		taxTotal: priced.taxTotal,
+		inclusiveTax: priced.inclusiveTax,
+	};
+}
+
 export async function createOrderFromPaymentIntent(
 	ctx: PluginContext,
 	input: CreateOrderInput,
@@ -396,7 +429,8 @@ async function createClaimedOrder(
 	ctx: PluginContext,
 	input: CreateOrderInput,
 ): Promise<{ order: Order; duplicate: boolean }> {
-	const { paymentIntent: pi, cartSnapshot: cart, orderDraftId, providerSplitRequested } = input;
+	const { paymentIntent: pi, orderDraftId, providerSplitRequested } = input;
+	const cart = settleIncludedTax(input.cartSnapshot);
 
 	const reconcile = reconcilePaymentAmount(
 		cart.total.amount,

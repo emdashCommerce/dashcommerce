@@ -168,8 +168,31 @@ export interface TaxLine {
 
 /** Server-established tax treatment persisted with a cart and copied to its order. */
 export interface InclusiveTaxDetails {
+	/** Percentage. For a table with several rates, the listed rates added together. */
 	rate: number;
 	label?: string;
+	/**
+	 * "store" when the shop's own settings say its prices include tax. The tax
+	 * is then worked out afresh from the settings on every recalculation. Absent
+	 * for a trusted integration's quote, which is kept as supplied.
+	 */
+	source?: "store";
+	/**
+	 * Server-side only, on a checkout draft (never on a cart response or an order):
+	 * the tax policy the shopper was quoted under, so settlement works out the tax
+	 * from the final address with it and not with whatever the settings are by then.
+	 */
+	frozen?: FrozenTaxPolicy;
+}
+
+/** The inclusive-tax policy as it stood when checkout began. */
+export interface FrozenTaxPolicy {
+	mode: "flat" | "table";
+	flatPercent: number;
+	/** The shop-wide "apply tax to shipping" setting. */
+	freightAll: boolean;
+	/** The whole tax table (table mode); the final address picks from it. */
+	rates: TaxRate[];
 }
 
 /** One vendor's shipping fee on a cart or order. The name is shown to the shopper. */

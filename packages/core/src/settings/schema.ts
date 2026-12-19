@@ -68,6 +68,7 @@ export const SETTINGS_KEYS = [
 	"taxMode",
 	"flatTaxRatePercent",
 	"taxAppliesToShipping",
+	"pricesIncludeTax",
 	"reviewsRequireApproval",
 	"reviewsRequirePurchase",
 	"downloadTokenTtlHours",
@@ -207,6 +208,7 @@ export function validateSettingsKey(
 		case "connectPlatformFeePercent":
 			return asPercent(value, key);
 		case "taxAppliesToShipping":
+		case "pricesIncludeTax":
 		case "allowSkinPreview":
 		case "reviewsRequireApproval":
 		case "reviewsRequirePurchase":

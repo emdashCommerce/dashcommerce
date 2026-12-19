@@ -1,6 +1,7 @@
 import type { PluginContext } from "emdash";
-import { loadTableTaxResolver } from "../tax/rates";
-import type { InclusiveTaxDetails, Money } from "../types";
+import { loadTaxRates } from "../tax/rates";
+import { tableTaxResolver } from "../tax/calculate";
+import type { CartState, FrozenTaxPolicy, InclusiveTaxDetails, Money } from "../types";
 import type { PricingPolicy } from "./calculate";
 
 const precalculatedTax = Symbol("precalculatedCheckoutTax");
@@ -53,9 +54,54 @@ export async function readPricingPolicy(ctx: TaxContext): Promise<PricingPolicy>
 	const taxAppliesToShipping =
 		(await ctx.kv.get<boolean>("settings:taxAppliesToShipping")) ?? false;
 	const policy: PricingPolicy = { taxMode, taxAppliesToShipping };
+	// Stripe Tax adds tax at Stripe, which cannot honour listed prices that
+	// already include it. `recalculate` ignores the setting in that mode and
+	// checkout refuses it (see `includedWithStripeTax`) instead of overcharging.
+	if ((await ctx.kv.get<boolean>("settings:pricesIncludeTax")) === true) {
+		policy.pricesIncludeTax = true;
+	}
 	if (taxMode === "flat") {
 		policy.flatTaxPercent = (await ctx.kv.get<number>("settings:flatTaxRatePercent")) ?? 0;
 	}
-	if (taxMode === "table") policy.taxResolver = await loadTableTaxResolver(ctx);
+	if (taxMode === "table") {
+		const rates = await loadTaxRates(ctx);
+		policy.taxRates = rates;
+		policy.taxResolver = tableTaxResolver(rates);
+	}
 	return policy;
+}
+
+/**
+ * Stripe Tax together with prices that include tax cannot be priced safely:
+ * Stripe would add tax on top of the listed price. A trusted quote is exempt.
+ */
+export function includedWithStripeTax(policy: PricingPolicy, trustedQuote: boolean): boolean {
+	return policy.taxMode === "stripe_tax" && policy.pricesIncludeTax === true && !trustedQuote;
+}
+
+export const PRICES_INCLUDE_TAX_UNSUPPORTED = {
+	error:
+		"Prices include tax cannot be combined with Stripe Tax. Turn off Prices include tax in Settings → Tax, or use the flat or table tax mode.",
+	code: "prices_include_tax_unsupported",
+} as const;
+
+/** A trusted integration's quote: supplied now, or already saved on the cart. */
+export function hasTrustedQuote(policy: PricingPolicy, cart: Pick<CartState, "inclusiveTax">): boolean {
+	return Boolean(policy.inclusiveTax || (cart.inclusiveTax && cart.inclusiveTax.source !== "store"));
+}
+
+/**
+ * The cart for a checkout draft. A cart priced under the shop's inclusive
+ * setting carries the policy it was priced under; this is kept in the draft
+ * only (server side), so settlement cannot drift with later settings changes.
+ */
+export function freezeIncludedTax(cart: CartState, policy: PricingPolicy): CartState {
+	if (cart.inclusiveTax?.source !== "store") return cart;
+	const frozen: FrozenTaxPolicy = {
+		mode: policy.taxMode === "table" ? "table" : "flat",
+		flatPercent: policy.flatTaxPercent ?? 0,
+		freightAll: policy.taxAppliesToShipping === true,
+		rates: policy.taxRates ?? [],
+	};
+	return { ...cart, inclusiveTax: { ...cart.inclusiveTax, frozen } };
 }

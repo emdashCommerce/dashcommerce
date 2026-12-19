@@ -33,10 +33,24 @@ const TAX_CLASS_OPTIONS = [
 	{ value: "shipping", label: "Shipping" },
 ];
 
-interface TaxSettings {
+export interface TaxSettings {
 	taxMode: TaxMode;
 	flatTaxRatePercent: number;
 	taxAppliesToShipping: boolean;
+	pricesIncludeTax: boolean;
+}
+
+/**
+ * Undo one failed save without touching any other field, and only if the field
+ * still holds the value that save tried to set (a later save of it wins).
+ */
+export function rollbackSetting<K extends keyof TaxSettings>(
+	cur: TaxSettings | null,
+	key: K,
+	attempted: TaxSettings[K],
+	previous: TaxSettings[K],
+): TaxSettings | null {
+	return cur && cur[key] === attempted ? { ...cur, [key]: previous } : cur;
 }
 
 export function TaxPage() {
@@ -62,6 +76,7 @@ export function TaxPage() {
 			flatTaxRatePercent:
 				typeof s.flatTaxRatePercent === "number" ? (s.flatTaxRatePercent as number) : 0,
 			taxAppliesToShipping: s.taxAppliesToShipping === true,
+			pricesIncludeTax: s.pricesIncludeTax === true,
 		});
 		setRates(rs.items ?? []);
 	}, [api]);
@@ -107,8 +122,12 @@ export function TaxPage() {
 		value: TaxSettings[K],
 	): Promise<void> {
 		if (!settings) return;
-		const next = { ...settings, [key]: value };
-		setSettings(next);
+		const previous = settings[key];
+		// Only this field is touched, by functional updates: a slow failed save of
+		// one field must not undo a later save of another.
+		const set = (v: TaxSettings[K]) => setSettings((cur) => (cur ? { ...cur, [key]: v } : cur));
+		const rollback = () => setSettings((cur) => rollbackSetting(cur, key, value, previous));
+		set(value);
 		setSavingSetting(key);
 		try {
 			await api.post("admin/settings", { [key]: value });
@@ -117,7 +136,7 @@ export function TaxPage() {
 				const body = (err as { body?: { errors?: Record<string, string> } }).body;
 				if (body?.errors?.[key]) {
 					toast.error("Invalid value", body.errors[key]);
-					setSettings(settings);
+					rollback();
 					return;
 				}
 			}
@@ -125,9 +144,9 @@ export function TaxPage() {
 				"Could not save",
 				err instanceof Error ? err.message : undefined,
 			);
-			setSettings(settings);
+			rollback();
 		} finally {
-			setSavingSetting(null);
+			setSavingSetting((cur) => (cur === key ? null : cur));
 		}
 	}
 
@@ -164,6 +183,16 @@ export function TaxPage() {
 							step={0.01}
 							suffix="%"
 							disabled={savingSetting === "flatTaxRatePercent"}
+						/>
+					</FormField>
+				)}
+				{settings.taxMode !== "stripe_tax" && (
+					<FormField description="When on, the prices you enter already include tax. Shoppers pay the listed price and shipping charge; the tax inside them is worked out and recorded on the order and receipt. Turn on Apply tax to shipping as well if your shipping charges include tax.">
+						<Toggle
+							label="Prices include tax"
+							checked={settings.pricesIncludeTax}
+							onChange={(next) => updateSetting("pricesIncludeTax", next)}
+							disabled={savingSetting === "pricesIncludeTax"}
 						/>
 					</FormField>
 				)}
