@@ -59,6 +59,7 @@ const EDITOR_ROUTES = [
 /** Admin-only throughout: no permission, so EmDash's `plugins:manage` default applies. */
 const ADMIN_ONLY_ROUTES = [
 	"admin/orders/refund",
+	"admin/orders/refund-hold/discard",
 	"admin/subscriptions/action",
 	"admin/subscription-invoice/refunds",
 	"admin/vendors/onboard-link",

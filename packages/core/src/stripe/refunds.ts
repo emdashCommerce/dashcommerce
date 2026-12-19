@@ -68,3 +68,27 @@ export async function retrieveRefund(
 		client,
 	});
 }
+
+export interface StripeRefundList {
+	data: StripeRefund[];
+	has_more: boolean;
+}
+
+/** One page (up to 100, newest first) of a PaymentIntent's refunds. */
+export async function listRefunds(
+	ctx: PluginContext,
+	paymentIntent: string,
+	client: StripeClientOptions,
+	startingAfter?: string,
+): Promise<StripeRefundList> {
+	return call<StripeRefundList>(ctx, {
+		method: "GET",
+		path: "/refunds",
+		params: {
+			payment_intent: paymentIntent,
+			limit: 100,
+			...(startingAfter ? { starting_after: startingAfter } : {}),
+		},
+		client,
+	});
+}

@@ -7,6 +7,7 @@ import { describe, expect, it } from "bun:test";
 import {
 	CheckoutRefusedError,
 	type PaymentProvider,
+	RefundRefusedError,
 	TrialNotPossibleError,
 	createMockPaymentProvider,
 	getPaymentProvider,
@@ -263,5 +264,60 @@ describe("conformance kit: free-trial check", () => {
 			},
 		});
 		await expect(trialsCheck(provider, fixtures)).rejects.toThrow(/TrialNotPossibleError/);
+	});
+});
+
+describe("conformance kit: refund refusals", () => {
+	const base = (): PaymentProviderConformanceOptions => ({
+		createProvider: () => createMockPaymentProvider({ id: "conformance-mock" }),
+		credentials: { secretKey: "test", webhookSecret: WEBHOOK_SECRET },
+		paymentReference: "mock_pay_conformance",
+		webhook: { rawBody: WEBHOOK_BODY, secret: WEBHOOK_SECRET, sign: () => "signed" },
+		registry: { register: () => {}, get: () => undefined },
+	});
+	/** A mock whose refund throws what `fail` returns. */
+	const failing = (fail: () => Error): PaymentProvider => ({
+		...createMockPaymentProvider({ id: "conformance-mock" }),
+		async refund() {
+			throw fail();
+		},
+	});
+	const refuse = () => new Response("{}", { status: 400 });
+	const run = (options: PaymentProviderConformanceOptions, id: string) => {
+		const check = paymentProviderConformanceChecks(options).find((c) => c.id === id);
+		if (!check) throw new Error(`no ${id} check`);
+		return check.run();
+	};
+
+	it("adds the refusal check only when a refusal fixture is given", () => {
+		expect(paymentProviderConformanceChecks(base()).some((c) => c.id === "refundRefusal")).toBe(
+			false,
+		);
+	});
+
+	it("passes a provider that throws RefundRefusedError on a refusal", async () => {
+		const options = {
+			...base(),
+			createProvider: () => failing(() => new RefundRefusedError("Below the minimum")),
+			refundRefusal: refuse,
+		};
+		await run(options, "refundRefusal");
+	});
+
+	it("fails a provider that reports a refusal as a plain Error", async () => {
+		const options = {
+			...base(),
+			createProvider: () => failing(() => new Error("Below the minimum")),
+			refundRefusal: refuse,
+		};
+		await expect(run(options, "refundRefusal")).rejects.toThrow("RefundRefusedError");
+	});
+
+	it("fails a provider that reports a provider error as refused", async () => {
+		const options = {
+			...base(),
+			createProviderForHttpError: () => failing(() => new RefundRefusedError("Bad gateway")),
+		};
+		await expect(run(options, "providerErrors")).rejects.toThrow("may hide a refund");
 	});
 });
