@@ -43,7 +43,7 @@ import type {
 } from "../../types";
 import { normalizeShippingShape, type ShippingShape } from "../shipping-shape";
 import { getCountryName } from "../../data/countries";
-import { REGION_TABLE, regionLabel, regionName } from "../../data/regions";
+import { REGION_TABLE, regionCode, regionLabel, regionName } from "../../data/regions";
 import { splitPostcodeEntries } from "../../shipping/postcodes";
 import { T } from "../theme";
 
@@ -422,7 +422,9 @@ function ZoneCard({
 					.map((l) => {
 						const parts: string[] = [];
 						if (l.regions && l.regions.length > 0) {
-							parts.push(l.regions.map((r) => regionName(l.country, r)).join(", "));
+							parts.push(
+								l.regions.map((r) => regionName(l.country, regionCode(l.country, r))).join(", "),
+							);
 						}
 						if (l.postcodes && l.postcodes.length > 0) {
 							parts.push(`postcodes ${l.postcodes.join(", ")}`);
@@ -598,7 +600,13 @@ function ZoneEditor({
 	);
 	// Region codes by country. Empty means the whole country.
 	const [regions, setRegions] = useState<Record<string, string[]>>(() =>
-		Object.fromEntries(initial?.locations.map((l) => [l.country, l.regions ?? []]) ?? []),
+		// As codes, so a region saved as "Lagos" or "NG-LA" opens as the Lagos chip.
+		Object.fromEntries(
+			initial?.locations.map((l) => [
+				l.country,
+				[...new Set((l.regions ?? []).map((r) => regionCode(l.country, r)))],
+			]) ?? [],
+		),
 	);
 	// Typed codes for countries without named regions, kept as typed.
 	const [regionText, setRegionText] = useState<Record<string, string>>(() =>

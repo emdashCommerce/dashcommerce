@@ -95,6 +95,7 @@ import {
 import { sendSettingsLink } from "../vendors/settings-token";
 import { parseShippingRules, storeCurrencies } from "../vendors/shipping";
 import { randomId } from "../util/ids";
+import { regionCode } from "../data/regions";
 import { parseAreaList } from "../shipping/areas";
 import { parsePostcodeEntry, POSTCODE_MAX_ENTRIES } from "../shipping/postcodes";
 import { syncPayoutsFromStripe } from "../vendors/payouts";
@@ -1078,8 +1079,11 @@ function validateShippingZone(
 				if (!Array.isArray(l.regions) || l.regions.some((r) => typeof r !== "string")) {
 					return { ok: false, error: "regions must be an array of strings" };
 				}
+				// Stored as codes, so "Lagos" and "NG-LA" both save as `LA`.
 				const regions = [
-					...new Set((l.regions as string[]).map((r) => r.trim()).filter(Boolean)),
+					...new Set(
+						(l.regions as string[]).map((r) => regionCode(l.country, r)).filter(Boolean),
+					),
 				];
 				if (regions.length > 0) location.regions = regions;
 			}

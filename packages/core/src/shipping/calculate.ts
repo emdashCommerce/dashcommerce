@@ -38,6 +38,15 @@ function normaliseCode(value: string | undefined): string {
 }
 
 /**
+ * A region as a code, the way the cart stores it (see `regionCode`), so a
+ * zone saved as "Lagos", "NG-LA" or "la" compares equal to an address in
+ * `LA`.
+ */
+function regionKey(country: string, value: string | undefined): string {
+	return normaliseCode(regionCode(normaliseCode(country), value ?? ""));
+}
+
+/**
  * How closely a zone matches the address: 0 not at all, 1 on the whole
  * country, 2 on one of the country's regions, 3 on its postcode, 4 on its
  * area (the address's `city`). A location that lists regions, postcodes or
@@ -46,14 +55,14 @@ function normaliseCode(value: string | undefined): string {
  */
 function matchLevel(address: Address, zone: ShippingZone): 0 | 1 | 2 | 3 | 4 {
 	const country = normaliseCode(address.country);
-	const region = normaliseCode(address.region);
+	const region = regionKey(country, address.region);
 	let level: 0 | 1 | 2 | 3 | 4 = 0;
 	for (const loc of zone.locations) {
 		if (normaliseCode(loc.country) !== country) continue;
 		const regions = loc.regions ?? [];
 		const postcodes = loc.postcodes ?? [];
 		const areas = loc.areas ?? [];
-		const inRegion = region !== "" && regions.some((r) => normaliseCode(r) === region);
+		const inRegion = region !== "" && regions.some((r) => regionKey(country, r) === region);
 		if (regions.length > 0 && !inRegion) continue;
 		if (postcodes.length > 0 && !postcodeMatches(address.postalCode, postcodes)) continue;
 		if (areas.length > 0 && !areaMatches(address.city, areas)) continue;
@@ -113,7 +122,7 @@ export function zoneAreas(
 			const country = normaliseCode(loc.country);
 			const entry = out[country] ?? { country: [], regions: {} };
 			out[country] = entry;
-			const regions = (loc.regions ?? []).map(normaliseCode);
+			const regions = (loc.regions ?? []).map((r) => regionKey(country, r));
 			for (const area of loc.areas) {
 				if (regions.length === 0) addTo(entry.country, area);
 				for (const region of regions) {
@@ -141,9 +150,9 @@ export function zoneRegions(zones: ShippingZone[]): Record<string, string[]> {
 	for (const zone of zones) {
 		for (const loc of zone.locations ?? []) {
 			for (const raw of loc.regions ?? []) {
-				const region = normaliseCode(raw);
-				if (!region) continue;
 				const country = normaliseCode(loc.country);
+				const region = regionKey(country, raw);
+				if (!region) continue;
 				const list = out[country] ?? [];
 				out[country] = list;
 				if (!list.includes(region)) list.push(region);
