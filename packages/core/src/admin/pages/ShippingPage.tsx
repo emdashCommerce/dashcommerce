@@ -427,6 +427,9 @@ function ZoneCard({
 						if (l.postcodes && l.postcodes.length > 0) {
 							parts.push(`postcodes ${l.postcodes.join(", ")}`);
 						}
+						if (l.areas && l.areas.length > 0) {
+							parts.push(`areas ${l.areas.join(", ")}`);
+						}
 						return parts.length > 0 ? `${l.country} (${parts.join("; ")})` : l.country;
 					})
 					.join(", ");
@@ -619,6 +622,17 @@ function ZoneEditor({
 	);
 	const postcodesFor = (country: string): string[] =>
 		splitPostcodeEntries(postcodeText[country] ?? "");
+	// Delivery areas by country, as typed. The server checks and tidies them.
+	const [areaText, setAreaText] = useState<Record<string, string>>(() =>
+		Object.fromEntries(
+			initial?.locations.map((l) => [l.country, (l.areas ?? []).join(", ")]) ?? [],
+		),
+	);
+	const areasFor = (country: string): string[] =>
+		(areaText[country] ?? "")
+			.split(/[,\n]/)
+			.map((a) => a.trim())
+			.filter(Boolean);
 	const [order, setOrder] = useState<number | null>(initial?.order ?? 0);
 	const [saving, setSaving] = useState(false);
 
@@ -639,10 +653,12 @@ function ZoneEditor({
 						locations: countries.map((c) => {
 							const codes = regionsFor(c);
 							const postcodes = postcodesFor(c);
+							const areas = areasFor(c);
 							return {
 								country: c as ShippingZone["locations"][number]["country"],
 								...(codes.length > 0 ? { regions: codes } : {}),
 								...(postcodes.length > 0 ? { postcodes } : {}),
+								...(areas.length > 0 ? { areas } : {}),
 							};
 						}),
 						order: order ?? 0,
@@ -727,6 +743,30 @@ function ZoneEditor({
 						}}
 						rows={2}
 						placeholder="e.g. 1000-1999, 2600"
+						disabled={saving}
+						style={textareaStyle}
+					/>
+				</FormField>
+			))}
+			{countries.map((country) => (
+				<FormField
+					key={country}
+					label={`Areas in ${getCountryName(country)}`}
+					description={
+						"Optional. Towns, districts or estates you deliver to (Westlands, Kilimani), separated by commas or new lines. " +
+						"Checkout offers them in an Area list, with \"Somewhere else\" for the rest. An area match comes before a postcode, region or country-wide one."
+					}
+					htmlFor={`zone-areas-${country}`}
+				>
+					<textarea
+						id={`zone-areas-${country}`}
+						value={areaText[country] ?? ""}
+						onChange={(e) => {
+							const text = e.currentTarget.value;
+							setAreaText((prev) => ({ ...prev, [country]: text }));
+						}}
+						rows={2}
+						placeholder="e.g. Westlands, Kilimani"
 						disabled={saving}
 						style={textareaStyle}
 					/>
