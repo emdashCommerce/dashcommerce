@@ -75,6 +75,7 @@ import type {
 	ShippingMethod,
 	ShippingMethodConfig,
 	ShippingZone,
+	ShippingZoneLocation,
 	Subscription,
 	TaxRate,
 	Vendor,
@@ -108,6 +109,19 @@ import {
 import { sendSettingsLink } from "../vendors/settings-token";
 import { parseShippingRules, storeCurrencies } from "../vendors/shipping";
 import { randomId } from "../util/ids";
+import { regionCode } from "../data/regions";
+import { areaError, parseAreaList, tidyArea } from "../shipping/areas";
+import {
+	calculateRates,
+	checkedRegion,
+	methodsForAddress,
+	zoneMatchReason,
+} from "../shipping/calculate";
+import {
+	isPlausiblePostcode,
+	parsePostcodeEntry,
+	POSTCODE_MAX_ENTRIES,
+} from "../shipping/postcodes";
 import { syncPayoutsFromStripe } from "../vendors/payouts";
 import { EDITOR_ROUTE_PERMISSION } from "./route-permissions";
 import { adminVariantRoutes } from "./admin-variants";
@@ -1016,6 +1030,73 @@ async function listShippingZones(ctx: PluginContext): Promise<Response> {
 	});
 }
 
+/**
+ * "Check an address": which zone an address matches, why, and the options a
+ * shopper there would be offered in each currency the shop sells in. Uses
+ * checkout's own matching (`methodsForAddress`, `calculateRates`) and writes
+ * nothing. Rates are for an empty basket, so a weight-based rate is its base
+ * price and free shipping with a minimum is not among them.
+ */
+async function checkShippingAddress(ctx: PluginContext, routeCtx: RouteContext): Promise<Response> {
+	const input = (routeCtx.input ?? {}) as Record<string, unknown>;
+	// "" when left out, `null` when not text.
+	const text = (key: string): string | null => {
+		const value = input[key];
+		if (value === undefined || value === null) return "";
+		return typeof value === "string" ? value.trim() : null;
+	};
+	const country = text("country")?.toUpperCase() ?? "";
+	if (!/^[A-Z]{2}$/.test(country)) {
+		return json({ error: "country must be a 2-letter ISO-3166 code" }, 400);
+	}
+	const region = text("region");
+	if (region === null || region.length > 64) {
+		return json({ error: "region must be a short text code" }, 400);
+	}
+	const postalCode = text("postalCode");
+	if (postalCode === null || !isPlausiblePostcode(postalCode)) {
+		return json({ error: "postalCode must be up to 16 letters, digits, spaces or hyphens" }, 400);
+	}
+	const area = text("area");
+	if (area === null) return json({ error: "area must be text" }, 400);
+	const badArea = areaError(area);
+	if (badArea) return json({ error: `area ${badArea}` }, 400);
+
+	const zones = (
+		await storeOf<ShippingZone>(ctx, "shipping_zones").query({ limit: 200 })
+	).items.map((r) => ({ ...(r.data as ShippingZone), id: r.id }));
+	const methods = (
+		await storeOf<ShippingMethod>(ctx, "shipping_methods").query({ limit: 500 })
+	).items.map((r) => ({ ...(r.data as ShippingMethod), id: r.id }));
+	const address = {
+		firstName: "",
+		lastName: "",
+		line1: "",
+		city: tidyArea(area),
+		region: checkedRegion(country, region, zones),
+		postalCode,
+		country,
+	};
+	const match = methodsForAddress(address, zones, methods);
+	if (!match) return json({ address, zone: null, reason: null, currencies: [] });
+
+	const currencies = new Set<string>(
+		normalizeCurrencyList((await ctx.kv.get<unknown>("settings:enabledCurrencies")) ?? []),
+	);
+	// A cart starts in the default currency, or USD when none is saved.
+	const fallback = await ctx.kv.get<string>("settings:defaultCurrency");
+	currencies.add(typeof fallback === "string" && fallback ? fallback.toUpperCase() : "USD");
+	return json({
+		address,
+		zone: { id: match.zone.id, name: match.zone.name },
+		reason: zoneMatchReason(address, match.zone),
+		currencies: [...currencies].sort().map((currency) => ({
+			currency,
+			options: calculateRates({ items: [], currency, methods: match.methods }),
+		})),
+	});
+}
+
 async function listTaxRates(ctx: PluginContext): Promise<Response> {
 	const result = await storeOf<TaxRate>(ctx, "tax_rates").query({
 		orderBy: { priority: "asc" },
@@ -1146,6 +1227,33 @@ async function deleteTaxRate(ctx: PluginContext, id: string): Promise<Response> 
 // Shipping CRUD
 // ────────────────────────────────────────────────────────────────────────────
 
+/**
+ * A location's postcode entries, normalised (see `shipping/postcodes`), or
+ * the first entry that is not a postcode, prefix or range.
+ */
+function validateZonePostcodes(
+	country: string,
+	input: unknown,
+): { ok: true; value: string[] } | { ok: false; error: string } {
+	if (!Array.isArray(input) || input.some((p) => typeof p !== "string")) {
+		return { ok: false, error: `${country}: postcodes must be an array of strings` };
+	}
+	const entries = (input as string[]).filter((p) => p.trim() !== "");
+	if (entries.length > POSTCODE_MAX_ENTRIES) {
+		return {
+			ok: false,
+			error: `${country}: list at most ${POSTCODE_MAX_ENTRIES} postcodes per country`,
+		};
+	}
+	const out: string[] = [];
+	for (const raw of entries) {
+		const parsed = parsePostcodeEntry(raw);
+		if (!parsed.ok) return { ok: false, error: `${country}: ${parsed.error}` };
+		if (!out.includes(parsed.value)) out.push(parsed.value);
+	}
+	return { ok: true, value: out };
+}
+
 function validateShippingZone(
 	input: Record<string, unknown>,
 	partial = false,
@@ -1161,7 +1269,7 @@ function validateShippingZone(
 		if (!Array.isArray(input.locations)) {
 			return { ok: false, error: "locations must be an array" };
 		}
-		const locations: Array<{ country: string; regions?: string[] }> = [];
+		const locations: ShippingZoneLocation[] = [];
 		for (const loc of input.locations) {
 			if (
 				!loc ||
@@ -1170,26 +1278,42 @@ function validateShippingZone(
 			) {
 				return { ok: false, error: "each location needs a country code" };
 			}
-			const l = loc as { country: string; regions?: unknown };
+			const l = loc as {
+				country: string;
+				regions?: unknown;
+				postcodes?: unknown;
+				areas?: unknown;
+			};
 			if (!/^[A-Z]{2}$/.test(l.country)) {
 				return {
 					ok: false,
 					error: `country must be a 2-letter ISO-3166 code (got '${l.country}')`,
 				};
 			}
+			const location: ShippingZoneLocation = { country: l.country };
 			if (l.regions !== undefined) {
 				if (!Array.isArray(l.regions) || l.regions.some((r) => typeof r !== "string")) {
 					return { ok: false, error: "regions must be an array of strings" };
 				}
+				// Stored as codes, so "Lagos" and "NG-LA" both save as `LA`.
 				const regions = [
-					...new Set((l.regions as string[]).map((r) => r.trim()).filter(Boolean)),
+					...new Set(
+						(l.regions as string[]).map((r) => regionCode(l.country, r)).filter(Boolean),
+					),
 				];
-				locations.push(
-					regions.length > 0 ? { country: l.country, regions } : { country: l.country },
-				);
-			} else {
-				locations.push({ country: l.country });
+				if (regions.length > 0) location.regions = regions;
 			}
+			if (l.postcodes !== undefined) {
+				const postcodes = validateZonePostcodes(l.country, l.postcodes);
+				if (!postcodes.ok) return postcodes;
+				if (postcodes.value.length > 0) location.postcodes = postcodes.value;
+			}
+			if (l.areas !== undefined) {
+				const areas = parseAreaList(l.areas);
+				if (!areas.ok) return { ok: false, error: `${l.country}: ${areas.error}` };
+				if (areas.value.length > 0) location.areas = areas.value;
+			}
+			locations.push(location);
 		}
 		out.locations = locations;
 	}
@@ -2875,6 +2999,13 @@ export const adminApiRoutes = {
 			if (routeCtx.request.method === "PATCH") return patchShippingZone(ctx, id, routeCtx);
 			if (routeCtx.request.method === "DELETE") return deleteShippingZone(ctx, id);
 			return json({ error: "Method not allowed" }, 405);
+		},
+	},
+	"admin/shipping/check": {
+		permission: EDITOR_ROUTE_PERMISSION,
+		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
+			if (routeCtx.request.method !== "POST") return json({ error: "Method not allowed" }, 405);
+			return checkShippingAddress(getCtx(routeCtx, _c), routeCtx);
 		},
 	},
 	"admin/shipping/methods": {

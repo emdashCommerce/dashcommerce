@@ -295,7 +295,9 @@ describe("the hosted checkout form", () => {
 	});
 
 	it("sends the region with the location and with the customer's address", () => {
-		expect(form).toContain("body: JSON.stringify({ country, region, postalCode })");
+		expect(form).toContain(
+			"body: JSON.stringify({ country, region, postalCode, ...(area === null ? {} : { area }) })",
+		);
 		expect(form).toContain("const region = chosenRegion();");
 		expect(form).toContain('region: digitalOnly ? "" : chosenRegion(),');
 		// Without a regional zone the free-text state or region stays, for region tax rates.

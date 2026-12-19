@@ -4,7 +4,8 @@
  *
  * Flow, server-side of Stripe:
  *   1. Customer picks ship-to country (+ postal code, if they have one,
- *      and the region, when a shipping zone names regions in that country).
+ *      the region, when a shipping zone names regions in that country, and
+ *      the area, when a zone lists areas there).
  *   2. Storefront fetches `cart/shipping-methods` and shows radio options.
  *   3. Customer picks a method; storefront calls `cart/shipping-method`.
  *   4. Customer clicks "Pay with Stripe" → `checkout/create-session`
@@ -115,6 +116,8 @@ const hcText = {
   pickupDirections: t("checkout.pickupDirections", text),
   regionChoose: t("checkout.regionChoose", text),
   regionElsewhere: t("checkout.regionElsewhere", text),
+  areaChoose: t("checkout.areaChoose", text),
+  areaElsewhere: t("checkout.areaElsewhere", text),
   trialNote: t("checkout.trialNote", text),
   trialFirstPayment: t("checkout.trialFirstPayment", text),
 };
@@ -161,6 +164,10 @@ const hcText = {
         <label class="hc-label" id="hc-region-field" hidden>
           <span id="hc-region-label">Region</span>
           <select id="hc-region" autocomplete="shipping address-level1"></select>
+        </label>
+        <label class="hc-label" id="hc-area-field" hidden>
+          <span>{t("checkout.area", text)}</span>
+          <select id="hc-area" autocomplete="off"></select>
         </label>
         <p id="hc-location-error" class="hc-error" role="alert"></p>
         <button id="hc-location-submit" type="submit" class="btn-secondary hc-submit">
@@ -517,6 +524,8 @@ const hcText = {
         email: fieldValue("hc-email"),
         billingAddress: address,
         ...(delivered ? { shippingAddress: address } : {}),
+        // The chosen area is the shipping town, so the rate quoted for it holds.
+        ...(delivered && chosenArea() ? { area: chosenArea() } : {}),
       }),
     });
     if (!res.ok) throw new Error(fillTpl(TXT.saveDetailsFailedTpl, { status: res.status }, `Could not save your details (${res.status})`));
@@ -748,25 +757,113 @@ const hcText = {
     return fieldValue("hc-region-text");
   }
 
+  // When zones list delivery areas (Westlands, Kilimani) for the chosen
+  // country or region, ask which one, with "Somewhere else" falling through
+  // to the region or country rates. The area becomes the address's town.
+  type AreaChoices = Record<string, { country: string[]; regions: Record<string, string[]> }>;
+  const areaField = document.getElementById("hc-area-field");
+  const areaSelect = document.getElementById("hc-area") as HTMLSelectElement | null;
+  let areaChoices: AreaChoices = {};
+  // Not an area name: the server refuses "<" in areas.
+  const AREA_ELSEWHERE = "<elsewhere>";
+
+  /** Areas compare without case, accents or extra spaces, as the server does. */
+  const areaKey = (a: string) =>
+    a.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
+
+  /** The areas for the chosen country and region: the region's own, then the country's. */
+  function areasHere(): string[] {
+    const choice = areaChoices[countryInput?.value.trim().toUpperCase() ?? ""];
+    if (!choice) return [];
+    const region = chosenRegion();
+    const list = [...(region ? (choice.regions[region] ?? []) : []), ...choice.country];
+    const seen = new Set<string>();
+    return list.filter((a) => {
+      const key = areaKey(a);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
+
+  function showAreas() {
+    if (!areaField || !areaSelect) return;
+    const areas = areasHere();
+    areaField.hidden = areas.length === 0;
+    areaSelect.required = areas.length > 0;
+    const key = areas.join("\n");
+    if (areaSelect.dataset.key === key) return;
+    const previous = areaSelect.value;
+    areaSelect.dataset.key = key;
+    areaSelect.replaceChildren();
+    if (areas.length === 0) return;
+    const prompt = new Option(TXT.areaChoose || "Choose your area", "", true, true);
+    prompt.disabled = true;
+    areaSelect.add(prompt);
+    for (const a of areas) areaSelect.add(new Option(a, a, false, a === previous));
+    areaSelect.add(
+      new Option(TXT.areaElsewhere || "Somewhere else", AREA_ELSEWHERE, false, previous === AREA_ELSEWHERE),
+    );
+  }
+
+  /** The area to send: the chosen one, "" for somewhere else, or null when not asked. */
+  function chosenArea(): string | null {
+    if (!areaSelect || !areaField || areaField.hidden) return null;
+    return areaSelect.value === AREA_ELSEWHERE ? "" : areaSelect.value;
+  }
+
+  /**
+   * The chosen area is the town: rates were quoted for it, and the server
+   * stores it as the city. So the address step's town or city shows it and
+   * can't be changed; "Somewhere else" (or no area list) frees the field,
+   * cleared if it held an area.
+   */
+  function syncCity() {
+    const city = document.getElementById("hc-city") as HTMLInputElement | null;
+    if (!city) return;
+    const area = chosenArea();
+    if (area) {
+      city.value = area;
+      city.readOnly = true;
+      city.dataset.fromArea = "1";
+    } else if (city.dataset.fromArea === "1") {
+      city.value = "";
+      city.readOnly = false;
+      city.dataset.fromArea = "";
+    }
+  }
+
   if (!digitalOnly && locForm) {
     // The country field may be a select or a text box: listen for both.
-    countryInput?.addEventListener("change", showRegions);
-    countryInput?.addEventListener("input", showRegions);
+    const showChoices = () => {
+      showRegions();
+      showAreas();
+      syncCity();
+    };
+    countryInput?.addEventListener("change", showChoices);
+    countryInput?.addEventListener("input", showChoices);
+    regionSelect?.addEventListener("change", () => {
+      showAreas();
+      syncCity();
+    });
+    areaSelect?.addEventListener("change", syncCity);
     (async () => {
       try {
         const res = await fetch(`${API}/cart/shipping-regions`, { credentials: "include" });
         if (!res.ok) return;
-        const body = (await res.json()) as { countries?: RegionChoices };
+        const body = (await res.json()) as { countries?: RegionChoices; areas?: AreaChoices };
         regionChoices = body.countries ?? {};
+        areaChoices = body.areas ?? {};
         showRegions();
+        showAreas();
       } catch {
         /* network error → no region field; rates match on the country */
       }
     })();
   }
 
-  // Sends a minimal `{country, region, postalCode}` to `cart/shipping-location`;
-  // the region and postcode may be empty.
+  // Sends a minimal `{country, region, postalCode, area?}` to
+  // `cart/shipping-location`; the region, postcode and area may be empty.
   // That writes a placeholder shipping address on the server cart so
   // that `cart/shipping-methods` can compute rates. Stripe will collect
   // the full address (line1, city, region) after we redirect.
@@ -779,17 +876,19 @@ const hcText = {
       const country = fieldValue("hc-country").toUpperCase();
       const postalCode = fieldValue("hc-postal");
       const region = chosenRegion();
+      const area = chosenArea();
 
       try {
         const locRes = await fetch(`${API}/cart/shipping-location`, {
           method: "POST",
           credentials: "include",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ country, region, postalCode }),
+          body: JSON.stringify({ country, region, postalCode, ...(area === null ? {} : { area }) }),
         });
         if (!locRes.ok) {
           throw new Error(await errorMessage(locRes, TXT.saveLocationFailed ?? "Couldn't save your location. Please try again."));
         }
+        syncCity();
         // Lines whose seller doesn't ship to this country. Checkout refuses
         // them, so say which before the shopper goes any further.
         const { cart } = (await locRes.json()) as { cart?: CartState };

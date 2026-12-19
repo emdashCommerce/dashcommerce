@@ -9,6 +9,8 @@
 import type { PluginContext } from "emdash";
 import { REGION_TABLE, regionCode } from "../data/regions";
 import { add, money, zero, type Money } from "../money";
+import { areaKey, areaMatches } from "./areas";
+import { postcodeMatches } from "./postcodes";
 import type {
 	Address,
 	CartLineItem,
@@ -36,17 +38,37 @@ function normaliseCode(value: string | undefined): string {
 }
 
 /**
- * How closely a zone matches the address: 0 not at all, 1 on the whole
- * country, 2 on one of the country's regions.
+ * A region as a code, the way the cart stores it (see `regionCode`), so a
+ * zone saved as "Lagos", "NG-LA" or "la" compares equal to an address in
+ * `LA`.
  */
-function matchLevel(address: Address, zone: ShippingZone): 0 | 1 | 2 {
+function regionKey(country: string, value: string | undefined): string {
+	return normaliseCode(regionCode(normaliseCode(country), value ?? ""));
+}
+
+/**
+ * How closely a zone matches the address: 0 not at all, 1 on the whole
+ * country, 2 on one of the country's regions, 3 on its postcode, 4 on its
+ * area (the address's `city`). A location that lists regions, postcodes or
+ * areas matches only an address in one of them; a location listing several
+ * needs all of them to match.
+ */
+function matchLevel(address: Address, zone: ShippingZone): 0 | 1 | 2 | 3 | 4 {
 	const country = normaliseCode(address.country);
-	const region = normaliseCode(address.region);
-	let level: 0 | 1 = 0;
+	const region = regionKey(country, address.region);
+	let level: 0 | 1 | 2 | 3 | 4 = 0;
 	for (const loc of zone.locations) {
 		if (normaliseCode(loc.country) !== country) continue;
-		if (!loc.regions || loc.regions.length === 0) level = 1;
-		else if (region && loc.regions.some((r) => normaliseCode(r) === region)) return 2;
+		const regions = loc.regions ?? [];
+		const postcodes = loc.postcodes ?? [];
+		const areas = loc.areas ?? [];
+		const inRegion = region !== "" && regions.some((r) => regionKey(country, r) === region);
+		if (regions.length > 0 && !inRegion) continue;
+		if (postcodes.length > 0 && !postcodeMatches(address.postalCode, postcodes)) continue;
+		if (areas.length > 0 && !areaMatches(address.city, areas)) continue;
+		const here =
+			areas.length > 0 ? 4 : postcodes.length > 0 ? 3 : regions.length > 0 ? 2 : 1;
+		if (here > level) level = here;
 	}
 	return level;
 }
@@ -55,11 +77,23 @@ export function matchesZone(address: Address, zone: ShippingZone): boolean {
 	return matchLevel(address, zone) > 0;
 }
 
+/** What a zone matched the address on, most specific first. */
+export type ZoneMatchReason = "area" | "postcode" | "region" | "country";
+
+const MATCH_REASONS = [null, "country", "region", "postcode", "area"] as const;
+
+/** Why `zone` covers the address, or `null` when it doesn't. */
+export function zoneMatchReason(address: Address, zone: ShippingZone): ZoneMatchReason | null {
+	return MATCH_REASONS[matchLevel(address, zone)];
+}
+
 /**
  * The first matching zone by `order`. Among matching zones with the same
- * order, one that names the address's region wins over one that covers
- * the whole country, so a "Nairobi" zone works next to a "Kenya" zone
- * even when both are left on the default order.
+ * order, one that names the address's area wins over one that names its
+ * postcode, which wins over one that names its region, which wins over one
+ * that covers the whole country, so a "Westlands" zone works next to a
+ * "Nairobi" zone and a "Kenya" zone even when all are left on the default
+ * order.
  */
 export function pickZone(
 	address: Address,
@@ -80,6 +114,44 @@ export function pickZone(
 }
 
 /**
+ * The areas the zones list, by country: `country` holds those on locations
+ * that name no region, and `regions` those on locations that do, by region
+ * code. Each list keeps an area once (by `areaKey`) and is sorted by name.
+ * Countries without areas are left out. Hosted checkout offers these.
+ */
+export function zoneAreas(
+	zones: ShippingZone[],
+): Record<string, { country: string[]; regions: Record<string, string[]> }> {
+	const out: Record<string, { country: string[]; regions: Record<string, string[]> }> = {};
+	const addTo = (list: string[], area: string) => {
+		if (!list.some((a) => areaKey(a) === areaKey(area))) list.push(area);
+	};
+	for (const zone of zones) {
+		for (const loc of zone.locations ?? []) {
+			if (!loc.areas || loc.areas.length === 0) continue;
+			const country = normaliseCode(loc.country);
+			const entry = out[country] ?? { country: [], regions: {} };
+			out[country] = entry;
+			const regions = (loc.regions ?? []).map((r) => regionKey(country, r));
+			for (const area of loc.areas) {
+				if (regions.length === 0) addTo(entry.country, area);
+				for (const region of regions) {
+					const list = entry.regions[region] ?? [];
+					entry.regions[region] = list;
+					addTo(list, area);
+				}
+			}
+		}
+	}
+	const byName = (a: string, b: string) => a.localeCompare(b);
+	for (const entry of Object.values(out)) {
+		entry.country.sort(byName);
+		for (const list of Object.values(entry.regions)) list.sort(byName);
+	}
+	return out;
+}
+
+/**
  * The region codes the zones name, by country. Checkout asks for a region
  * only in these countries, and offers only these regions.
  */
@@ -88,9 +160,9 @@ export function zoneRegions(zones: ShippingZone[]): Record<string, string[]> {
 	for (const zone of zones) {
 		for (const loc of zone.locations ?? []) {
 			for (const raw of loc.regions ?? []) {
-				const region = normaliseCode(raw);
-				if (!region) continue;
 				const country = normaliseCode(loc.country);
+				const region = regionKey(country, raw);
+				if (!region) continue;
 				const list = out[country] ?? [];
 				out[country] = list;
 				if (!list.includes(region)) list.push(region);
@@ -146,6 +218,50 @@ export function pickupDetails(raw: PickupDetails | undefined): PickupDetails {
 	if (raw?.instructions) out.instructions = raw.instructions;
 	if (raw?.hours) out.hours = raw.hours;
 	return out;
+}
+
+/** Storage may hold `enabled` as 1. */
+function isEnabled(method: ShippingMethod): boolean {
+	return method.enabled === true || (method.enabled as unknown) === 1;
+}
+
+/** A title compared without case or extra spaces; "" when there is none. */
+function titleKey(title: unknown): string {
+	return typeof title === "string" ? title.trim().replace(/\s+/g, " ").toLowerCase() : "";
+}
+
+/**
+ * The enabled methods checkout offers an address: those of the zone
+ * `pickZone` picks, then the local pickup methods of every other zone that
+ * covers the address, in zone order. So pickup set once on a country-wide
+ * zone stays on offer where a region zone sets the delivery rate. A pickup
+ * whose title the picked zone already offers is left out, so a pickup
+ * copied into the narrower zone doesn't show twice. Delivery methods of
+ * other zones are never offered: the picked zone's prices stand.
+ */
+export function methodsForAddress(
+	address: Address,
+	zones: ShippingZone[],
+	methods: ShippingMethod[],
+): { zone: ShippingZone; methods: ShippingMethod[] } | null {
+	const zone = pickZone(address, zones);
+	if (!zone) return null;
+	const own = methods.filter((m) => m.zoneId === zone.id && isEnabled(m));
+	const titles = new Set(own.map((m) => titleKey(m.title)));
+	const pickups: ShippingMethod[] = [];
+	const others = [...zones]
+		.sort((a, b) => a.order - b.order)
+		.filter((z) => z.id !== zone.id && matchesZone(address, z));
+	for (const other of others) {
+		for (const m of methods) {
+			if (m.zoneId !== other.id || !isEnabled(m) || m.config.type !== "local_pickup") continue;
+			const key = titleKey(m.title);
+			if (key && titles.has(key)) continue;
+			if (key) titles.add(key);
+			pickups.push(m);
+		}
+	}
+	return { zone, methods: [...own, ...pickups] };
 }
 
 export interface CalculateRatesInput {

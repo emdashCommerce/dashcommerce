@@ -11,7 +11,7 @@
  * type and always produces a well-typed ShippingMethodConfig before saving.
  */
 
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useId, useMemo, useState } from "react";
 import {
 	Alert,
 	Button,
@@ -39,11 +39,14 @@ import type {
 	ShippingMethod,
 	ShippingMethodConfig,
 	ShippingMethodType,
+	ShippingRateOption,
 	ShippingZone,
 } from "../../types";
+import type { ZoneMatchReason } from "../../shipping/calculate";
 import { normalizeShippingShape, type ShippingShape } from "../shipping-shape";
 import { getCountryName } from "../../data/countries";
-import { REGION_TABLE, regionLabel, regionName } from "../../data/regions";
+import { REGION_TABLE, regionCode, regionLabel, regionName } from "../../data/regions";
+import { splitPostcodeEntries } from "../../shipping/postcodes";
 import { T } from "../theme";
 
 /** Matches the server's limits in `routes/admin-api.ts`. */
@@ -234,6 +237,8 @@ export function ShippingPage() {
 				)}
 			</Card>
 
+			<CheckAddressCard zones={data.zones} methods={data.methods} />
+
 			<Card title="Shipping classes">
 				<div
 					style={{
@@ -418,11 +423,21 @@ function ZoneCard({
 		zone.locations.length === 0
 			? "Everywhere (fallback)"
 			: zone.locations
-					.map((l) =>
-						l.regions && l.regions.length > 0
-							? `${l.country} (${l.regions.map((r) => regionName(l.country, r)).join(", ")})`
-							: l.country,
-					)
+					.map((l) => {
+						const parts: string[] = [];
+						if (l.regions && l.regions.length > 0) {
+							parts.push(
+								l.regions.map((r) => regionName(l.country, regionCode(l.country, r))).join(", "),
+							);
+						}
+						if (l.postcodes && l.postcodes.length > 0) {
+							parts.push(`postcodes ${l.postcodes.join(", ")}`);
+						}
+						if (l.areas && l.areas.length > 0) {
+							parts.push(`areas ${l.areas.join(", ")}`);
+						}
+						return parts.length > 0 ? `${l.country} (${parts.join("; ")})` : l.country;
+					})
 					.join(", ");
 
 	return (
@@ -589,7 +604,13 @@ function ZoneEditor({
 	);
 	// Region codes by country. Empty means the whole country.
 	const [regions, setRegions] = useState<Record<string, string[]>>(() =>
-		Object.fromEntries(initial?.locations.map((l) => [l.country, l.regions ?? []]) ?? []),
+		// As codes, so a region saved as "Lagos" or "NG-LA" opens as the Lagos chip.
+		Object.fromEntries(
+			initial?.locations.map((l) => [
+				l.country,
+				[...new Set((l.regions ?? []).map((r) => regionCode(l.country, r)))],
+			]) ?? [],
+		),
 	);
 	// Typed codes for countries without named regions, kept as typed.
 	const [regionText, setRegionText] = useState<Record<string, string>>(() =>
@@ -604,6 +625,26 @@ function ZoneEditor({
 					.split(",")
 					.map((r) => r.trim())
 					.filter(Boolean);
+	// Postcode prefixes and ranges by country, as typed. The server checks
+	// and normalises them.
+	const [postcodeText, setPostcodeText] = useState<Record<string, string>>(() =>
+		Object.fromEntries(
+			initial?.locations.map((l) => [l.country, (l.postcodes ?? []).join(", ")]) ?? [],
+		),
+	);
+	const postcodesFor = (country: string): string[] =>
+		splitPostcodeEntries(postcodeText[country] ?? "");
+	// Delivery areas by country, as typed. The server checks and tidies them.
+	const [areaText, setAreaText] = useState<Record<string, string>>(() =>
+		Object.fromEntries(
+			initial?.locations.map((l) => [l.country, (l.areas ?? []).join(", ")]) ?? [],
+		),
+	);
+	const areasFor = (country: string): string[] =>
+		(areaText[country] ?? "")
+			.split(/[,\n]/)
+			.map((a) => a.trim())
+			.filter(Boolean);
 	const [order, setOrder] = useState<number | null>(initial?.order ?? 0);
 	const [saving, setSaving] = useState(false);
 
@@ -623,9 +664,13 @@ function ZoneEditor({
 						name: name.trim(),
 						locations: countries.map((c) => {
 							const codes = regionsFor(c);
+							const postcodes = postcodesFor(c);
+							const areas = areasFor(c);
 							return {
 								country: c as ShippingZone["locations"][number]["country"],
 								...(codes.length > 0 ? { regions: codes } : {}),
+								...(postcodes.length > 0 ? { postcodes } : {}),
+								...(areas.length > 0 ? { areas } : {}),
 							};
 						}),
 						order: order ?? 0,
@@ -691,6 +736,54 @@ function ZoneEditor({
 					</FormField>
 				);
 			})}
+			{countries.map((country) => (
+				<FormField
+					key={country}
+					label={`Postcodes in ${getCountryName(country)}`}
+					description={
+						"Optional. Prefixes (00100, SW1), ranges (1000-1999) or an outward code with a space after it (\"SW1 \" leaves out SW10), separated by commas or new lines. " +
+						"Only customers whose postcode matches get this zone's rates; the rest fall back to a zone without postcodes."
+					}
+					htmlFor={`zone-postcodes-${country}`}
+				>
+					<textarea
+						id={`zone-postcodes-${country}`}
+						value={postcodeText[country] ?? ""}
+						onChange={(e) => {
+							const text = e.currentTarget.value;
+							setPostcodeText((prev) => ({ ...prev, [country]: text }));
+						}}
+						rows={2}
+						placeholder="e.g. 1000-1999, 2600"
+						disabled={saving}
+						style={textareaStyle}
+					/>
+				</FormField>
+			))}
+			{countries.map((country) => (
+				<FormField
+					key={country}
+					label={`Areas in ${getCountryName(country)}`}
+					description={
+						"Optional. Towns, districts or estates you deliver to (Westlands, Kilimani), separated by commas or new lines. " +
+						"Checkout offers them in an Area list, with \"Somewhere else\" for the rest. An area match comes before a postcode, region or country-wide one."
+					}
+					htmlFor={`zone-areas-${country}`}
+				>
+					<textarea
+						id={`zone-areas-${country}`}
+						value={areaText[country] ?? ""}
+						onChange={(e) => {
+							const text = e.currentTarget.value;
+							setAreaText((prev) => ({ ...prev, [country]: text }));
+						}}
+						rows={2}
+						placeholder="e.g. Westlands, Kilimani"
+						disabled={saving}
+						style={textareaStyle}
+					/>
+				</FormField>
+			))}
 			<FormField
 				label="Order"
 				description="Lower numbers are evaluated first. Use this when zones overlap."
@@ -705,6 +798,195 @@ function ZoneEditor({
 				/>
 			</FormField>
 		</EditorShell>
+	);
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+// Check an address — which zone and rates a shopper would get
+// ────────────────────────────────────────────────────────────────────────────
+
+interface AddressCheck {
+	zone: { id: string; name: string } | null;
+	reason: ZoneMatchReason | null;
+	currencies: Array<{ currency: string; options: ShippingRateOption[] }>;
+}
+
+const REASON_TEXT: Record<ZoneMatchReason, string> = {
+	area: "it lists this area",
+	postcode: "it lists this postcode",
+	region: "it lists this region",
+	country: "it covers the whole country",
+};
+
+/**
+ * Read-only: asks `admin/shipping/check`, which runs checkout's own zone
+ * matching and rate calculation for the address.
+ */
+function CheckAddressCard({
+	zones,
+	methods,
+}: {
+	zones: ShippingZone[];
+	methods: ShippingMethod[];
+}) {
+	const api = usePluginAPI();
+	const countryOpts = useMemo(() => countryOptions(), []);
+	const firstCountry = zones.flatMap((z) => z.locations.map((l) => l.country))[0] ?? null;
+	const [country, setCountry] = useState<string | null>(firstCountry);
+	const [region, setRegion] = useState("");
+	const [area, setArea] = useState("");
+	const [postalCode, setPostalCode] = useState("");
+	const [result, setResult] = useState<AddressCheck | null>(null);
+	const [checking, setChecking] = useState(false);
+	const ids = useId();
+	const table = country ? REGION_TABLE[country] : undefined;
+	// Priced for an empty basket, these show only their base price.
+	const weightBased = useMemo(
+		() => new Set(methods.filter((m) => m.type === "weight_based").map((m) => m.id)),
+		[methods],
+	);
+	// A result is for the address it was asked for: editing clears it.
+	const edit =
+		<T,>(set: (value: T) => void) =>
+		(value: T) => {
+			set(value);
+			setResult(null);
+		};
+
+	async function check(event: FormEvent) {
+		event.preventDefault();
+		if (!country) return;
+		setChecking(true);
+		try {
+			setResult(
+				await api.post<AddressCheck>("admin/shipping/check", {
+					country,
+					region,
+					area,
+					postalCode,
+				}),
+			);
+		} catch (err) {
+			setResult(null);
+			toast.error("Check failed", err instanceof Error ? err.message : undefined);
+		} finally {
+			setChecking(false);
+		}
+	}
+
+	return (
+		<Card title="Check an address">
+			<form onSubmit={check}>
+				<p style={{ margin: "0 0 8px", color: T.textMuted, fontSize: "0.9em" }}>
+					See which zone an address gets, why, and the options a shopper there would be offered in
+					each currency. Nothing is saved.
+				</p>
+				<div
+					style={{
+						display: "grid",
+						gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 12rem), 1fr))",
+						gap: 8,
+					}}
+				>
+					<FormField label="Country" htmlFor={`${ids}-country`}>
+						<Combobox
+							id={`${ids}-country`}
+							value={country}
+							onChange={(next) => {
+								edit(setCountry)(next);
+								setRegion("");
+							}}
+							options={countryOpts}
+							placeholder="Choose a country…"
+						/>
+					</FormField>
+					<FormField label={country ? regionLabel(country) : "Region"} htmlFor={`${ids}-region`}>
+						{table ? (
+							<Select
+								id={`${ids}-region`}
+								value={region}
+								onChange={(e) => edit(setRegion)(e.currentTarget.value)}
+							>
+								<option value="">Elsewhere / not given</option>
+								{table.regions.map((r) => (
+									<option key={r.code} value={r.code}>
+										{r.name}
+									</option>
+								))}
+							</Select>
+						) : (
+							<Input
+								id={`${ids}-region`}
+								value={region}
+								onChange={(e) => edit(setRegion)(e.currentTarget.value)}
+								maxLength={64}
+								placeholder="Code, optional"
+							/>
+						)}
+					</FormField>
+					<FormField label="Area" htmlFor={`${ids}-area`}>
+						<Input
+							id={`${ids}-area`}
+							value={area}
+							onChange={(e) => edit(setArea)(e.currentTarget.value)}
+							maxLength={80}
+							placeholder="e.g. Westlands, optional"
+						/>
+					</FormField>
+					<FormField label="Postcode" htmlFor={`${ids}-postcode`}>
+						<Input
+							id={`${ids}-postcode`}
+							value={postalCode}
+							onChange={(e) => edit(setPostalCode)(e.currentTarget.value)}
+							maxLength={16}
+							placeholder="Optional"
+						/>
+					</FormField>
+				</div>
+				<Button type="submit" variant="primary" disabled={!country || checking}>
+					{checking ? "Checking…" : "Check"}
+				</Button>
+			</form>
+			<div aria-live="polite" style={{ marginTop: result ? 12 : 0 }}>
+				{result &&
+					(result.zone && result.reason ? (
+						<>
+							<p style={{ margin: "0 0 8px" }}>
+								Zone <strong>{result.zone.name}</strong>, because {REASON_TEXT[result.reason]}.
+							</p>
+							{result.currencies.map((c) => (
+								<div key={c.currency} style={{ marginBottom: 8 }}>
+									<strong style={{ fontSize: "0.9em" }}>{c.currency}</strong>
+									{c.options.length === 0 ? (
+										<p style={{ margin: "2px 0 0", color: T.textMuted, fontSize: "0.85em" }}>
+											No method has a price in {c.currency}, so shoppers paying in it see no
+											options.
+										</p>
+									) : (
+										<ul style={{ margin: "2px 0 0", paddingLeft: 18 }}>
+											{c.options.map((o) => (
+												<li key={o.methodId}>
+													{o.label}: {weightBased.has(o.methodId) ? "from " : ""}
+													<MoneyMinor amount={o.amount.amount} currency={o.amount.currency} />
+													{weightBased.has(o.methodId) ? ", plus the weight charge" : ""}
+												</li>
+											))}
+										</ul>
+									)}
+								</div>
+							))}
+							<p style={{ margin: 0, color: T.textMuted, fontSize: "0.85em" }}>
+								Prices are for an empty basket: weight-based rates show their base price, and free
+								shipping with a minimum order isn't listed.
+							</p>
+						</>
+					) : (
+						<p style={{ margin: 0 }}>
+							No zone matches this address, so a shopper there sees no shipping options.
+						</p>
+					))}
+			</div>
+		</Card>
 	);
 }
 
@@ -1062,7 +1344,7 @@ function MethodEditor({
 					<FormField
 						label="Pickup location"
 						htmlFor={pickupIds.location}
-						description="The address shoppers collect from. Shown at checkout and on the order."
+						description="The address shoppers collect from. Shown at checkout and on the order. Offered to every address this zone covers, even where a narrower zone sets the delivery rates."
 					>
 						<textarea
 							id={pickupIds.location}

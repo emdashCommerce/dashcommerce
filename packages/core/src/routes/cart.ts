@@ -7,8 +7,8 @@
  *   DELETE /cart/item?lineId={id}        — remove
  *   POST   /cart/coupon                  — apply { code }
  *   DELETE /cart/coupon/remove?code={code} — remove
- *   POST   /cart/shipping-location       — minimal ship-to {country, region?, postalCode?} (hosted checkout)
- *   GET    /cart/shipping-regions        — regions the shipping zones name, by country (hosted checkout)
+ *   POST   /cart/shipping-location       — minimal ship-to {country, region?, postalCode?, area?} (hosted checkout)
+ *   GET    /cart/shipping-regions        — regions and areas the shipping zones name, by country (hosted checkout)
  *   POST   /cart/shipping-address        — full address → recalc tax (embedded checkout)
  *   POST   /cart/shipping-methods        — list available rates for current ship-to
  *   POST   /cart/shipping-method         — set method id
@@ -36,7 +36,7 @@ import { readPricingPolicy } from "../cart/pricing-policy";
 import { getCart, getOrCreate, save, switchCurrency } from "../cart/store";
 import { refreshAppliedCoupons } from "../coupons/refresh";
 import { resolveDiscount, validateCoupon } from "../coupons/validate";
-import { regionLabel, regionName } from "../data/regions";
+import { regionCode, regionLabel, regionName } from "../data/regions";
 import { normalizeProductFields } from "../products/normalize";
 import { resolvePrice } from "../products/pricing";
 import { isVariantOfProduct } from "../products/variant-guard";
@@ -44,10 +44,13 @@ import { getVariant } from "../products/variants";
 import {
 	calculateRates,
 	checkedRegion,
-	pickZone,
+	methodsForAddress,
 	resolveShippingRates,
+	zoneAreas,
 	zoneRegions,
 } from "../shipping/calculate";
+import { areaError, tidyArea } from "../shipping/areas";
+import { isPlausiblePostcode, POSTCODE_MAX_LENGTH } from "../shipping/postcodes";
 import type {
 	CartLineItem,
 	CartState,
@@ -263,6 +266,39 @@ async function allShippingRows<T>(store: StorageCollection<T>) {
 	return rows;
 }
 
+/**
+ * Why a postcode sent to a cart route is refused, or null when it is fine:
+ * absent, empty, or short plain text (see `shipping/postcodes`). Shipping
+ * zones match on it, so it is checked wherever a ship-to address is saved.
+ */
+function postcodeError(value: unknown): string | null {
+	if (value === undefined || value === null) return null;
+	if (typeof value !== "string") return "postalCode must be text";
+	if (!isPlausiblePostcode(value.trim())) {
+		return `postalCode must be up to ${POSTCODE_MAX_LENGTH} letters, digits, spaces or hyphens`;
+	}
+	return null;
+}
+
+/**
+ * Why an `area` sent to a cart route is refused, or null when it is fine:
+ * absent, or plain text of at most 80 characters (see `shipping/areas`).
+ */
+function areaInputError(value: unknown): string | null {
+	if (value === undefined || value === null) return null;
+	if (typeof value !== "string") return "area must be text";
+	const error = areaError(value);
+	return error ? `area ${error}` : null;
+}
+
+/**
+ * The address with `area`, when given, as its `city`: the area is where
+ * the shopper is, and orders and receipts already show the city.
+ */
+function withArea<A extends { city?: string }>(address: A, area: unknown): A {
+	return typeof area === "string" ? { ...address, city: tidyArea(area) } : address;
+}
+
 export const cartRoutes = {
 	"cart/delivery": {
 		public: true,
@@ -304,26 +340,17 @@ export const cartRoutes = {
 				allShippingRows(stores.shipping_zones),
 				allShippingRows(stores.shipping_methods),
 			]);
-			const available = new Set(
-				zones
-					.filter(
-						({ id }) =>
-							calculateRates({
-								items: platformItems,
-								currency: cart.currency,
-								methods: methods.filter((method) => method.zoneId === id),
-								couponsGiveFreeShipping: cart.coupons.some(
-									(coupon) => coupon.freeShipping && !coupon.vendorId,
-								),
-							}).length,
-					)
-					.map(({ id }) => id),
+			const couponsGiveFreeShipping = cart.coupons.some(
+				(coupon) => coupon.freeShipping && !coupon.vendorId,
 			);
 			const regionsByCountry = new Map<string, Set<string>>();
 			for (const zone of zones) {
 				for (const location of zone.locations) {
 					const regions = regionsByCountry.get(location.country) ?? new Set<string>();
-					for (const region of location.regions ?? []) regions.add(region);
+					// As codes, so "Lagos" and "NG-LA" on two zones list once.
+					for (const region of location.regions ?? []) {
+						regions.add(regionCode(location.country, region));
+					}
 					regionsByCountry.set(location.country, regions);
 				}
 			}
@@ -332,11 +359,22 @@ export const cartRoutes = {
 				.sort(([a], [b]) => a.localeCompare(b))
 				.flatMap(([country, configured]) => {
 					const supportsRegion = (region: string) => {
-						const zone = pickZone(
+						// The methods checkout would offer there, pickups of broader
+						// zones included, so this list agrees with the options.
+						const offered = methodsForAddress(
 							{ country, region, city: "", line1: "", firstName: "", lastName: "", postalCode: "" },
 							zones,
+							methods,
 						);
-						return zone !== null && available.has(zone.id);
+						return (
+							offered !== null &&
+							calculateRates({
+								items: platformItems,
+								currency: cart.currency,
+								methods: offered.methods,
+								couponsGiveFreeShipping,
+							}).length > 0
+						);
 					};
 					const anyRegion = supportsRegion("");
 					const regions = [...configured].filter(supportsRegion).sort();
@@ -588,14 +626,19 @@ export const cartRoutes = {
 	"cart/shipping-address": {
 		public: true,
 		handler: async (routeCtx: RouteContext, ctx: PluginContext) => {
-			const body = routeCtx.input as { address?: CartState["shippingAddress"] };
+			const body = routeCtx.input as { address?: CartState["shippingAddress"]; area?: unknown };
 			if (!body.address) return errorResponse("address required", 400);
+			const badInput = postcodeError(body.address.postalCode) ?? areaInputError(body.area);
+			if (badInput) return errorResponse(badInput, 400);
 			const { sessionId, setCookie } = resolveSessionId(routeCtx.request);
 			const cart = await getOrCreate(ctx, sessionId, await defaultCurrency(ctx));
 			const updated = recalculate(
 				await refreshVendorShipping(ctx, {
 					...cart,
-					shippingAddress: withCheckedRegion(body.address, await readZones(ctx)),
+					shippingAddress: withCheckedRegion(
+						withArea(body.address, body.area),
+						await readZones(ctx),
+					),
 				}),
 				await readPricingPolicy(ctx),
 			);
@@ -608,7 +651,8 @@ export const cartRoutes = {
 	 * Stamp customer email + billing address onto the cart. For sites
 	 * where shipping = billing, a single POST after the address form is
 	 * enough. Also accepts an optional `shippingAddress` so callers can
-	 * set both in one round trip.
+	 * set both in one round trip. An optional `area` becomes the shipping
+	 * address's `city`.
 	 */
 	"cart/contact": {
 		public: true,
@@ -618,14 +662,21 @@ export const cartRoutes = {
 				billingAddress?: CartState["billingAddress"];
 				shippingAddress?: CartState["shippingAddress"];
 				notes?: string;
+				area?: unknown;
 			};
+			const badInput =
+				postcodeError(body.shippingAddress?.postalCode) ?? areaInputError(body.area);
+			if (badInput) return errorResponse(badInput, 400);
 			const { sessionId, setCookie } = resolveSessionId(routeCtx.request);
 			const cart = await getOrCreate(ctx, sessionId, await defaultCurrency(ctx));
 			const next: CartState = { ...cart };
 			if (body.email) next.customerEmail = body.email;
 			if (body.billingAddress) next.billingAddress = body.billingAddress;
 			if (body.shippingAddress) {
-				next.shippingAddress = withCheckedRegion(body.shippingAddress, await readZones(ctx));
+				next.shippingAddress = withCheckedRegion(
+					withArea(body.shippingAddress, body.area),
+					await readZones(ctx),
+				);
 			}
 			if (body.notes !== undefined) next.notes = body.notes;
 			const updated = recalculate(
@@ -826,9 +877,9 @@ export const cartRoutes = {
 	 * (name/line1/city/region) will be populated post-redirect from
 	 * `checkout.session.completed`.
 	 *
-	 * The postcode is optional: shipping zones match on country and
-	 * region only, and many addresses have no postcode. It is kept when
-	 * given, for tax rates that match on postcode prefixes.
+	 * The postcode is optional, as many addresses have none. It is kept
+	 * when given, for zones and tax rates that match on postcodes; an
+	 * address without one matches only zones that don't list postcodes.
 	 *
 	 * The region is the ISO 3166-2 subdivision part (`30` for Nairobi City,
 	 * `KE-30`), asked for only when a zone names regions in the country
@@ -838,6 +889,10 @@ export const cartRoutes = {
 	 * unchanged, and drops it if not. `KE-30` is taken as `30`, and a region
 	 * no zone names is stored as no region (see `checkedRegion`);
 	 * `cart/contact` and `cart/shipping-address` check theirs the same way.
+	 *
+	 * The area is the town, district or estate (`Westlands`), stored as the
+	 * address's `city` and matched against the areas zones list. An empty
+	 * area means "somewhere else"; without an `area` field the city is kept.
 	 *
 	 * Contrast with `cart/contact`, which requires the full address
 	 * because the embedded-Elements flow has nowhere else to collect
@@ -849,13 +904,16 @@ export const cartRoutes = {
 			const body = (routeCtx.input ?? {}) as {
 				country?: string;
 				region?: unknown;
-				postalCode?: string;
+				postalCode?: unknown;
+				area?: unknown;
 			};
 			const country = typeof body.country === "string" ? body.country.trim().toUpperCase() : "";
-			const postalCode = typeof body.postalCode === "string" ? body.postalCode.trim() : "";
 			if (!/^[A-Z]{2}$/.test(country)) {
 				return errorResponse("country (ISO-2) required", 400);
 			}
+			const badInput = postcodeError(body.postalCode) ?? areaInputError(body.area);
+			if (badInput) return errorResponse(badInput, 400);
+			const postalCode = typeof body.postalCode === "string" ? body.postalCode.trim() : "";
 			if (
 				body.region !== undefined &&
 				(typeof body.region !== "string" || body.region.trim().length > 64)
@@ -879,7 +937,7 @@ export const cartRoutes = {
 					lastName: prior?.lastName ?? "",
 					line1: prior?.line1 ?? "",
 					...(prior?.line2 ? { line2: prior.line2 } : {}),
-					city: prior?.city ?? "",
+					city: typeof body.area === "string" ? tidyArea(body.area) : (prior?.city ?? ""),
 					region,
 					postalCode,
 					country,
@@ -902,7 +960,9 @@ export const cartRoutes = {
 	 * `{ countries: { KE: { label: "County", regions: [{ code: "30",
 	 * name: "Nairobi City" }] } } }`. Hosted checkout asks for a region only
 	 * for a country listed here, so shops without regional zones see no
-	 * change.
+	 * change. `areas` lists the areas zones name, by country: `{ KE: {
+	 * country: [...], regions: { "30": ["Kilimani", "Westlands"] } } }`;
+	 * hosted checkout offers them where they apply.
 	 */
 	"cart/shipping-regions": {
 		public: true,
@@ -929,7 +989,7 @@ export const cartRoutes = {
 						.sort((a, b) => a.name.localeCompare(b.name)),
 				};
 			}
-			return jsonResponse({ countries });
+			return jsonResponse({ countries, areas: zoneAreas(zones) });
 		},
 	},
 
@@ -977,20 +1037,23 @@ export const cartRoutes = {
 			}));
 			const items = await platformShippedItems(ctx, cart.items);
 			const required = items.some((item) => !item.isDigital);
-			const zone = pickZone(cart.shippingAddress, zones);
 			// When every physical line is a vendor's there is nothing for the
 			// platform to quote.
-			if (!zone || (!required && cart.items.some((item) => !item.isDigital))) {
+			if (!required && cart.items.some((item) => !item.isDigital)) {
 				return jsonResponse({ options: [], required }, withSessionCookie(setCookie));
 			}
 			// Fetch all methods and filter in JS — EmDash's .where builds SQLite-style
 			// SQL that breaks on Postgres (syntax error near "="). This fetch+filter
 			// approach works across both databases.
-			const methods = (await methodsStore.query({ limit: 200 })).items
-				.map((r) => ({ ...r.data, id: r.id }))
-				.filter(
-					(m) => m.zoneId === zone.id && (m.enabled === true || (m.enabled as unknown) === 1),
-				);
+			const offered = methodsForAddress(
+				cart.shippingAddress,
+				zones,
+				(await methodsStore.query({ limit: 200 })).items.map((r) => ({ ...r.data, id: r.id })),
+			);
+			if (!offered) {
+				return jsonResponse({ options: [], required }, withSessionCookie(setCookie));
+			}
+			const methods = offered.methods;
 
 			const options = await resolveShippingRates({ ctx, cart: { ...cart, items }, methods });
 			return jsonResponse({ options, required }, withSessionCookie(setCookie));
@@ -1035,22 +1098,21 @@ export const cartRoutes = {
 				...r.data,
 				id: r.id,
 			}));
-			const zone = pickZone(cart.shippingAddress, zones);
-			if (!zone) {
-				return errorResponse("No shipping zone matches the address", 409, setCookie);
-			}
 			// Fetch all methods and filter in JS — EmDash's .where builds SQLite-style
 			// SQL that breaks on Postgres (syntax error near "="). This fetch+filter
 			// approach works across both databases.
-			const methods = (await methodsStore.query({ limit: 200 })).items
-				.map((r) => ({ ...r.data, id: r.id }))
-				.filter(
-					(m) => m.zoneId === zone.id && (m.enabled === true || (m.enabled as unknown) === 1),
-				);
+			const offered = methodsForAddress(
+				cart.shippingAddress,
+				zones,
+				(await methodsStore.query({ limit: 200 })).items.map((r) => ({ ...r.data, id: r.id })),
+			);
+			if (!offered) {
+				return errorResponse("No shipping zone matches the address", 409, setCookie);
+			}
 			const options = await resolveShippingRates({
 				ctx,
 				cart: { ...cart, items: await platformShippedItems(ctx, cart.items) },
-				methods,
+				methods: offered.methods,
 			});
 			const chosen = options.find((o) => o.methodId === body.methodId);
 			if (!chosen) {
