@@ -58,7 +58,7 @@ interface PickupDetails {
 
 const API = "/_emdash/api/plugins/dashcommerce";
 
-function formatMoney(m: Money | null | undefined, locale = "en-US") {
+export function formatMoney(m: Money | null | undefined, locale = "en-US") {
 	if (!m) return "—";
 	try {
 		return new Intl.NumberFormat(locale, {

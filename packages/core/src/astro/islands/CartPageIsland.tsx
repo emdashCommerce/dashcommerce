@@ -44,7 +44,7 @@ interface CartState {
 	vendorShipping?: Array<{ vendorId: string; vendorName: string; amount: Money }>;
 }
 
-function formatMoney(m: Money | null | undefined, locale = "en-US") {
+export function formatMoney(m: Money | null | undefined, locale = "en-US") {
 	if (!m) return "—";
 	try {
 		return new Intl.NumberFormat(locale, {

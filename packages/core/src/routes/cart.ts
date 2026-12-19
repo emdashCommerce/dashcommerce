@@ -414,6 +414,7 @@ export const cartRoutes = {
 				repriced.shippingTotal.amount !== cart.shippingTotal.amount ||
 				repriced.inclusiveTax?.rate !== cart.inclusiveTax?.rate ||
 				repriced.inclusiveTax?.label !== cart.inclusiveTax?.label ||
+				repriced.inclusiveTax?.source !== cart.inclusiveTax?.source ||
 				JSON.stringify(repriced.taxLines) !== JSON.stringify(cart.taxLines);
 			const out = changed ? await save(ctx, repriced) : cart;
 			return cartResponse(out, setCookie);

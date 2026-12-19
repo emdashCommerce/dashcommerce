@@ -42,7 +42,7 @@ export interface OrderSummaryIslandProps {
 	text?: StorefrontTextMap;
 }
 
-function formatMoney(m: Money, locale = "en-US") {
+export function formatMoney(m: Money, locale = "en-US") {
 	try {
 		return new Intl.NumberFormat(locale, {
 			style: "currency",
