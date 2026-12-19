@@ -25,7 +25,11 @@ import {
 	reverseRestockForRefund,
 } from "../inventory/restore";
 import { CurrencyMismatchError, type Money, add, money } from "../money";
-import { loadPaymentProviderCredentials, requirePaymentProvider } from "../payment-provider";
+import {
+	RefundRefusedError,
+	loadPaymentProviderCredentials,
+	requirePaymentProvider,
+} from "../payment-provider";
 import type { StripeClientOptions } from "../stripe/client";
 import type { StripeRefund } from "../stripe/refunds";
 import type { Order, OrderStatus, Refund } from "../types";
@@ -88,28 +92,30 @@ export async function refundOrder(ctx: PluginContext, input: RefundOrderInput): 
 
 	const refundRequestId = input.idempotencyKey.trim();
 	if (!refundRequestId) {
-		throw new Error("Refund requires an explicit refundRequestId / idempotencyKey");
+		throw new RefundRefusedError("Refund requires an explicit refundRequestId / idempotencyKey");
 	}
 
 	if (order.currency !== input.amount.currency) {
-		throw new CurrencyMismatchError(order.currency, input.amount.currency);
+		throw new RefundRefusedError(
+			new CurrencyMismatchError(order.currency, input.amount.currency).message,
+		);
 	}
 	if (input.amount.amount <= 0) {
-		throw new Error("Refund amount must be > 0");
+		throw new RefundRefusedError("Refund amount must be > 0");
 	}
 	// Look up retries before checking the balance, which the original
 	// request may already have reduced.
 	const existing = await findRefundByRequestId(ctx, refundRequestId);
 	if (existing) {
 		if (existing.orderId !== order.id) {
-			throw new Error("Refund request id belongs to a different order");
+			throw new RefundRefusedError("Refund request id belongs to a different order");
 		}
 		ctx.log.info("Refund already recorded for this request id; returning it", {
 			refundId: existing.id,
 			orderId: order.id,
 			refundRequestId,
 		});
-		return existing;
+		return restockRecordedRefund(ctx, existing, input);
 	}
 
 	if (order.providerId !== "flutterwave") return applyOrderRefund(ctx, order, input);
@@ -173,8 +179,8 @@ async function refundFlutterwaveOrder(
 		const recorded = await findRefundByRequestId(ctx, input.idempotencyKey);
 		if (recorded) {
 			if (recorded.orderId !== order.id)
-				throw new Error("Refund request id belongs to a different order");
-			return recorded;
+				throw new RefundRefusedError("Refund request id belongs to a different order");
+			return restockRecordedRefund(ctx, recorded, input);
 		}
 		const refund = await applyOrderRefund(ctx, current, input, async () => {
 			const known = await ctx.kv.get<StripeRefund>(resultKey);
@@ -209,6 +215,85 @@ async function refundFlutterwaveOrder(
 	}
 }
 
+/**
+ * Optional restock. Line quantities win when present. With none, a full
+ * remaining-balance refund restores every line the order actually debited.
+ * A partial refund without quantities leaves stock unchanged (the admin
+ * form does not send line lists).
+ */
+async function restockRefund(
+	ctx: PluginContext,
+	orderId: string,
+	refund: Refund,
+	input: RefundOrderInput,
+	fullRefund: boolean,
+): Promise<void> {
+	const items = await loadOrderItems(ctx, orderId);
+	if (input.lineItemRefunds?.length) {
+		const byId = new Map(items.map((it) => [it.id, it]));
+		for (const li of input.lineItemRefunds) {
+			const orderItem = byId.get(li.orderItemId);
+			if (!orderItem) continue;
+			if (li.quantity <= 0) continue;
+			try {
+				await restoreForOrderItem(ctx, {
+					orderItem,
+					quantity: li.quantity,
+					reason: "refund",
+					refundId: refund.id,
+				});
+			} catch (err) {
+				ctx.log.warn("Stock restore failed during refund", {
+					refundId: refund.id,
+					orderItemId: li.orderItemId,
+					error: err instanceof Error ? err.message : String(err),
+				});
+			}
+		}
+	} else if (fullRefund) {
+		await restoreOrderItems(ctx, items, "refund", { refundId: refund.id });
+	} else {
+		ctx.log.warn("Partial refund with Restock and no line quantities; stock unchanged", {
+			refundId: refund.id,
+			orderId,
+			amount: refund.amount.amount,
+		});
+	}
+}
+
+/**
+ * A refund the webhook recorded first is written with `restocked: false`,
+ * because the webhook can't know what the admin asked for. When the admin's
+ * own request (or its retry) comes back to that record with Restock ticked,
+ * restock it once here and mark it.
+ */
+async function restockRecordedRefund(
+	ctx: PluginContext,
+	recorded: Refund,
+	input: RefundOrderInput,
+): Promise<Refund> {
+	if (!input.restock || recorded.restocked || recorded.status === "failed") return recorded;
+	const order = await loadOrder(ctx, recorded.orderId);
+	if (!order) return recorded;
+	const marked: Refund = {
+		...recorded,
+		restocked: true,
+		...(input.lineItemRefunds && !recorded.lineItemRefunds
+			? { lineItemRefunds: input.lineItemRefunds }
+			: {}),
+	};
+	// Mark first, so a second retry can't restock the same refund again.
+	await refundsStore(ctx).put(recorded.id, marked);
+	await restockRefund(
+		ctx,
+		order.id,
+		marked,
+		input,
+		order.refundedTotal.amount >= order.paidTotal.amount,
+	);
+	return marked;
+}
+
 async function reloadRefundOrder(ctx: PluginContext, order: Order): Promise<Order> {
 	const current = await loadOrder(ctx, order.id);
 	if (
@@ -217,9 +302,23 @@ async function reloadRefundOrder(ctx: PluginContext, order: Order): Promise<Orde
 		(current.paymentReference ?? current.stripePaymentIntentId) !==
 			(order.paymentReference ?? order.stripePaymentIntentId)
 	) {
-		throw new Error("The refund payment reference changed. Reload the order before refunding.");
+		throw new RefundRefusedError(
+			"The refund payment reference changed. Reload the order before refunding.",
+		);
 	}
 	return current;
+}
+
+async function refundByProviderId(
+	ctx: PluginContext,
+	providerRefundId: string,
+): Promise<Refund | null> {
+	const result = await refundsStore(ctx).query({
+		where: { stripeRefundId: providerRefundId },
+		limit: 1,
+	});
+	const row = result.items[0];
+	return row ? { ...(row.data as Refund), id: row.id } : null;
 }
 
 async function applyOrderRefund(
@@ -230,11 +329,27 @@ async function applyOrderRefund(
 ): Promise<Refund> {
 	const remaining = order.paidTotal.amount - order.refundedTotal.amount;
 	if (input.amount.amount > remaining) {
-		throw new Error(`Refund ${input.amount.amount} exceeds remaining refundable ${remaining}`);
+		throw new RefundRefusedError(
+			`Refund ${input.amount.amount} exceeds remaining refundable ${remaining}`,
+		);
 	}
 
 	// Record a refund only after the provider confirms it exists.
 	const stripeRefund = await getProviderRefund();
+
+	// A webhook may already have recorded this provider refund (its answer to
+	// us was lost, then the retry found it at the provider). Count it once.
+	const recorded = await refundByProviderId(ctx, stripeRefund.id);
+	if (recorded) {
+		if (recorded.orderId !== order.id) {
+			throw new Error(`Provider refund ${stripeRefund.id} is recorded on another order`);
+		}
+		const refundRequestId = input.idempotencyKey.trim();
+		if (recorded.refundRequestId) return restockRecordedRefund(ctx, recorded, input);
+		const linked = { ...recorded, refundRequestId };
+		await refundsStore(ctx).put(recorded.id, linked);
+		return restockRecordedRefund(ctx, linked, input);
+	}
 
 	// Persist refund row (unique-indexed on stripeRefundId).
 	const refundId = randomId();
@@ -269,45 +384,9 @@ async function applyOrderRefund(
 		return refund;
 	}
 
-	// Optional restock. Line quantities win when present. With none, a
-	// full remaining-balance refund restores every line the order
-	// actually debited. A partial refund without quantities leaves
-	// stock unchanged (the admin form does not send line lists).
 	if (input.restock) {
 		const remaining = order.paidTotal.amount - order.refundedTotal.amount;
-		const fullRefund = input.amount.amount >= remaining;
-		const items = await loadOrderItems(ctx, order.id);
-		if (input.lineItemRefunds?.length) {
-			const byId = new Map(items.map((it) => [it.id, it]));
-			for (const li of input.lineItemRefunds) {
-				const orderItem = byId.get(li.orderItemId);
-				if (!orderItem) continue;
-				if (li.quantity <= 0) continue;
-				try {
-					await restoreForOrderItem(ctx, {
-						orderItem,
-						quantity: li.quantity,
-						reason: "refund",
-						refundId: refund.id,
-					});
-				} catch (err) {
-					ctx.log.warn("Stock restore failed during refund", {
-						refundId: refund.id,
-						orderItemId: li.orderItemId,
-						error: err instanceof Error ? err.message : String(err),
-					});
-				}
-			}
-		} else if (fullRefund) {
-			await restoreOrderItems(ctx, items, "refund", { refundId: refund.id });
-		} else {
-			ctx.log.warn("Partial refund with Restock and no line quantities; stock unchanged", {
-				refundId: refund.id,
-				orderId: order.id,
-				amount: input.amount.amount,
-				remaining,
-			});
-		}
+		await restockRefund(ctx, order.id, refund, input, input.amount.amount >= remaining);
 	}
 
 	// Update order totals + status.
@@ -351,7 +430,12 @@ async function providerRefundWithDedup(
 	beforeDispatch?: () => Promise<void>,
 ): Promise<StripeRefund> {
 	const providerId = order.providerId ?? "stripe";
-	const provider = requirePaymentProvider(providerId);
+	let provider: ReturnType<typeof requirePaymentProvider>;
+	try {
+		provider = requirePaymentProvider(providerId);
+	} catch (err) {
+		throw new RefundRefusedError(err instanceof Error ? err.message : String(err), { cause: err });
+	}
 	if (provider.capabilities?.splitRefunds === false) {
 		const isSplit =
 			Boolean(order.providerSplits) ||
@@ -359,21 +443,21 @@ async function providerRefundWithDedup(
 				(provider.capabilities.splits === true &&
 					(await loadOrderItems(ctx, order.id)).some((item) => item.vendorId)));
 		if (isSplit) {
-			throw new Error(
+			throw new RefundRefusedError(
 				`${provider.label} cannot refund split payments from DashCommerce. Refund this order in the ${provider.label} dashboard.`,
 			);
 		}
 	}
 	const creds = await loadPaymentProviderCredentials(ctx.kv, providerId);
 	if (!creds) {
-		throw new Error(`Payment provider "${providerId}" is not configured`);
+		throw new RefundRefusedError(`Payment provider "${providerId}" is not configured`);
 	}
 	const paymentReference = order.paymentReference ?? order.stripePaymentIntentId;
 	if (!paymentReference) {
-		throw new Error(`Order ${order.id} has no paymentReference to refund`);
+		throw new RefundRefusedError(`Order ${order.id} has no paymentReference to refund`);
 	}
 	if (!input.idempotencyKey.trim()) {
-		throw new Error("Refund requires an explicit refundRequestId / idempotencyKey");
+		throw new RefundRefusedError("Refund requires an explicit refundRequestId / idempotencyKey");
 	}
 	const result = await provider.refund(
 		ctx,
@@ -448,6 +532,11 @@ export async function recordRefundFromWebhook(
 					? "failed"
 					: "pending",
 		stripeRefundId: stripeRefund.id,
+		// DashCommerce tags its own Stripe refunds with the request id, so a
+		// retry of a refund whose answer was lost finds this row.
+		...(stripeRefund.metadata?.refundRequestId
+			? { refundRequestId: stripeRefund.metadata.refundRequestId }
+			: {}),
 		restocked: false,
 		orderStatusBefore: order.status,
 		createdAt: new Date().toISOString(),

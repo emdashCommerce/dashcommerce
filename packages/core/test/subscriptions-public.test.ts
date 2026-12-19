@@ -107,6 +107,7 @@ describe("GET /subscriptions/state (public shape)", () => {
 		expect(res.status).toBe(200);
 		const body = (await res.json()) as { subscription: Record<string, unknown> };
 		expect(body.subscription).toEqual({
+			canResume: true,
 			id: "sub_local",
 			status: "active",
 			currency: "USD",
@@ -206,6 +207,7 @@ describe("toPublicSubscription", () => {
 	it("pins the allowlisted keys", () => {
 		expect(Object.keys(toPublicSubscription(storedSub)).sort()).toEqual(
 			[
+				"canResume",
 				"cancelAtPeriodEnd",
 				"currency",
 				"currentPeriodEnd",

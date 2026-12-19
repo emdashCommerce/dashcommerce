@@ -12,7 +12,10 @@ import {
 	paymentProviderConformanceChecks,
 } from "../../src/payment-provider/testing";
 
-export type { PaymentProviderConformanceOptions } from "../../src/payment-provider/testing";
+export type {
+	PaymentProviderConformanceHttpRequest,
+	PaymentProviderConformanceOptions,
+} from "../../src/payment-provider/testing";
 
 export function describePaymentProviderConformance(
 	title: string,

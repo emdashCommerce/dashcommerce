@@ -187,7 +187,8 @@ export interface CartState {
 	coupons: AppliedCoupon[];
 	shippingAddress?: Address;
 	billingAddress?: Address;
-	shippingMethod?: { id: string; label: string; amount: Money };
+	/** `pickup` is set (possibly empty) when the chosen method is local pickup. */
+	shippingMethod?: { id: string; label: string; amount: Money; pickup?: PickupDetails };
 	/**
 	 * What each vendor charges to ship their physical lines to the cart's
 	 * country. Refreshed from the vendor records by `refreshVendorShipping`;
@@ -230,6 +231,9 @@ export type OrderStatus =
 	| "failed";
 
 export type PaymentStatus = "pending" | "paid" | "failed" | "refunded" | "partially-refunded";
+
+/** Where an order was taken: the online shop or a counter sale. */
+export type OrderChannel = "online" | "in_person";
 
 export interface VendorSplit {
 	vendorId: string;
@@ -303,6 +307,11 @@ export interface Order {
 	shippingMethodLabel?: string;
 	/** The vendors' part of `shippingTotal`; the rest is the platform's method. */
 	vendorShipping?: VendorShippingFee[];
+	/**
+	 * Set when the customer chose local pickup: where and when to collect.
+	 * The shipping address is then only the country used to pick the zone.
+	 */
+	pickup?: PickupDetails;
 	subtotal: Money;
 	discountTotal: Money;
 	shippingTotal: Money;
@@ -322,6 +331,15 @@ export interface Order {
 	/** Provider-reported settlement of a split payment, for reconciliation. */
 	providerSplits?: OrderProviderSplit;
 	subscriptionIds?: string[];
+	/**
+	 * `in_person` for a counter sale taken in the admin. Unset means the
+	 * online shop, matching rows written before counter sales existed.
+	 */
+	channel?: OrderChannel;
+	/** EmDash user id of the staff member who made a counter sale. */
+	soldBy?: string;
+	/** That staff member's name, or email when they have no name, at the time of the sale. */
+	soldByName?: string;
 	stripePaymentIntentId: string; // unique — Stripe PaymentIntent id
 	/**
 	 * Gateway that captured this payment. Unset means Stripe, matching
@@ -514,6 +532,19 @@ export interface ShippingZone {
 	updatedAt: IsoDateTime;
 }
 
+/**
+ * What a shopper needs to collect a local pickup order. All plain text,
+ * set by the merchant on the shipping method.
+ */
+export interface PickupDetails {
+	/** Where to collect, e.g. the shop's street address. */
+	location?: string;
+	/** Directions or instructions, e.g. "Ask at the front desk". */
+	instructions?: string;
+	/** Opening hours, e.g. "Mon–Sat 9am–5pm". */
+	hours?: string;
+}
+
 export type ShippingMethodType = "flat_rate" | "free_shipping" | "local_pickup" | "weight_based";
 
 export type ShippingMethodConfig =
@@ -528,7 +559,7 @@ export type ShippingMethodConfig =
 			minimumAmount?: Money;
 			requiresCoupon?: boolean;
 	  }
-	| { type: "local_pickup"; amount?: Money }
+	| { type: "local_pickup"; amount?: Money; pickup?: PickupDetails }
 	| {
 			type: "weight_based";
 			currency: CurrencyCode;
@@ -559,6 +590,8 @@ export interface ShippingRateOption {
 	label: string;
 	amount: Money;
 	deliveryEstimate?: string;
+	/** Set (possibly empty) when the option is local pickup. */
+	pickup?: PickupDetails;
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -610,6 +643,18 @@ export interface Subscription {
 	 * `stripeSubscriptionId` so two providers cannot collide on a numeric id.
 	 */
 	providerSubscriptionId?: string;
+	/**
+	 * The provider's own id for the subscription, when it differs from
+	 * `providerSubscriptionId` (Paystack: the `SUB_…` code; core stores the
+	 * plan code as the id).
+	 */
+	providerSubscriptionRef?: string;
+	/**
+	 * A token the provider needs, with the ref, to change the subscription
+	 * (Paystack: the `email_token`). Server-side only: admin and storefront
+	 * responses leave it out.
+	 */
+	providerSubscriptionToken?: string;
 	customerId: string;
 	productId: string;
 	variantId?: string;

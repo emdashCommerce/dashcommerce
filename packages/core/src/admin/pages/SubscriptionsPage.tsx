@@ -30,7 +30,16 @@ import type { Subscription, SubscriptionStatus } from "../../types";
 import { useListControls } from "../hooks/useListControls";
 import { T } from "../theme";
 
-type SubscriptionRow = Subscription & { providerLabel?: string };
+/**
+ * A list row. The admin API adds the provider's label and how the provider
+ * can cancel (`at_period_end`, `immediate` or both).
+ */
+type SubscriptionRow = Subscription & {
+	providerLabel?: string;
+	cancelOptions?: Array<"at_period_end" | "immediate">;
+	/** False when the provider can't resume a cancelled subscription. */
+	canResume?: boolean;
+};
 
 type Action = "cancel-eop" | "cancel-now" | "pause" | "resume";
 
@@ -72,11 +81,23 @@ function isProviderManaged(sub: Subscription): boolean {
 	return Boolean(sub.providerId && sub.providerId !== "stripe");
 }
 
+/** The cancel buttons to offer. Rows from an older API: Stripe both, others now only. */
+/** "Cancel at trial end" while a trial runs: its current period ends with the trial. */
+function cancelAtEndLabel(sub: SubscriptionRow): string {
+	return sub.status === "trialing" ? "Cancel at trial end" : "Cancel at period end";
+}
+
+function cancelOptions(sub: SubscriptionRow): Array<"at_period_end" | "immediate"> {
+	if (sub.cancelOptions) return sub.cancelOptions;
+	return isProviderManaged(sub) ? ["immediate"] : ["at_period_end", "immediate"];
+}
+
 function isPausable(sub: Subscription): boolean {
 	return (sub.status === "active" || sub.status === "trialing") && !isProviderManaged(sub);
 }
 
-function isResumable(sub: Subscription): boolean {
+function isResumable(sub: SubscriptionRow): boolean {
+	if (sub.canResume === false) return false;
 	return sub.status === "paused" || (isProviderManaged(sub) && sub.status === "canceled");
 }
 
@@ -105,16 +126,16 @@ export function SubscriptionsPage() {
 		});
 
 	const act = useCallback(
-		async (sub: Subscription, action: Action): Promise<void> => {
+		async (sub: SubscriptionRow, action: Action): Promise<void> => {
 			if (pending) return;
 			if (action === "cancel-now" || action === "cancel-eop") {
 				const immediate = action === "cancel-now";
 				const ok = await confirm({
-					title: immediate ? "Cancel subscription now?" : "Cancel at period end?",
+					title: immediate ? "Cancel subscription now?" : `${cancelAtEndLabel(sub)}?`,
 					description: immediate
 						? "The customer loses access immediately. Any remaining time in the current period is not refunded automatically."
-						: `Access continues until ${new Date(sub.currentPeriodEnd).toLocaleDateString()}, then the payment provider will cancel the subscription.`,
-					confirmLabel: immediate ? "Cancel now" : "Cancel at period end",
+						: `The customer isn't charged again. Access continues until ${new Date(sub.currentPeriodEnd).toLocaleDateString()}, then ${sub.providerLabel ?? "the payment provider"} ends the subscription.`,
+					confirmLabel: immediate ? "Cancel now" : cancelAtEndLabel(sub),
 					destructive: true,
 				});
 				if (!ok) return;
@@ -263,8 +284,15 @@ export function SubscriptionsPage() {
 										}}
 									>
 										<StatusBadge status={s.status} />
+										{s.status === "trialing" && s.trialEndsAt && (
+											<span style={{ fontSize: 12, color: T.textMuted }}>
+												Trial until {new Date(s.trialEndsAt).toLocaleDateString()}
+											</span>
+										)}
 										{s.cancelAtPeriodEnd && (
-											<span style={{ fontSize: 12, color: T.warning }}>Cancels at period end</span>
+											<span style={{ fontSize: 12, color: T.warning }}>
+												{s.status === "trialing" ? "Cancels at trial end" : "Cancels at period end"}
+											</span>
 										)}
 									</div>
 								),
@@ -329,7 +357,7 @@ function SubscriptionActions({
 	pending,
 	onAct,
 }: {
-	sub: Subscription;
+	sub: SubscriptionRow;
 	pending: { id: string; action: Action } | null;
 	onAct: (action: Action) => void;
 }) {
@@ -361,27 +389,25 @@ function SubscriptionActions({
 					{label("pause", "Pause")}
 				</Button>
 			)}
-			{isCancellable(sub) && (
-				<>
-					{!isProviderManaged(sub) && (
-						<Button
-							size="sm"
-							variant="secondary"
-							disabled={isPendingHere}
-							onClick={() => onAct("cancel-eop")}
-						>
-							{label("cancel-eop", "Cancel at period end")}
-						</Button>
-					)}
-					<Button
-						size="sm"
-						variant="danger"
-						disabled={isPendingHere}
-						onClick={() => onAct("cancel-now")}
-					>
-						{label("cancel-now", "Cancel now")}
-					</Button>
-				</>
+			{isCancellable(sub) && cancelOptions(sub).includes("at_period_end") && (
+				<Button
+					size="sm"
+					variant="secondary"
+					disabled={isPendingHere}
+					onClick={() => onAct("cancel-eop")}
+				>
+					{label("cancel-eop", cancelAtEndLabel(sub))}
+				</Button>
+			)}
+			{isCancellable(sub) && cancelOptions(sub).includes("immediate") && (
+				<Button
+					size="sm"
+					variant="danger"
+					disabled={isPendingHere}
+					onClick={() => onAct("cancel-now")}
+				>
+					{label("cancel-now", "Cancel now")}
+				</Button>
 			)}
 		</div>
 	);

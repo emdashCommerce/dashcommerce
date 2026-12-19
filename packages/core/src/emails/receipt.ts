@@ -18,7 +18,7 @@ import {
 } from "../astro/storefront-text";
 import { taxRows } from "../astro/tax-rows";
 import type { Order, OrderItem } from "../types";
-import { formatMoney, greet } from "./format";
+import { formatMoney, greetAddress } from "./format";
 import { escapeHtml, renderHtml } from "./layout";
 
 interface ReceiptDownload {
@@ -41,6 +41,25 @@ export interface ComposedEmail {
 	html: string;
 }
 
+/** The pickup lines to show, or null when the order is delivered. */
+function pickupRows(
+	order: Order,
+	text: StorefrontTextMap | undefined,
+): Array<{ label: string; value: string }> | null {
+	if (!order.pickup) return null;
+	const rows: Array<{ label: string; value: string }> = [];
+	if (order.pickup.location) {
+		rows.push({ label: t("email.receipt.pickupFrom", text), value: order.pickup.location });
+	}
+	if (order.pickup.hours) {
+		rows.push({ label: t("email.receipt.pickupHours", text), value: order.pickup.hours });
+	}
+	if (order.pickup.instructions) {
+		rows.push({ label: t("email.receipt.pickupDirections", text), value: order.pickup.instructions });
+	}
+	return rows;
+}
+
 export function composeOrderReceipt(input: ComposeReceiptInput): ComposedEmail {
 	const { order, items, siteName, viewOrderUrl, downloads = [], text } = input;
 	const vars = {
@@ -51,15 +70,25 @@ export function composeOrderReceipt(input: ComposeReceiptInput): ComposedEmail {
 	};
 
 	const subject = t("email.receipt.subject", text, vars);
+	const pickup = pickupRows(order, text);
 
 	const textLines = [
-		greet(order.billingAddress.firstName, text),
+		greetAddress(order.billingAddress, text),
 		"",
-		t("email.receipt.thanksText", text),
+		t(pickup ? "email.receipt.thanksPickupText" : "email.receipt.thanksText", text),
 		"",
 		`Order: ${order.orderNumber}`,
 		...items.map((it) => `  ${it.quantity} × ${it.name} — ${formatMoney(it.total)}`),
 		"",
+		...(pickup
+			? [
+					order.shippingMethodLabel
+						? `${t("email.receipt.pickup", text)} (${order.shippingMethodLabel})`
+						: t("email.receipt.pickup", text),
+					...pickup.map((row) => `  ${row.label}: ${row.value.replace(/\n/g, "\n    ")}`),
+					"",
+				]
+			: []),
 		`${t("cart.subtotal", text)}: ${formatMoney(order.subtotal)}`,
 	];
 	if (order.discountTotal.amount > 0) {
@@ -113,6 +142,18 @@ export function composeOrderReceipt(input: ComposeReceiptInput): ComposedEmail {
 		`<tr class="grand"><td>${escapeHtml(t("cart.total", text))}</td><td class="amt">${escapeHtml(formatMoney(order.total))}</td></tr>`,
 	);
 
+	const pickupHtml = pickup
+		? `
+	<h2>${escapeHtml(t("email.receipt.pickup", text))}${order.shippingMethodLabel ? ` · ${escapeHtml(order.shippingMethodLabel)}` : ""}</h2>
+	<table class="totals" role="presentation">${pickup
+		.map(
+			(row) =>
+				`<tr><td>${escapeHtml(row.label)}</td><td>${escapeHtml(row.value).replace(/\n/g, "<br>")}</td></tr>`,
+		)
+		.join("")}</table>
+`
+		: "";
+
 	const button = viewOrderUrl
 		? `<p style="margin-top:20px;"><a class="btn" href="${escapeHtml(viewOrderUrl)}">${escapeHtml(t("email.receipt.viewOrder", text))}</a></p>`
 		: "";
@@ -128,12 +169,12 @@ export function composeOrderReceipt(input: ComposeReceiptInput): ComposedEmail {
 
 	const body = `
 	<h1>${escapeHtml(t("email.receipt.heading", text, vars))}</h1>
-	<p>${escapeHtml(greet(order.billingAddress.firstName, text))}</p>
-	<p>${interpolate(escapeHtml(t("email.receipt.thanksHtml", text)), { total: `<strong>${escapeHtml(formatMoney(order.total))}</strong>` })}</p>
+	<p>${escapeHtml(greetAddress(order.billingAddress, text))}</p>
+	<p>${interpolate(escapeHtml(t(pickup ? "email.receipt.thanksPickupHtml" : "email.receipt.thanksHtml", text)), { total: `<strong>${escapeHtml(formatMoney(order.total))}</strong>` })}</p>
 
 	<h2>${escapeHtml(t("email.receipt.items", text))}</h2>
 	<table class="lines" role="presentation">${itemsRows}</table>
-
+${pickupHtml}
 	<h2>${escapeHtml(t("email.receipt.summary", text))}</h2>
 	<table class="totals" role="presentation">${totalRows.join("")}</table>
 ${button}

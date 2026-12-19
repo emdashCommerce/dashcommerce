@@ -18,6 +18,16 @@ interface Order {
 	customerEmail: string;
 	total: Money;
 	currency: string;
+	/** A free trial started with a card check (routes/orders-public.ts). */
+	freeTrial?: {
+		cardCheck: Money;
+		refunded: boolean;
+		trialEndsAt: string;
+		started: boolean;
+		message?: string;
+	};
+	pickup?: { location?: string; instructions?: string; hours?: string };
+	shippingMethodLabel?: string;
 }
 type PollResponse =
 	| { status: "ready"; order: Order; items: Item[] }
@@ -55,7 +65,12 @@ export default function OrderSummaryIsland({
 
 	useEffect(() => {
 		const deadline = Date.now() + maxDurationMs;
+		let ready = false;
 		async function poll() {
+			// A trial order can be ready before its subscription has started
+			// (the thank-you page may beat the provider's webhook): keep
+			// polling, more slowly, until it starts or the window closes.
+			if (ready && Date.now() > deadline) return;
 			if (Date.now() > deadline) {
 				setTimedOut(true);
 				// Give any lingering cart UI a chance to drop stale items
@@ -79,6 +94,11 @@ export default function OrderSummaryIsland({
 				const body = (await res.json()) as PollResponse;
 				if (body.status === "ready" || body.status === "failed") {
 					setResult(body);
+					const trial = body.status === "ready" ? body.order.freeTrial : undefined;
+					if (trial && !trial.started && !trial.message) {
+						ready = true;
+						timerRef.current = window.setTimeout(poll, Math.max(pollIntervalMs, 3000));
+					}
 					// Order persisted → webhook fired → server-side cart
 					// has been cleared. Broadcast so CartDrawerIsland /
 					// CartPageIsland refetch and render an empty cart.
@@ -152,6 +172,31 @@ export default function OrderSummaryIsland({
 			<p className="dc-total">
 				<strong>{t("cart.total", text)}:</strong> {formatMoney(order.total)}
 			</p>
+			{order.freeTrial && <FreeTrialNote trial={order.freeTrial} text={text} />}
+			{order.pickup && (
+				<div className="dc-pickup">
+					<h3>
+						{t("checkout.pickup", text)}
+						{order.shippingMethodLabel ? ` · ${order.shippingMethodLabel}` : ""}
+					</h3>
+					{order.pickup.location && (
+						<p>
+							<strong>{t("checkout.pickupFrom", text)}:</strong> {order.pickup.location}
+						</p>
+					)}
+					{order.pickup.hours && (
+						<p>
+							<strong>{t("checkout.pickupHours", text)}:</strong> {order.pickup.hours}
+						</p>
+					)}
+					{order.pickup.instructions && (
+						<p>
+							<strong>{t("checkout.pickupDirections", text)}:</strong> {order.pickup.instructions}
+						</p>
+					)}
+					<p>{t("order.pickupBring", text)}</p>
+				</div>
+			)}
 			<style>{`
         .dc-order-summary {
           max-width: 32rem;
@@ -171,12 +216,58 @@ export default function OrderSummaryIsland({
           border-bottom: 1px solid var(--border-mid, rgba(76, 175, 120, 0.25));
           color: var(--text, #111);
         }
+        .dc-trial {
+          display: block;
+          margin-top: 1rem;
+          line-height: 1.5;
+          color: var(--text, #111);
+        }
         .dc-total {
           font-size: 1.2em;
           margin-top: 1rem;
           color: var(--text, #111);
         }
+        .dc-pickup {
+          margin-top: 1rem;
+          white-space: pre-line;
+          overflow-wrap: anywhere;
+        }
+        .dc-pickup h3 {
+          margin: 0 0 0.5rem;
+          font-size: 1em;
+        }
+        .dc-pickup p {
+          margin: 0.25rem 0;
+        }
       `}</style>
 		</section>
+	);
+}
+
+function FreeTrialNote({
+	trial,
+	text,
+}: {
+	trial: NonNullable<Order["freeTrial"]>;
+	text?: StorefrontTextMap;
+}) {
+	if (trial.message) {
+		return <output className="dc-trial">{trial.message}</output>;
+	}
+	const ends = new Date(trial.trialEndsAt).toLocaleDateString(undefined, {
+		day: "numeric",
+		month: "long",
+		year: "numeric",
+	});
+	const check = formatMoney(trial.cardCheck);
+	return (
+		<output className="dc-trial">
+			{trial.started
+				? t("order.trialRunsUntil", text, { date: ends })
+				: t("order.trialSettingUp", text)}{" "}
+			{trial.refunded
+				? t("order.trialCheckRefunded", text, { amount: check })
+				: t("order.trialCheckWillRefund", text, { amount: check })}
+		</output>
 	);
 }

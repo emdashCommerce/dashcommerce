@@ -29,6 +29,7 @@ import {
 	type InitCheckoutInput,
 	type PaymentProviderSplitAllocation,
 	getPaymentProvider,
+	isCheckoutRefusedError,
 	isCurrencyNotSupportedError,
 	isSplitNotPossibleError,
 	loadPaymentProviderCredentials,
@@ -103,13 +104,13 @@ interface RepriceError {
 	reason: string;
 }
 
-interface RepriceResult {
+export interface RepriceResult {
 	items: CartLineItem[];
 	errors: RepriceError[];
 	stockEntries: StockLockEntry[];
 }
 
-async function repriceAndCheckStock(ctx: PluginContext, cart: CartState): Promise<RepriceResult> {
+export async function repriceAndCheckStock(ctx: PluginContext, cart: CartState): Promise<RepriceResult> {
 	const errors: RepriceError[] = [];
 	const out: CartLineItem[] = [];
 	const stockEntries: StockLockEntry[] = [];
@@ -243,6 +244,20 @@ async function repriceAndCheckStock(ctx: PluginContext, cart: CartState): Promis
 	}
 
 	return { items: out, errors, stockEntries };
+}
+
+/**
+ * Whether the cart has the address a payment needs when the provider's page
+ * doesn't collect one. Delivery needs a street and town; pickup needs none;
+ * a digital cart needs any address (the billing country).
+ */
+function hasAddressFor(cart: CartState, hasPhysical: boolean, isPickup: boolean): boolean {
+	if (isPickup) return true;
+	if (hasPhysical) {
+		const a = cart.shippingAddress;
+		return Boolean(a?.line1?.trim() && a?.city?.trim());
+	}
+	return Boolean(cart.billingAddress || cart.shippingAddress);
 }
 
 function totalsChanged(before: CartState, after: CartState): boolean {
@@ -393,13 +408,6 @@ export const checkoutRoutes = {
 					headers: { "Content-Type": "application/json" },
 				});
 			}
-			if (!withContact.billingAddress || !withContact.shippingAddress) {
-				return new Response(
-					JSON.stringify({ error: "Billing and shipping addresses are required" }),
-					{ status: 400, headers: { "Content-Type": "application/json" } },
-				);
-			}
-
 			const policy = await readPricingPolicy(ctx);
 			// A PaymentIntent has no automatic_tax, and core returns zero tax for
 			// this mode, so charging here would collect no tax at all.
@@ -414,6 +422,24 @@ export const checkoutRoutes = {
 				);
 			}
 			const recalculated = await finalizeCheckoutCart(ctx, withContact, items, policy);
+			// Local pickup: nothing is delivered, so one address is enough, as
+			// at hosted checkout (the order uses it for both). Decided on the
+			// re-quoted cart: a pickup method no longer offered is dropped there.
+			const isPickup = recalculated.shippingMethod?.pickup !== undefined;
+			if (
+				isPickup
+					? !recalculated.billingAddress && !recalculated.shippingAddress
+					: !recalculated.billingAddress || !recalculated.shippingAddress
+			) {
+				return new Response(
+					JSON.stringify({
+						error: isPickup
+							? "A billing address is required"
+							: "Billing and shipping addresses are required",
+					}),
+					{ status: 400, headers: { "Content-Type": "application/json" } },
+				);
+			}
 			const unshippable = await vendorDoesNotShip(ctx, recalculated);
 			if (unshippable) return unshippable;
 			// Same rule as create-session: the form asks for the intent as soon as
@@ -732,10 +758,12 @@ export const checkoutRoutes = {
 					{ status: 400, headers: { "Content-Type": "application/json" } },
 				);
 			}
+			// Local pickup: nothing is delivered, so no delivery address.
+			const isPickup = recalculated.shippingMethod?.pickup !== undefined;
 			if (!provider.collectsCustomerDetails) {
 				const missing = [
 					...(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recalculated.customerEmail ?? "") ? [] : ["email"]),
-					...(recalculated.billingAddress || recalculated.shippingAddress ? [] : ["address"]),
+					...(hasAddressFor(recalculated, hasPhysical, isPickup) ? [] : ["address"]),
 				];
 				if (missing.length > 0) {
 					return new Response(
@@ -1096,7 +1124,7 @@ export const checkoutRoutes = {
 					metadata,
 					...(allocations ? { allocations } : {}),
 					...(platformRemainderMinor !== undefined ? { platformRemainderMinor } : {}),
-					...(hasPhysical && recalculated.shippingAddress
+					...(hasPhysical && !isPickup && recalculated.shippingAddress
 						? {
 								shippingAddressCollection: {
 									allowedCountries: [recalculated.shippingAddress.country],
@@ -1142,6 +1170,12 @@ export const checkoutRoutes = {
 						creds,
 					);
 				} catch (err) {
+					if (isCheckoutRefusedError(err)) {
+						return new Response(JSON.stringify({ error: err.message, code: "checkout_refused" }), {
+							status: 409,
+							headers: { "Content-Type": "application/json" },
+						});
+					}
 					if (isSplitNotPossibleError(err)) {
 						ctx.log.warn("Payment provider could not send the vendor split", {
 							providerId: provider.id,
@@ -1170,6 +1204,26 @@ export const checkoutRoutes = {
 						{ status: 400, headers: { "Content-Type": "application/json" } },
 					);
 				}
+				// A provider that starts trials with a card check says what it
+				// charges; anything else asking for one is a provider bug.
+				const cardCheck = checkoutResult.cardCheck;
+				if (
+					cardCheck &&
+					(provider.capabilities?.subscriptionTrials !== "card_check" ||
+						!provider.startTrialSubscription ||
+						subscriptionTrialPeriodDays <= 0 ||
+						!Number.isSafeInteger(cardCheck.amount) ||
+						cardCheck.amount <= 0)
+				) {
+					ctx.log.error("Payment provider asked for a card check it can't use", {
+						providerId: provider.id,
+						amount: cardCheck.amount,
+					});
+					return new Response(
+						JSON.stringify({ error: `${provider.label} returned an unusable card check` }),
+						{ status: 502, headers: { "Content-Type": "application/json" } },
+					);
+				}
 				const snapshot: CheckoutDraftSnapshot = {
 					cart: sellerSplits ? { ...recalculated, sellerSplits } : recalculated,
 					ttlMs: DRAFT_TTL_MS,
@@ -1177,6 +1231,7 @@ export const checkoutRoutes = {
 					providerId: provider.id,
 					checkoutReference: checkoutResult.checkoutReference,
 					providerSplitRequested: Boolean(allocations?.length),
+					...(cardCheck ? { cardCheck: { amount: cardCheck.amount } } : {}),
 				};
 				if (onPage) {
 					if (checkoutResult.kind !== "on_page") {
@@ -1260,6 +1315,13 @@ export type CheckoutDraftSnapshot = {
 	providerId?: string;
 	checkoutReference?: string;
 	providerSplitRequested?: boolean;
+	/** A card-check free trial: what the provider charges to check the card. */
+	cardCheck?: { amount: number };
+	/** A counter sale (routes/counter.ts); unset for online checkout. */
+	channel?: "in_person";
+	/** EmDash user id of the staff member who made the counter sale. */
+	soldBy?: string;
+	soldByName?: string;
 };
 
 export function draftKey(orderDraftId: string): string {

@@ -10,7 +10,10 @@
 
 import type { PluginContext } from "emdash";
 import {
+	type ProviderSubscriptionActionInput,
 	type ProviderSubscriptionInfo,
+	SubscriptionActionRefusedError,
+	getPaymentProvider,
 	loadPaymentProviderCredentials,
 	requirePaymentProvider,
 } from "../payment-provider";
@@ -22,7 +25,7 @@ import {
 } from "../stripe/subscriptions";
 import type { Subscription } from "../types";
 import { findSubscription } from "./create";
-import { updateProviderSubscription } from "./provider";
+import { inTrial, updateProviderSubscription } from "./provider";
 
 export type CancelMode = "immediate" | "at_period_end";
 
@@ -72,7 +75,9 @@ export interface PauseInput {
 export async function pause(ctx: PluginContext, input: PauseInput): Promise<StripeSubscription> {
 	const local = await loadLocal(ctx, input.subscriptionId);
 	if (isProviderManaged(local)) {
-		throw new Error(`${local.providerId} does not support pausing subscriptions`);
+		throw new SubscriptionActionRefusedError(
+			`${local.providerId} does not support pausing subscriptions`,
+		);
 	}
 	const client = requireStripeClient(input.client);
 	const idemKey = `sub-pause:${local.stripeSubscriptionId}:${input.resumesAt ?? "open"}`;
@@ -127,7 +132,9 @@ export async function changePlan(
 ): Promise<StripeSubscription> {
 	const local = await loadLocal(ctx, input.subscriptionId);
 	if (isProviderManaged(local)) {
-		throw new Error(`${local.providerId} does not support changing plans in place`);
+		throw new SubscriptionActionRefusedError(
+			`${local.providerId} does not support changing plans in place`,
+		);
 	}
 	const client = requireStripeClient(input.client);
 	const idemKey = `sub-change:${local.stripeSubscriptionId}:${input.newPriceId}`;
@@ -165,18 +172,28 @@ async function providerCancel(
 ): Promise<ProviderSubscriptionInfo> {
 	const provider = requirePaymentProvider(local.providerId ?? "");
 	if (!provider.cancelSubscription) {
-		throw new Error(`${provider.label} does not support cancelling subscriptions`);
+		throw new SubscriptionActionRefusedError(
+			`${provider.label} does not support cancelling subscriptions`,
+		);
 	}
 	const creds = await loadPaymentProviderCredentials(ctx.kv, provider.id);
 	if (!creds) throw new Error(`Payment provider "${provider.id}" is not configured`);
 	return provider.cancelSubscription(
 		ctx,
-		{
-			providerSubscriptionId: local.providerSubscriptionId ?? local.stripeSubscriptionId,
-			atPeriodEnd: mode === "at_period_end",
-		},
+		{ ...providerActionInput(local), atPeriodEnd: mode === "at_period_end" },
 		creds,
 	);
+}
+
+/**
+ * Whether a cancelled or paused subscription can be resumed: Stripe can, and
+ * another provider only if it implements `resumeSubscription`. The admin and
+ * the customer's subscription page offer Resume only when this is true.
+ */
+export function providerCanResume(sub: Subscription): boolean {
+	const providerId = sub.providerId ?? "stripe";
+	if (providerId === "stripe") return true;
+	return typeof getPaymentProvider(providerId)?.resumeSubscription === "function";
 }
 
 async function providerResume(
@@ -185,15 +202,26 @@ async function providerResume(
 ): Promise<ProviderSubscriptionInfo> {
 	const provider = requirePaymentProvider(local.providerId ?? "");
 	if (!provider.resumeSubscription) {
-		throw new Error(`${provider.label} does not support resuming subscriptions`);
+		throw new SubscriptionActionRefusedError(
+			`${provider.label} does not support resuming subscriptions`,
+		);
 	}
 	const creds = await loadPaymentProviderCredentials(ctx.kv, provider.id);
 	if (!creds) throw new Error(`Payment provider "${provider.id}" is not configured`);
-	return provider.resumeSubscription(
-		ctx,
-		{ providerSubscriptionId: local.providerSubscriptionId ?? local.stripeSubscriptionId },
-		creds,
-	);
+	return provider.resumeSubscription(ctx, providerActionInput(local), creds);
+}
+
+/** The provider's ids for a local subscription, with the ref and token core has stored. */
+function providerActionInput(local: Subscription): ProviderSubscriptionActionInput {
+	return {
+		providerSubscriptionId: local.providerSubscriptionId ?? local.stripeSubscriptionId,
+		...(local.providerSubscriptionRef
+			? { providerSubscriptionRef: local.providerSubscriptionRef }
+			: {}),
+		...(local.providerSubscriptionToken
+			? { providerSubscriptionToken: local.providerSubscriptionToken }
+			: {}),
+	};
 }
 
 async function saveProviderState(
@@ -207,11 +235,17 @@ async function saveProviderState(
 		if (!resume && current.status === "canceled") return;
 		const updated: Subscription = {
 			...current,
-			status: info.status,
+			status: inTrial(current) && info.status === "active" ? "trialing" : info.status,
 			...(info.currentPeriodStart ? { currentPeriodStart: info.currentPeriodStart } : {}),
 			...(info.currentPeriodEnd ? { currentPeriodEnd: info.currentPeriodEnd } : {}),
 			cancelAtPeriodEnd: extra.cancelAtPeriodEnd ?? current.cancelAtPeriodEnd,
 			...(extra.canceledAt ? { canceledAt: extra.canceledAt } : {}),
+			...(info.providerSubscriptionRef
+				? { providerSubscriptionRef: info.providerSubscriptionRef }
+				: {}),
+			...(info.providerSubscriptionToken
+				? { providerSubscriptionToken: info.providerSubscriptionToken }
+				: {}),
 			updatedAt: new Date().toISOString(),
 		};
 		if (resume && info.status !== "canceled") delete updated.canceledAt;

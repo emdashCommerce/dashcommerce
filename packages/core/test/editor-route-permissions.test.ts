@@ -50,11 +50,16 @@ const EDITOR_ROUTES = [
 	"admin/settings",
 	"admin/settings/validate",
 	"admin/skins",
+	"admin/counter/setup",
+	"admin/counter/products",
+	"admin/counter/sale",
+	"admin/counter/status",
 ];
 
 /** Admin-only throughout: no permission, so EmDash's `plugins:manage` default applies. */
 const ADMIN_ONLY_ROUTES = [
 	"admin/orders/refund",
+	"admin/orders/refund-hold/discard",
 	"admin/subscriptions/action",
 	"admin/subscription-invoice/refunds",
 	"admin/vendors/onboard-link",

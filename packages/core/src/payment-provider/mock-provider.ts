@@ -9,8 +9,12 @@ import type {
 	InitCheckoutResult,
 	NormalizedPaymentEvent,
 	PaymentProvider,
+	InPersonMethodType,
 	PaymentProviderCapabilities,
+	PaymentProviderTerminal,
 	PaymentStatusResult,
+	StartInPersonPaymentInput,
+	StartInPersonPaymentResult,
 	RefundResult,
 	VerifyWebhookInput,
 	VerifyWebhookResult,
@@ -29,6 +33,22 @@ export interface MockPaymentProviderOptions {
 	getPaymentStatusResult?: PaymentStatusResult;
 	/** Declare on-page checkout and return `on_page` results when asked. */
 	onPageCheckout?: boolean;
+	/** Live status per reference; takes precedence over `getPaymentStatusResult`. */
+	paymentStatus?: (paymentReference: string) => PaymentStatusResult;
+	/** Take counter sales by these methods. */
+	inPerson?: {
+		methods: InPersonMethodType[];
+		/** Methods that can carry a vendor split. */
+		splitMethods?: InPersonMethodType[];
+		terminals?: PaymentProviderTerminal[];
+		/** Called with each in-person payment core starts. */
+		onStart?: (input: StartInPersonPaymentInput) => void;
+		/**
+		 * Defaults to `pending` with reference `mock_counter_<draft>`, and a
+		 * `https://pay.mock.test/<draft>` payment page for the `link` method.
+		 */
+		result?: Partial<StartInPersonPaymentResult>;
+	};
 }
 
 function appendQueryParam(urlString: string, key: string, value: string): string {
@@ -94,6 +114,8 @@ export function createMockPaymentProvider(
 				amount?: number;
 				currency?: string;
 				email?: string;
+				/** Passed through as the provider's reported split settlement. */
+				splitSettlement?: Extract<NormalizedPaymentEvent, { type: "charge.succeeded" }>["splitSettlement"];
 			};
 			try {
 				event = JSON.parse(rawBody) as typeof event;
@@ -137,6 +159,7 @@ export function createMockPaymentProvider(
 					currency: event.currency ?? "KES",
 					customer: { email: event.email ?? "test@example.com" },
 					channel: "Mock",
+					...(event.splitSettlement ? { splitSettlement: event.splitSettlement } : {}),
 					raw: event,
 				};
 			}
@@ -192,6 +215,32 @@ export function createMockPaymentProvider(
 			return format(money(currency, amount));
 		},
 
+		...(options.inPerson
+			? {
+					inPersonMethods: options.inPerson.methods,
+					...(options.inPerson.splitMethods
+						? { inPersonSplitMethods: options.inPerson.splitMethods }
+						: {}),
+					async listTerminals(): Promise<PaymentProviderTerminal[]> {
+						return options.inPerson?.terminals ?? [];
+					},
+					async startInPersonPayment(
+						_ctx: unknown,
+						input: StartInPersonPaymentInput,
+					): Promise<StartInPersonPaymentResult> {
+						options.inPerson?.onStart?.(input);
+						return {
+							paymentReference: `mock_counter_${input.orderDraftId}`,
+							status: "pending",
+							...(input.method.type === "link"
+								? { paymentUrl: `https://pay.mock.test/${input.orderDraftId}` }
+								: {}),
+							...options.inPerson?.result,
+						};
+					},
+				}
+			: {}),
+
 		...(options.omitGetPaymentStatus
 			? {}
 			: {
@@ -199,6 +248,9 @@ export function createMockPaymentProvider(
 						_ctx: unknown,
 						paymentReference: string,
 					): Promise<PaymentStatusResult> {
+						if (options.paymentStatus) {
+							return { paymentReference, ...options.paymentStatus(paymentReference) };
+						}
 						if (options.getPaymentStatusResult) {
 							return {
 								...options.getPaymentStatusResult,
