@@ -214,6 +214,10 @@ function InnerForm({
 			setError(t("checkout.totalChanged", text, { total: formatMoney(body.cart.total) }));
 			return null;
 		}
+		if (res.status === 409 && body.code === "earlier_payment_processing") {
+			setError(t("checkout.earlierPaymentProcessing", text));
+			return null;
+		}
 		if (!res.ok || !body.clientSecret || !body.orderDraftId) {
 			setError(extractErrorMessage(body, t("checkout.couldNotStart", text)));
 			return null;

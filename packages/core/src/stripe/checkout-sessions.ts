@@ -286,6 +286,23 @@ export async function retrieveCheckoutSession(
 	});
 }
 
+/**
+ * Expire an open Checkout Session so it can no longer be paid. Stripe
+ * refuses once the session is complete. No idempotency key, as for
+ * cancelling a PaymentIntent.
+ */
+export async function expireCheckoutSession(
+	ctx: PluginContext,
+	id: string,
+	client: StripeClientOptions,
+): Promise<StripeCheckoutSession> {
+	return call<StripeCheckoutSession>(ctx, {
+		method: "POST",
+		path: `/checkout/sessions/${encodeURIComponent(id)}/expire`,
+		client,
+	});
+}
+
 // =============================================================================
 // Billing Portal (customer self-service for subscriptions + payment methods)
 // =============================================================================

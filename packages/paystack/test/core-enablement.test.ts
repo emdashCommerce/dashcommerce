@@ -33,6 +33,14 @@ describe("declared to core", () => {
 		expect(fields?.secretKey?.prefixes).toEqual(["sk_test_", "sk_live_", "rk_test_", "rk_live_"]);
 		expect(fields?.webhookSecret?.prefixes).toEqual(["whsec_", "sk_test_", "sk_live_"]);
 	});
+
+	it("can't cancel an earlier checkout, and tells the merchant about the session timeout", () => {
+		// Paystack has no API to cancel one transaction, so core calls nothing.
+		expect(paystackPaymentProvider.cancelCheckout).toBeUndefined();
+		expect(paystackPaymentProvider.credentialFields?.secretKey?.help).toContain(
+			"set Payment Session Timeout in your Paystack dashboard (for example 30 minutes)",
+		);
+	});
 });
 
 describe("verifyWebhook picks the header that matches the configured secret", () => {

@@ -89,3 +89,20 @@ export async function retrievePaymentIntent(
 		client,
 	});
 }
+
+/**
+ * Cancel a PaymentIntent that hasn't been paid. Stripe refuses once it is
+ * processing or has succeeded. No idempotency key: a retried cancel must
+ * ask Stripe again, not replay an earlier failure.
+ */
+export async function cancelPaymentIntent(
+	ctx: PluginContext,
+	id: string,
+	client: StripeClientOptions,
+): Promise<StripePaymentIntent> {
+	return call<StripePaymentIntent>(ctx, {
+		method: "POST",
+		path: `/payment_intents/${encodeURIComponent(id)}/cancel`,
+		client,
+	});
+}

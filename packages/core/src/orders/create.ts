@@ -21,6 +21,7 @@
  */
 
 import type { PluginContext, StorageCollection } from "emdash";
+import { clearAttempt } from "../cart/attempt";
 import { recalculate } from "../cart/calculate";
 import { releaseLock } from "../cart/lock";
 import { type IssuedGrant, issueGrantsForOrder } from "../downloads/grant";
@@ -623,6 +624,8 @@ async function createClaimedOrder(
 	// downstream code (stock, coupon usage, lock release, email) sees
 	// the number that actually landed on disk.
 	Object.assign(order, persistedOrder);
+	// This attempt is paid: a later Pay mustn't try to stop it.
+	if (cart.sessionId) await clearAttempt(ctx, cart.sessionId, orderDraftId);
 	await orderItemsStore(ctx).putMany(
 		items.map((it) => ({
 			id: it.id,
