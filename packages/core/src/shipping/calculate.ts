@@ -77,6 +77,16 @@ export function matchesZone(address: Address, zone: ShippingZone): boolean {
 	return matchLevel(address, zone) > 0;
 }
 
+/** What a zone matched the address on, most specific first. */
+export type ZoneMatchReason = "area" | "postcode" | "region" | "country";
+
+const MATCH_REASONS = [null, "country", "region", "postcode", "area"] as const;
+
+/** Why `zone` covers the address, or `null` when it doesn't. */
+export function zoneMatchReason(address: Address, zone: ShippingZone): ZoneMatchReason | null {
+	return MATCH_REASONS[matchLevel(address, zone)];
+}
+
 /**
  * The first matching zone by `order`. Among matching zones with the same
  * order, one that names the address's area wins over one that names its

@@ -25,6 +25,7 @@ const EDITOR_ROUTES = [
 	"admin/shipping",
 	"admin/shipping/zones",
 	"admin/shipping/zones/item",
+	"admin/shipping/check",
 	"admin/shipping/methods",
 	"admin/shipping/methods/item",
 	"admin/shipping/classes",
