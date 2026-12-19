@@ -8,6 +8,7 @@
  */
 
 import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
+import { orderTotalRows } from "../../astro/order-total-rows";
 import { regionName } from "../../data/regions";
 import { format as formatMoney, minorUnitsFactor } from "../../money";
 import {
@@ -295,9 +296,9 @@ function OrderHeader({
 							<strong>Counter sale</strong> by {soldByLabel(order)}
 						</span>
 					)}
-					<span>
-						<strong>Total:</strong> <MoneyDisplay value={order.total} />
-					</span>
+				</div>
+				<OrderTotals order={order} />
+				<div style={rowStyle}>
 					<span>
 						<strong>Paid:</strong> <MoneyDisplay value={order.paidTotal} />
 					</span>
@@ -335,6 +336,30 @@ function OrderHeader({
 				)}
 			</div>
 		</Card>
+	);
+}
+
+/** The receipt email's rows (astro/order-total-rows.ts), then the total. */
+export function OrderTotals({ order }: { order: Order }) {
+	const row: CSSProperties = { display: "flex", justifyContent: "space-between", gap: 12 };
+	return (
+		<div style={{ display: "flex", flexDirection: "column", gap: 4, maxWidth: 360, fontSize: 13 }}>
+			{orderTotalRows(order).map((line, i) => (
+				<div key={`${i}-${line.label}`} style={row}>
+					<span>{line.label}</span>
+					<span>
+						{line.deducted ? "−" : ""}
+						<MoneyDisplay value={line.amount} />
+					</span>
+				</div>
+			))}
+			<div style={row}>
+				<strong>Total</strong>
+				<strong>
+					<MoneyDisplay value={order.total} />
+				</strong>
+			</div>
+		</div>
 	);
 }
 

@@ -68,6 +68,13 @@ export interface PublicOrderSummary {
 	status: Order["status"];
 	customerEmail: string;
 	currency: Order["currency"];
+	/** The rows above the total, as the receipt shows them (astro/order-total-rows.ts). */
+	subtotal: Order["subtotal"];
+	discountTotal: Order["discountTotal"];
+	shippingTotal: Order["shippingTotal"];
+	taxTotal: Order["taxTotal"];
+	taxLines: Order["taxLines"];
+	inclusiveTax?: Order["inclusiveTax"];
 	total: Order["total"];
 	/**
 	 * A free trial started with a card check: what the check was, whether
@@ -110,6 +117,12 @@ export function toPublicOrder(order: Order): PublicOrderSummary {
 		status: order.status,
 		customerEmail: maskEmail(order.customerEmail),
 		currency: order.currency,
+		subtotal: order.subtotal,
+		discountTotal: order.discountTotal,
+		shippingTotal: order.shippingTotal,
+		taxTotal: order.taxTotal,
+		taxLines: order.taxLines,
+		...(order.inclusiveTax ? { inclusiveTax: order.inclusiveTax } : {}),
 		total: order.total,
 		...(check
 			? {
