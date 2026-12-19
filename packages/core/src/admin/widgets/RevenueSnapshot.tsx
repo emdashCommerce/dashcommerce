@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { minorUnitsFactor } from "../../money";
 import { Loading, usePluginAPI } from "../kit";
 import { T } from "../theme";
 
@@ -26,7 +27,7 @@ export function RevenueSnapshot() {
 						{Object.entries(data.sevenDay ?? {}).length === 0
 							? "—"
 							: Object.entries(data.sevenDay ?? {})
-									.map(([c, v]) => `${c} ${(v as number) / 100}`)
+									.map(([c, v]) => `${c} ${(v as number) / minorUnitsFactor(c)}`)
 									.join(" · ")}
 					</div>
 				</div>
@@ -36,7 +37,7 @@ export function RevenueSnapshot() {
 						{Object.entries(data.thirtyDay ?? {}).length === 0
 							? "—"
 							: Object.entries(data.thirtyDay ?? {})
-									.map(([c, v]) => `${c} ${(v as number) / 100}`)
+									.map(([c, v]) => `${c} ${(v as number) / minorUnitsFactor(c)}`)
 									.join(" · ")}
 					</div>
 				</div>

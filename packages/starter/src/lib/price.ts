@@ -7,6 +7,8 @@
  * Returns null when the product has no price in that currency.
  */
 
+import { minorUnitsFactor } from "@dashcommerce/core/astro";
+
 export type PriceMap = Record<string, { amount: number; compareAtAmount?: number }>;
 
 export function formatPrice(prices: PriceMap | undefined, currency?: string): string | null {
@@ -15,6 +17,6 @@ export function formatPrice(prices: PriceMap | undefined, currency?: string): st
 	const price = code ? prices[code] : undefined;
 	if (!code || !price) return null;
 	return new Intl.NumberFormat("en-US", { style: "currency", currency: code }).format(
-		price.amount / 100,
+		price.amount / minorUnitsFactor(code),
 	);
 }

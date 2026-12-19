@@ -8,7 +8,7 @@ import ProductDetails, { type ProductDetailsProduct } from "@dashcommerce/core/a
 import SandboxedProductInfo from "../../components/SandboxedProductInfo.astro";
 import { SANDBOXED } from "../../lib/edition";
 import { formatPrice } from "../../lib/price";
-import { loadStorefrontTextOverrides, scriptJson, shopperCurrency, t } from "@dashcommerce/core/astro";
+import { loadStorefrontTextOverrides, minorUnitsFactor, scriptJson, shopperCurrency, t } from "@dashcommerce/core/astro";
 
 export const prerender = false;
 
@@ -81,6 +81,7 @@ const currency = await shopperCurrency(Astro.cookies);
 // that currency means no offer.
 const offerCurrency = currency ?? Object.keys(priceMap)[0];
 const offerPrice    = offerCurrency ? priceMap[offerCurrency] : undefined;
+const offerFactor   = offerCurrency ? minorUnitsFactor(offerCurrency) : 100;
 
 const relatedCards = related.map((p) => {
   const pm = p.data.prices as PriceMap;
@@ -184,7 +185,7 @@ const jsonLd = scriptJson({
         offers: {
           "@type": "Offer",
           priceCurrency: offerCurrency,
-          price: (offerPrice.amount / 100).toFixed(2),
+          price: (offerPrice.amount / offerFactor).toFixed(String(offerFactor).length - 1),
           availability: d.stock_status === "outofstock"
             ? "https://schema.org/OutOfStock"
             : "https://schema.org/InStock",

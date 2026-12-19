@@ -30,6 +30,7 @@ export {
 	verifySignIn,
 } from "./account";
 export { COUNTRY_TABLE, type CountryInfo } from "./countries";
+export { minorUnitsFactor } from "./minor-units";
 export {
 	type ActiveSkin,
 	type SkinRequest,
