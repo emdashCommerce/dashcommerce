@@ -36,7 +36,7 @@ import { readPricingPolicy } from "../cart/pricing-policy";
 import { getCart, getOrCreate, save, switchCurrency } from "../cart/store";
 import { refreshAppliedCoupons } from "../coupons/refresh";
 import { resolveDiscount, validateCoupon } from "../coupons/validate";
-import { regionLabel, regionName } from "../data/regions";
+import { regionCode, regionLabel, regionName } from "../data/regions";
 import { normalizeProductFields } from "../products/normalize";
 import { resolvePrice } from "../products/pricing";
 import { isVariantOfProduct } from "../products/variant-guard";
@@ -359,7 +359,10 @@ export const cartRoutes = {
 			for (const zone of zones) {
 				for (const location of zone.locations) {
 					const regions = regionsByCountry.get(location.country) ?? new Set<string>();
-					for (const region of location.regions ?? []) regions.add(region);
+					// As codes, so "Lagos" and "NG-LA" on two zones list once.
+					for (const region of location.regions ?? []) {
+						regions.add(regionCode(location.country, region));
+					}
 					regionsByCountry.set(location.country, regions);
 				}
 			}
