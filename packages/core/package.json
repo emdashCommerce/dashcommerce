@@ -29,6 +29,7 @@
 		},
 		"./astro": "./src/astro/index.ts",
 		"./astro/components/*": "./src/astro/components/*",
+		"./astro/location-picker": "./src/astro/location-picker.ts",
 		"./astro/islands/*": "./src/astro/islands/*"
 	},
 	"files": [

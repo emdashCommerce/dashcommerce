@@ -17,7 +17,10 @@ export const AREA_MAX_ENTRIES = 200;
 /** Control characters and the characters that start markup. */
 const UNSAFE = /[\p{Cc}\p{Cf}<>]/u;
 
-/** The key two area names compare by. */
+/**
+ * The key two area names compare by. `astro/location-picker.ts` keeps a copy
+ * for the browser (storefront files ship without `shipping/`).
+ */
 export function areaKey(value: string | undefined): string {
 	return (typeof value === "string" ? value : "")
 		.normalize("NFD")
