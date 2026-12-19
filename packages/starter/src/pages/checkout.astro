@@ -113,6 +113,7 @@ const text = await loadStorefrontTextOverrides();
           collectsDetails={provider?.collectsCustomerDetails === true}
           onPage={checkoutMode === "embedded" && provider?.checkoutStyles?.includes("on_page") === true}
           defaultCountry={storeCountry}
+          cardCheckAmounts={provider?.capabilities?.subscriptionTrials === "card_check" ? provider.cardCheckAmounts : undefined}
         />
       )}
 

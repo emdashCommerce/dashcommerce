@@ -136,6 +136,20 @@ export async function findSubscriptionForEvent(
 }
 
 /**
+ * A trial still running. Some providers report a subscription whose first
+ * charge is still to come as active (Paystack does, for one created with a
+ * start date), so an `active` event leaves it trialing; the first paid
+ * invoice makes it active.
+ */
+export function inTrial(sub: Subscription): boolean {
+	return (
+		sub.status === "trialing" &&
+		sub.trialEndsAt !== undefined &&
+		Date.parse(sub.trialEndsAt) > Date.now()
+	);
+}
+
+/**
  * Store what a subscription event says on the local row. A cancelled
  * subscription stays cancelled (only an admin resume reopens it), and the
  * write retries when another update lands first.
@@ -154,7 +168,7 @@ export async function applyProviderSubscriptionEvent(
 		result = {
 			...current,
 			id: sub.id,
-			status: event.status,
+			status: inTrial(current) && event.status === "active" ? "trialing" : event.status,
 			...(event.currentPeriodStart ? { currentPeriodStart: event.currentPeriodStart } : {}),
 			...(event.currentPeriodEnd ? { currentPeriodEnd: event.currentPeriodEnd } : {}),
 			...(event.cancelAtPeriodEnd !== undefined
@@ -301,6 +315,9 @@ export interface UpsertProviderSubscriptionInput {
 	canceledAt?: IsoDateTime;
 	/** Integer minor units: what each renewal charges, when known. */
 	renewalAmount?: number;
+	/** The provider's own id and token, when the caller already has them. */
+	providerSubscriptionRef?: string;
+	providerSubscriptionToken?: string;
 }
 
 export async function upsertProviderSubscription(
@@ -343,17 +360,32 @@ export async function upsertProviderSubscription(
 		currentPeriodEnd,
 		cancelAtPeriodEnd: input.cancelAtPeriodEnd ?? existing?.cancelAtPeriodEnd ?? false,
 		...(input.canceledAt ? { canceledAt: input.canceledAt } : {}),
-		// Learnt from subscription events, not from the charge: keep them.
-		...(existing?.providerSubscriptionRef
-			? { providerSubscriptionRef: existing.providerSubscriptionRef }
+		// Usually learnt from subscription events, not from the charge: keep
+		// them. A card-check trial gets them when the provider creates it.
+		...((input.providerSubscriptionRef ?? existing?.providerSubscriptionRef)
+			? {
+					providerSubscriptionRef:
+						input.providerSubscriptionRef ?? existing?.providerSubscriptionRef,
+				}
 			: {}),
-		...(existing?.providerSubscriptionToken
-			? { providerSubscriptionToken: existing.providerSubscriptionToken }
+		...((input.providerSubscriptionToken ?? existing?.providerSubscriptionToken)
+			? {
+					providerSubscriptionToken:
+						input.providerSubscriptionToken ?? existing?.providerSubscriptionToken,
+				}
 			: {}),
 		createdAt: existing?.createdAt ?? now,
 		updatedAt: now,
 	};
 	await providerSubsStore(ctx).put(record.id, record);
+	if (input.providerSubscriptionRef) {
+		await rememberProviderSubscriptionRef(
+			ctx,
+			input.providerId,
+			input.providerSubscriptionRef,
+			input.providerSubscriptionId,
+		);
+	}
 	return record;
 }
 

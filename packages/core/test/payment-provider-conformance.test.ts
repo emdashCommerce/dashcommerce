@@ -7,6 +7,7 @@ import { describe, expect, it } from "bun:test";
 import {
 	CheckoutRefusedError,
 	type PaymentProvider,
+	TrialNotPossibleError,
 	createMockPaymentProvider,
 	getPaymentProvider,
 	registerPaymentProvider,
@@ -132,5 +133,135 @@ describe("conformance kit: subscription check", () => {
 		await expect(
 			subscriptionsCheck(provider, { ...fixtures, refusedCheckoutInput: { mode: "subscription" } }),
 		).rejects.toThrow(/called the provider 1 time/);
+	});
+});
+
+describe("conformance kit: free-trial check", () => {
+	const trialsCheck = (provider: PaymentProvider, subscriptionTrials?: object) => {
+		const check = paymentProviderConformanceChecks({
+			createProvider: () => provider,
+			credentials: { secretKey: "test", webhookSecret: WEBHOOK_SECRET },
+			paymentReference: "mock_pay_conformance",
+			webhook: { rawBody: WEBHOOK_BODY, secret: WEBHOOK_SECRET, sign: () => "signed" },
+			respond: () => new Response("{}", { status: 200 }),
+			registry: { register: () => {}, get: () => undefined },
+			subscriptionTrials:
+				subscriptionTrials as PaymentProviderConformanceOptions["subscriptionTrials"],
+		}).find((c) => c.id === "subscriptionTrials");
+		if (!check) throw new Error("free-trial check missing");
+		return check.run();
+	};
+
+	const trialEndsAt = "2027-01-01T00:00:00.000Z";
+	const fixtures = {
+		start: {
+			paymentReference: "ref_ok",
+			trialEndsAt,
+			customerEmail: "a@example.com",
+			currency: "KES",
+		},
+		notPossible: {
+			paymentReference: "ref_no_reuse",
+			trialEndsAt,
+			customerEmail: "a@example.com",
+			currency: "KES",
+		},
+	};
+
+	/** A card-check trial provider that follows the contract. */
+	function withTrials(overrides: Partial<PaymentProvider> = {}): PaymentProvider {
+		const base = createMockPaymentProvider({ id: "conformance-trials" });
+		const started = new Map<string, string>();
+		return {
+			...base,
+			capabilities: { ...base.capabilities, subscriptions: true, subscriptionTrials: "card_check" },
+			cardCheckAmounts: { KES: 1000 },
+			async initCheckout(ctx, input, creds) {
+				return { ...(await base.initCheckout(ctx, input, creds)), cardCheck: { amount: 1000 } };
+			},
+			async startTrialSubscription(_ctx, input) {
+				if (input.paymentReference === "ref_no_reuse") {
+					throw new TrialNotPossibleError("card can't be charged again");
+				}
+				const ref = started.get(input.paymentReference) ?? `SUB_${started.size + 1}`;
+				started.set(input.paymentReference, ref);
+				return {
+					providerSubscriptionId: "plan_1",
+					providerSubscriptionRef: ref,
+					status: "trialing",
+					trialEndsAt: input.trialEndsAt,
+				};
+			},
+			...overrides,
+		};
+	}
+
+	it("passes a provider that follows the contract", async () => {
+		await trialsCheck(withTrials(), fixtures);
+	});
+
+	it("skips a provider without card-check trials", async () => {
+		await trialsCheck(createMockPaymentProvider({ id: "conformance-plain" }));
+	});
+
+	it("asks for fixtures when the provider has card-check trials", async () => {
+		await expect(trialsCheck(withTrials())).rejects.toThrow(/needs `subscriptionTrials`/);
+	});
+
+	it("fails a provider that declares trials without startTrialSubscription", async () => {
+		await expect(
+			trialsCheck(withTrials({ startTrialSubscription: undefined }), fixtures),
+		).rejects.toThrow(/must implement startTrialSubscription/);
+	});
+
+	it("fails a trial checkout with no card check, or a fractional one", async () => {
+		const base = createMockPaymentProvider({ id: "conformance-trials" });
+		await expect(
+			trialsCheck(withTrials({ initCheckout: base.initCheckout }), fixtures),
+		).rejects.toThrow(/positive integer amount/);
+		await expect(
+			trialsCheck(
+				withTrials({
+					async initCheckout(ctx, input, creds) {
+						return { ...(await base.initCheckout(ctx, input, creds)), cardCheck: { amount: 10.5 } };
+					},
+				}),
+				fixtures,
+			),
+		).rejects.toThrow(/positive integer amount/);
+	});
+
+	it("fails cardCheckAmounts that disagree with the checkout", async () => {
+		await expect(
+			trialsCheck(withTrials({ cardCheckAmounts: { KES: 500 } }), fixtures),
+		).rejects.toThrow(/must match the card check/);
+	});
+
+	it("fails a start that makes a new subscription on each retry", async () => {
+		let n = 0;
+		const provider = withTrials({
+			async startTrialSubscription() {
+				n += 1;
+				return {
+					providerSubscriptionId: "plan_1",
+					providerSubscriptionRef: `SUB_${n}`,
+					status: "trialing",
+				};
+			},
+		});
+		await expect(trialsCheck(provider, fixtures)).rejects.toThrow(/must be idempotent/);
+	});
+
+	it("fails a card that can't be billed reported as a plain error", async () => {
+		const ok = withTrials();
+		const provider = withTrials({
+			async startTrialSubscription(ctx, input, creds) {
+				if (input.paymentReference === "ref_no_reuse") throw new Error("not reusable");
+				return ok.startTrialSubscription?.(ctx, input, creds) as ReturnType<
+					NonNullable<PaymentProvider["startTrialSubscription"]>
+				>;
+			},
+		});
+		await expect(trialsCheck(provider, fixtures)).rejects.toThrow(/TrialNotPossibleError/);
 	});
 });

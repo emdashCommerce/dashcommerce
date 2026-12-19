@@ -25,7 +25,7 @@ import {
 } from "../stripe/subscriptions";
 import type { Subscription } from "../types";
 import { findSubscription } from "./create";
-import { updateProviderSubscription } from "./provider";
+import { inTrial, updateProviderSubscription } from "./provider";
 
 export type CancelMode = "immediate" | "at_period_end";
 
@@ -235,7 +235,7 @@ async function saveProviderState(
 		if (!resume && current.status === "canceled") return;
 		const updated: Subscription = {
 			...current,
-			status: info.status,
+			status: inTrial(current) && info.status === "active" ? "trialing" : info.status,
 			...(info.currentPeriodStart ? { currentPeriodStart: info.currentPeriodStart } : {}),
 			...(info.currentPeriodEnd ? { currentPeriodEnd: info.currentPeriodEnd } : {}),
 			cancelAtPeriodEnd: extra.cancelAtPeriodEnd ?? current.cancelAtPeriodEnd,

@@ -247,6 +247,8 @@ export const STOREFRONT_TEXT_TABS: readonly StorefrontTextTab[] = [
 					"payHintOnPage",
 					"payHintStripe",
 					"payHintRedirect",
+					"trialNote",
+					"trialFirstPayment",
 					"redirecting",
 					"openingPayment",
 					"openingProvider",
