@@ -40,6 +40,7 @@ import type {
 } from "../types";
 import { randomId } from "../util/ids";
 import { isUniqueViolation } from "../util/storage";
+import { updateKv } from "../util/versioned-kv";
 import { emitOrderPaid } from "./integration-events";
 import { orderItemFromStorage, orderItemToStorage } from "./order-item-storage";
 import { sendVendorOrders } from "../emails";
@@ -425,6 +426,52 @@ export async function createOrderFromPaymentIntent(
 	}
 }
 
+/** The last order paid from one cart session. */
+interface CartPaidRecord {
+	orderId: string;
+	paidAt: string;
+	/** The payment that made the order, so a retried webhook knows its own record. */
+	paymentRef?: string;
+}
+
+function cartPaidKey(sessionId: string): string {
+	return `cart-paid:${sessionId}`;
+}
+
+/**
+ * Records this order as the last one paid from its cart session, unless the
+ * payment duplicates another: an order from the same session that was paid
+ * after this checkout attempt started. That happens when an earlier attempt
+ * (say a slow M-PESA prompt) is paid after the shopper pressed Pay again and
+ * paid. Then the record is left on that order and returned. Drafts from
+ * before attempts were timed, and counter sales, carry no start time and are
+ * never flagged. Check and write are one compare-and-set where EmDash has
+ * it, so of two payments landing together only one passes.
+ */
+async function claimCartPaid(
+	ctx: PluginContext,
+	cart: CartState,
+	claim: CartPaidRecord,
+): Promise<CartPaidRecord | null> {
+	if (!cart.sessionId) return null;
+	const startedAt = cart.checkoutStartedAt ? Date.parse(cart.checkoutStartedAt) : Number.NaN;
+	const found: { paidLater: CartPaidRecord | null } = { paidLater: null };
+	try {
+		await updateKv<CartPaidRecord>(ctx, cartPaidKey(cart.sessionId), (current) => {
+			// A record from this same payment is a retry's own, not another order.
+			const other = current?.orderId && current.paymentRef !== claim.paymentRef;
+			found.paidLater = other && startedAt < Date.parse(current.paidAt) ? current : null;
+			return found.paidLater ? null : claim;
+		});
+	} catch (err) {
+		ctx.log.warn("Could not check the cart for an earlier paid order", {
+			orderId: claim.orderId,
+			error: err instanceof Error ? err.message : String(err),
+		});
+	}
+	return found.paidLater;
+}
+
 async function createClaimedOrder(
 	ctx: PluginContext,
 	input: CreateOrderInput,
@@ -484,6 +531,13 @@ async function createClaimedOrder(
 	// (4) Build Order + OrderItems.
 	const orderId = randomId();
 	const now = new Date().toISOString();
+	const paidLater = await claimCartPaid(ctx, cart, { orderId, paidAt: now, paymentRef: pi.id });
+	if (paidLater) {
+		ctx.log.error("Late payment for a replaced checkout — order will be placed on-hold", {
+			paymentIntentId: pi.id,
+			duplicateOfOrderId: paidLater.orderId,
+		});
+	}
 	const items: OrderItem[] = cart.items.map((line) => {
 		const lineItem: OrderItem = {
 			id: randomId(),
@@ -510,7 +564,7 @@ async function createClaimedOrder(
 	const order: Order = {
 		id: orderId,
 		orderNumber,
-		status: integrityHold ? "on-hold" : "processing",
+		status: integrityHold || paidLater ? "on-hold" : "processing",
 		paymentStatus: "paid",
 		customerId: customer.id,
 		customerEmail: customer.email,
@@ -557,6 +611,7 @@ async function createClaimedOrder(
 						receivedCurrency: reconcile.receivedCurrency,
 					}
 				: {}),
+			...(paidLater ? { duplicateOfOrderId: paidLater.orderId } : {}),
 		},
 		createdAt: now,
 		updatedAt: now,
@@ -636,9 +691,10 @@ async function createClaimedOrder(
 
 	// (8) Digital download grants (no-op when no digital items present).
 	// Withhold grants when amount_received or currency does not match the
-	// cart — operator must review the on-hold order before releasing downloads.
+	// cart, or the payment duplicates one already made — operator must
+	// review the on-hold order before releasing downloads.
 	let issued: IssuedGrant[] = [];
-	if (!integrityHold && !stockHold) {
+	if (!integrityHold && !stockHold && !paidLater) {
 		try {
 			issued = await issueGrantsForOrder(ctx, order, items);
 			if (issued.length > 0) {
@@ -657,6 +713,7 @@ async function createClaimedOrder(
 		ctx.log.warn("Withholding download grants until the operator reviews this on-hold order", {
 			orderId: order.id,
 			stockHold,
+			...(paidLater ? { duplicateOfOrderId: paidLater.orderId } : {}),
 			expected: reconcile.expected,
 			received: reconcile.received,
 			amountOk: reconcile.amountOk,

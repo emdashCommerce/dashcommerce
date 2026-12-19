@@ -516,6 +516,12 @@ export const checkoutRoutes = {
 			await save(ctx, recalculated);
 
 			const orderDraftId = randomId();
+			// Kept on the draft only, so a late payment for this attempt can
+			// be checked against a later one that was already paid.
+			const startedCart: CartState = {
+				...recalculated,
+				checkoutStartedAt: new Date().toISOString(),
+			};
 			let reserved = false;
 
 			try {
@@ -570,7 +576,7 @@ export const checkoutRoutes = {
 				// Snapshot for webhook replay.
 				await ctx.kv.set(`${DRAFT_PREFIX}${orderDraftId}`, {
 					cart: freezeIncludedTax(
-						sellerSplits ? { ...recalculated, sellerSplits } : recalculated,
+						sellerSplits ? { ...startedCart, sellerSplits } : startedCart,
 						policy,
 					),
 					ttlMs: DRAFT_TTL_MS,
@@ -825,6 +831,11 @@ export const checkoutRoutes = {
 			await save(ctx, recalculated);
 
 			const orderDraftId = randomId();
+			// On the draft only, as in create-intent.
+			const startedCart: CartState = {
+				...recalculated,
+				checkoutStartedAt: new Date().toISOString(),
+			};
 			let reserved = false;
 
 			try {
@@ -833,7 +844,7 @@ export const checkoutRoutes = {
 				reserved = stockEntries.length > 0;
 
 				await ctx.kv.set(`${DRAFT_PREFIX}${orderDraftId}`, {
-					cart: freezeIncludedTax(recalculated, policy),
+					cart: freezeIncludedTax(startedCart, policy),
 					ttlMs: DRAFT_TTL_MS,
 					createdAt: new Date().toISOString(),
 					providerId: provider.id,
@@ -1268,7 +1279,7 @@ export const checkoutRoutes = {
 				}
 				const snapshot: CheckoutDraftSnapshot = {
 					cart: freezeIncludedTax(
-						sellerSplits ? { ...recalculated, sellerSplits } : recalculated,
+						sellerSplits ? { ...startedCart, sellerSplits } : startedCart,
 						policy,
 					),
 					ttlMs: DRAFT_TTL_MS,

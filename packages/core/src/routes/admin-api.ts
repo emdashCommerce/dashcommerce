@@ -509,13 +509,35 @@ async function getOrderDetail(
 			limit: 100,
 		})
 	).items.map((r) => ({ ...(r.data as Refund), id: r.id }));
+	const duplicateOf = await loadDuplicateOf(ctx, order);
 	return json({
 		order: { ...order, id: orderId },
 		items,
 		refunds,
 		canRefund,
 		unconfirmedRefund: await loadUnconfirmedRefund(ctx, orderId),
+		...(duplicateOf ? { duplicateOf } : {}),
 	});
+}
+
+/** The first order a late duplicate payment repeats, when it still exists. */
+async function loadDuplicateOf(
+	ctx: PluginContext,
+	order: Order,
+): Promise<{ id: string; orderNumber: string } | null> {
+	const firstId = order.metadata?.duplicateOfOrderId;
+	if (typeof firstId !== "string" || firstId === "") return null;
+	try {
+		const first = await storeOf<Order>(ctx, "orders").get(firstId);
+		return first ? { id: firstId, orderNumber: first.orderNumber } : null;
+	} catch (err) {
+		// The notice falls back to "an earlier order"; the page still loads.
+		ctx.log.warn("Could not load the order a duplicate repeats", {
+			orderId: order.id,
+			error: err instanceof Error ? err.message : String(err),
+		});
+		return null;
+	}
 }
 
 async function postOrderRefund(

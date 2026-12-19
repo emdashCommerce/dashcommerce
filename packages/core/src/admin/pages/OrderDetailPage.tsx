@@ -99,7 +99,14 @@ const STATUS_LABEL: Record<OrderStatus, string> = {
 export type HoldReason =
 	| { kind: "amount"; expected: Order["total"] | null; received: Order["total"] | null }
 	| { kind: "currency"; expectedCurrency: string; receivedCurrency: string | null }
-	| { kind: "oversold" };
+	| { kind: "oversold" }
+	| { kind: "duplicate"; firstOrder: DuplicateOf | null };
+
+/** The first order a late duplicate payment repeats, as the admin order route gives it. */
+export interface DuplicateOf {
+	id: string;
+	orderNumber: string;
+}
 
 function nonEmptyString(value: unknown): string | null {
 	return typeof value === "string" && value.trim() !== "" ? value : null;
@@ -115,7 +122,10 @@ function money(amount: unknown, currency: string | null): Order["total"] | null 
  * Every recorded flag gives a line; a stored value that is missing or
  * unusable only drops that figure from the line.
  */
-export function holdReasons(order: Pick<Order, "status" | "metadata">): HoldReason[] {
+export function holdReasons(
+	order: Pick<Order, "status" | "metadata">,
+	duplicateOf?: DuplicateOf | null,
+): HoldReason[] {
 	if (order.status !== "on-hold") return [];
 	const meta = order.metadata ?? {};
 	const reasons: HoldReason[] = [];
@@ -141,6 +151,12 @@ export function holdReasons(order: Pick<Order, "status" | "metadata">): HoldReas
 		}
 	}
 	if (meta.stockOversold === true) reasons.push({ kind: "oversold" });
+	if (nonEmptyString(meta.duplicateOfOrderId)) {
+		// The route leaves `duplicateOf` out when the first order is gone.
+		const firstOrder =
+			duplicateOf && duplicateOf.id === meta.duplicateOfOrderId ? duplicateOf : null;
+		reasons.push({ kind: "duplicate", firstOrder });
+	}
 	return reasons;
 }
 
@@ -190,6 +206,24 @@ function HoldReasonLine({ reason }: { reason: HoldReason }) {
 					taken. Add stock and set the order to Processing, or refund it.
 				</>
 			);
+		case "duplicate":
+			return (
+				<>
+					Duplicate payment of{" "}
+					{reason.firstOrder ? (
+						<>
+							order{" "}
+							<a href={`#/orders/${encodeURIComponent(reason.firstOrder.id)}`}>
+								{reason.firstOrder.orderNumber}
+							</a>
+						</>
+					) : (
+						"an earlier order"
+					)}
+					: an earlier checkout from the same cart was paid after that order. Refund this order in
+					full and turn on Restock items to put the stock back.
+				</>
+			);
 		default: {
 			// A new kind without a line here fails to compile.
 			const _unhandled: never = reason;
@@ -199,8 +233,14 @@ function HoldReasonLine({ reason }: { reason: HoldReason }) {
 }
 
 /** Tells staff what to check before releasing a held order. */
-export function HoldReasonsNotice({ order }: { order: Pick<Order, "status" | "metadata"> }) {
-	const reasons = holdReasons(order);
+export function HoldReasonsNotice({
+	order,
+	duplicateOf,
+}: {
+	order: Pick<Order, "status" | "metadata">;
+	duplicateOf?: DuplicateOf | null;
+}) {
+	const reasons = holdReasons(order, duplicateOf);
 	if (reasons.length === 0) return null;
 	return (
 		<Alert type="warning" title="Why this order is on hold">
@@ -227,6 +267,8 @@ interface OrderDetail {
 	canRefund?: boolean;
 	/** A refund whose outcome isn't confirmed yet; no other refund until it is. */
 	unconfirmedRefund?: UnconfirmedRefund | null;
+	/** Set when this order is a late duplicate payment and the first order still exists. */
+	duplicateOf?: DuplicateOf;
 }
 
 export function OrderDetailPage() {
@@ -276,12 +318,12 @@ export function OrderDetailPage() {
 		);
 	}
 
-	const { order, items, refunds, canRefund, unconfirmedRefund } = data;
+	const { order, items, refunds, canRefund, unconfirmedRefund, duplicateOf } = data;
 
 	return (
 		<div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
 			<BackToOrdersLink />
-			<HoldReasonsNotice order={order} />
+			<HoldReasonsNotice order={order} duplicateOf={duplicateOf} />
 			<OrderHeader order={order} canMarkRefunded={canRefund !== false} onChanged={reload} />
 			<DisputeCard order={order} />
 			<ItemsCard items={items} />
