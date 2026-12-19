@@ -22,6 +22,8 @@ import Shop from "../../layouts/Shop.astro";
 import ProductArt from "../../components/ProductArt.astro";
 import { formatPrice, type PriceMap } from "../../lib/price";
 import { loadStorefrontTextOverrides, shopperCurrency, t } from "@dashcommerce/core/astro";
+import { LiveSoldOut, stockCardId } from "@dashcommerce/core/astro";
+import { SANDBOXED } from "../../lib/edition";
 
 export const prerender = false;
 
@@ -33,6 +35,9 @@ const term = await getTerm("product_tag", slug);
 if (!term) return Astro.redirect("/shop", 302);
 
 const products = await getEntriesByTerm("products", "product_tag", slug);
+// Content id a tracked card opts in with, for live "Sold out" (see LiveSoldOut).
+// The sandboxed edition has no /stock route, so nothing opts in there.
+const cardStockId = (p: (typeof products)[number]) => (SANDBOXED ? undefined : stockCardId(p));
 
 const currency = await shopperCurrency(Astro.cookies, Astro.request);
 const fmt = (priceMap?: PriceMap) => formatPrice(priceMap, currency);
@@ -147,6 +152,7 @@ function pickImage(d: unknown): ProductImage | null {
 					const href  = `/shop/${d.slug ?? p.id}`;
 					const isOut = d.stock_status === "outofstock";
 					const isFeat = Boolean(d.featured);
+					const stockId = cardStockId(p);
 					const img = pickImage(d);
 					return (
 						<li>
@@ -154,6 +160,7 @@ function pickImage(d: unknown): ProductImage | null {
 								href={href}
 								class="tag-card"
 								aria-label={`${d.title}${price ? ` — ${price}` : ""}`}
+								data-dc-stock-id={stockId}
 							>
 								<div class="tag-card-img" style={`background: ${grad};`}>
 									{img ? (
@@ -167,7 +174,7 @@ function pickImage(d: unknown): ProductImage | null {
 									) : (
 										<ProductArt type={type} title={String(d.title ?? "")} />
 									)}
-									{isOut  && <span class="tag-badge tag-badge-out">{t("product.soldOut", text)}</span>}
+									{(isOut || stockId) && <span class="tag-badge tag-badge-out" data-dc-sold-out-badge hidden={!isOut}>{t("product.soldOut", text)}</span>}
 									{isFeat && <span class="tag-badge tag-badge-feat">{t("product.featured", text)}</span>}
 									<div class="tag-card-view">{t("product.viewShort", text)}</div>
 								</div>
@@ -184,6 +191,7 @@ function pickImage(d: unknown): ProductImage | null {
 			</ul>
 		)}
 	</div>
+	{products.some((p) => cardStockId(p)) && <LiveSoldOut />}
 </Shop>
 
 <style>
@@ -347,6 +355,7 @@ function pickImage(d: unknown): ProductImage | null {
 	}
 	.tag-badge-out  { background: var(--ember); color: #fff; }
 	.tag-badge-feat { background: var(--gold); color: #0b0b0b; }
+	.tag-badge-out:not([hidden]) + .tag-badge-feat { display: none; }
 	.tag-card-body {
 		padding: 1rem 1.125rem 1.25rem;
 		display: flex; flex-direction: column; gap: .35rem; flex: 1;

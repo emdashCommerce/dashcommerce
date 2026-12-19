@@ -5,6 +5,9 @@
  *
  * `ids` are product content ids. Response on-hand is the plugin-owned
  * live count (baseline plus movements), not the published content field.
+ * `variants` lists the active variants that track stock; `untrackedVariants`
+ * counts the active ones that don't (only when there are any), so a card
+ * can tell "all variants sold out" apart from "the tracked ones are".
  * Caps at 50 ids.
  */
 
@@ -97,18 +100,21 @@ export const stockRoutes = {
 				const tracked = isTrackedProduct(fields);
 				const row = rows.get(stockLevelId(p.id));
 				const onHand = tracked ? availableOnHand(fields.stockQuantity, row) : null;
-				const variants = (variantsByProduct.get(p.id) ?? [])
+				const active = variantsByProduct.get(p.id) ?? [];
+				const variants = active
 					.filter((v) => v.stockQuantity !== null)
 					.map((v) => ({
 						variantId: v.id,
 						sku: v.sku,
 						onHand: availableOnHand(v.stockQuantity, rows.get(stockLevelId(p.id, v.id))),
 					}));
+				const untrackedVariants = active.length - variants.length;
 				return {
 					productId: p.id,
 					tracked,
 					onHand,
 					...(variants.length > 0 ? { variants } : {}),
+					...(untrackedVariants > 0 ? { untrackedVariants } : {}),
 				};
 			});
 			return json({ items });

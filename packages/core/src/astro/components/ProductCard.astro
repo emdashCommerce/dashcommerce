@@ -6,9 +6,11 @@
 // We read those slugs verbatim; callers don't need to normalize.
 
 import { storefrontCurrency } from "../currency";
+import { stockCardId } from "../live-sold-out";
 import { minorUnitsFactor } from "../minor-units";
 import { t } from "../storefront-text";
 import { loadStorefrontTextOverrides } from "../storefront-text-load";
+import LiveSoldOut from "./LiveSoldOut.astro";
 
 interface RawPrice {
 	amount: number;
@@ -24,6 +26,8 @@ export interface ProductCardProduct {
 		title: string;
 		prices: Record<string, RawPrice>;
 		stock_status?: string;
+		manage_stock?: unknown;
+		stock_quantity?: unknown;
 		featured?: boolean;
 		slug?: string | null;
 	};
@@ -56,8 +60,9 @@ const formatMoney = (amountMinor: number) => {
 
 const detailHref = href ?? `/shop/${product.slug ?? d.slug ?? product.id}`;
 const outOfStock = d.stock_status === "outofstock";
+const stockId = stockCardId(product);
 ---
-<a class="dc-product-card" href={detailHref}>
+<a class="dc-product-card" href={detailHref} data-dc-stock-id={stockId}>
 	<div class="dc-product-card-body">
 		<h3 class="dc-product-card-title">{d.title}</h3>
 		{price ? (
@@ -74,9 +79,14 @@ const outOfStock = d.stock_status === "outofstock";
 		) : (
 			<p class="dc-product-card-price dc-unavailable">{t("product.notAvailable", text, { cc })}</p>
 		)}
-		{outOfStock && <p class="dc-product-card-badge">{t("product.outOfStock", text)}</p>}
+		{(outOfStock || stockId) && (
+			<p class="dc-product-card-badge" data-dc-sold-out-badge hidden={!outOfStock}>
+				{t("product.outOfStock", text)}
+			</p>
+		)}
 	</div>
 </a>
+{stockId && <LiveSoldOut />}
 <style>
 	.dc-product-card {
 		display: block;
@@ -110,4 +120,7 @@ const outOfStock = d.stock_status === "outofstock";
 		font-size: 0.75rem;
 		color: var(--text-mid, #555);
 	}
+	/* Keeps the slot while hidden, so revealing it doesn't shift the grid;
+	   the hidden attribute keeps it from screen readers until then. */
+	.dc-product-card-badge[hidden] { display: inline-block; visibility: hidden; }
 </style>

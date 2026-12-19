@@ -12,7 +12,7 @@ The e-commerce plugin for [EmDash CMS](https://github.com/emdash-cms/emdash).
 | `./sandbox` | Runtime server | `definePlugin({ hooks, routes })` loaded by the emdash runtime. Sandbox-safe. |
 | `./admin` | Browser | React admin pages + dashboard widgets + field widgets. |
 | `./astro` | Host SSR | `blockComponents` registry for Portable Text block renderers, and `storefrontCurrency(Astro.cookies)`: the cart's currency (from the `dashcommerce_currency` cookie that cart responses set), to pass as `currency` to `<ProductDetails>`, `<ProductCard>` and `<ProductGrid>`; and `await shopperCurrency(Astro.cookies)`, the same but falling back to the shop's default currency before the shopper has a cart, which is what listings should use so a first visit matches the currency picker. Pass the request too, `await shopperCurrency(Astro.cookies, Astro.request)`, so a first visit starts in the visitor's country's currency when the shop sets one under Settings → Starting currency by country (`settings:currencyByCountry`, for example `{ "KE": "KES" }`; the country comes from Cloudflare's `request.cf.country` or the `CF-IPCountry` header). New carts start in the same currency, and an existing cart keeps its own. `startingCurrency` and `visitorCountry` are exported for custom pages. Without a `currency` prop, the components and the product blocks use `shopperCurrency` themselves. Pages that use either vary by that cookie, so a page cache must too, and by `CF-IPCountry` as well once countries are mapped. |
-| `./astro/components/*` | Host SSR | Storefront Astro components (`<ProductCard>`, `<CartSummary>`, `<SubscriptionPortal>`, `<VendorSettings>`, etc.). |
+| `./astro/components/*` | Host SSR | Storefront Astro components (`<ProductCard>`, `<CartSummary>`, `<SubscriptionPortal>`, `<VendorSettings>`, etc.). `<ProductCard>` shows "Out of stock" when the `stock_status` field says so, and also when a tracked product's live stock runs out (one `/stock` request per page after load; products that allow backorders don't opt in). Your own listing cards can do the same: put `data-dc-stock-id={stockCardId(product)}` on the card, render the badge with `data-dc-sold-out-badge` and `hidden` unless the field already says out of stock, and add `<LiveSoldOut />` once to the page (both from `./astro`). |
 | `./astro/islands/*` | Host SSR + client | React islands (`CartDrawerIsland`, `CheckoutIsland`, etc.). |
 
 ## Install
@@ -180,7 +180,7 @@ GET    /extension/events?since=           Authorised extension: outbox (order.pa
 GET    /extension/products/variants       Authorised extension: product variants
 POST   /extension/orders/fulfill          Authorised extension: mark fulfilled (tracking, emails)
 
-GET    /stock?ids={id,id}                 Live on-hand for product cards (plugin `stock_levels`, not published `stock_quantity`)
+GET    /stock?ids={id,id}                 Live on-hand for product cards (plugin `stock_levels`, not published `stock_quantity`); `variants` lists active variants that track stock, `untrackedVariants` counts the ones that don't (when any)
 
 GET    /vendor/settings                   A vendor's own settings (token in the `X-Vendor-Token` header)
 POST   /vendor/settings/shipping-rules    Replace their shipping rules `{ shippingRules }`
