@@ -49,12 +49,14 @@ export async function getCart(
 export async function getOrCreate(
 	ctx: PluginContext,
 	sessionId: string,
-	currency: CurrencyCode,
+	/** A new cart's currency, or a function that works it out only when needed. */
+	currency: CurrencyCode | (() => Promise<CurrencyCode>),
 	userId?: string,
 ): Promise<CartState> {
 	const existing = await getCart(ctx, sessionId);
 	if (existing) return existing;
-	const cart = newCart(sessionId, currency, userId);
+	const start = typeof currency === "function" ? await currency() : currency;
+	const cart = newCart(sessionId, start, userId);
 	await save(ctx, cart);
 	return cart;
 }

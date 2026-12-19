@@ -76,6 +76,7 @@ export {
 	storefrontT,
 } from "./storefront-text-load";
 export { default as SkinHead } from "./components/SkinHead.astro";
+export { startingCurrency, visitorCountry } from "./starting-currency";
 import ProductEmbedBlock from "./components/ProductEmbedBlock.astro";
 import ProductGridBlock from "./components/ProductGridBlock.astro";
 import ReviewQuoteBlock from "./components/ReviewQuoteBlock.astro";

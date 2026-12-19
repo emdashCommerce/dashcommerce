@@ -78,6 +78,7 @@ import {
 } from "../vendors/shipping";
 import { readLiveOnHand, recordStamp } from "../inventory/stock";
 import { sumActiveLocksForProduct } from "../cart/lock";
+import { startingCurrencyFor } from "../astro/starting-currency";
 
 // Cart routes must return HTTP 4xx on failure — returning a plain
 // `{ error }` object gets serialized as `{ status: 200, body: { error } }`
@@ -171,8 +172,14 @@ export function resolveSessionId(req: Request): { sessionId: string; setCookie?:
 	};
 }
 
-async function defaultCurrency(ctx: PluginContext): Promise<CurrencyCode> {
-	return (await ctx.kv.get<CurrencyCode>("settings:defaultCurrency")) ?? "USD";
+/**
+ * A new cart's currency: the visitor's country's starting currency when the
+ * shop maps one (`settings:currencyByCountry`), otherwise the default.
+ * Lazy, so a request with a cart already reads no settings for it.
+ */
+function startingCurrency(ctx: PluginContext, request: Request): () => Promise<CurrencyCode> {
+	return async () =>
+		(await startingCurrencyFor(request, (key) => ctx.kv.get(`settings:${key}`))) as CurrencyCode;
 }
 
 /**
@@ -392,7 +399,7 @@ export const cartRoutes = {
 		public: true,
 		handler: async (routeCtx: RouteContext, ctx: PluginContext) => {
 			const { sessionId, setCookie } = resolveSessionId(routeCtx.request);
-			const cart = await getOrCreate(ctx, sessionId, await defaultCurrency(ctx));
+			const cart = await getOrCreate(ctx, sessionId, startingCurrency(ctx, routeCtx.request));
 			// Re-run recalculate so policy changes made after the cart was
 			// last mutated (tax rate, shipping cost, etc.) show up on reads.
 			// Pure and cheap — no product re-pricing here.
@@ -425,7 +432,7 @@ export const cartRoutes = {
 			const qty = Math.max(1, Math.floor(body.quantity ?? 1));
 
 			const { sessionId, setCookie } = resolveSessionId(routeCtx.request);
-			const cart = await getOrCreate(ctx, sessionId, await defaultCurrency(ctx));
+			const cart = await getOrCreate(ctx, sessionId, startingCurrency(ctx, routeCtx.request));
 
 			const product = await loadProduct(ctx, body.productId);
 			if (!product) {
@@ -579,7 +586,7 @@ export const cartRoutes = {
 				return errorResponse("Use POST or DELETE to clear the cart", 405);
 			}
 			const { sessionId, setCookie } = resolveSessionId(routeCtx.request);
-			const cart = await getOrCreate(ctx, sessionId, await defaultCurrency(ctx));
+			const cart = await getOrCreate(ctx, sessionId, startingCurrency(ctx, routeCtx.request));
 			const emptied: CartState = {
 				...cart,
 				items: [],
@@ -608,7 +615,7 @@ export const cartRoutes = {
 			}
 
 			const { sessionId, setCookie } = resolveSessionId(routeCtx.request);
-			const cart = await getOrCreate(ctx, sessionId, await defaultCurrency(ctx));
+			const cart = await getOrCreate(ctx, sessionId, startingCurrency(ctx, routeCtx.request));
 			try {
 				const next = switchCurrency(cart, code);
 				const saved = await save(ctx, next);
@@ -631,7 +638,7 @@ export const cartRoutes = {
 			const badInput = postcodeError(body.address.postalCode) ?? areaInputError(body.area);
 			if (badInput) return errorResponse(badInput, 400);
 			const { sessionId, setCookie } = resolveSessionId(routeCtx.request);
-			const cart = await getOrCreate(ctx, sessionId, await defaultCurrency(ctx));
+			const cart = await getOrCreate(ctx, sessionId, startingCurrency(ctx, routeCtx.request));
 			const updated = recalculate(
 				await refreshVendorShipping(ctx, {
 					...cart,
@@ -668,7 +675,7 @@ export const cartRoutes = {
 				postcodeError(body.shippingAddress?.postalCode) ?? areaInputError(body.area);
 			if (badInput) return errorResponse(badInput, 400);
 			const { sessionId, setCookie } = resolveSessionId(routeCtx.request);
-			const cart = await getOrCreate(ctx, sessionId, await defaultCurrency(ctx));
+			const cart = await getOrCreate(ctx, sessionId, startingCurrency(ctx, routeCtx.request));
 			const next: CartState = { ...cart };
 			if (body.email) next.customerEmail = body.email;
 			if (body.billingAddress) next.billingAddress = body.billingAddress;
@@ -715,7 +722,7 @@ export const cartRoutes = {
 			if (!lineId) return errorResponse("lineId required", 400);
 
 			const { sessionId, setCookie } = resolveSessionId(routeCtx.request);
-			const cart = await getOrCreate(ctx, sessionId, await defaultCurrency(ctx));
+			const cart = await getOrCreate(ctx, sessionId, startingCurrency(ctx, routeCtx.request));
 
 			const method = routeCtx.request.method.toUpperCase();
 			let items: CartLineItem[];
@@ -786,7 +793,7 @@ export const cartRoutes = {
 			const body = routeCtx.input as { code?: string };
 			if (!body.code) return errorResponse("code required", 400);
 			const { sessionId, setCookie } = resolveSessionId(routeCtx.request);
-			const cart = await getOrCreate(ctx, sessionId, await defaultCurrency(ctx));
+			const cart = await getOrCreate(ctx, sessionId, startingCurrency(ctx, routeCtx.request));
 
 			const couponsStore = (
 				ctx.storage as unknown as {
@@ -854,7 +861,7 @@ export const cartRoutes = {
 				return errorResponse("Use DELETE to remove a coupon", 405);
 			}
 			const { sessionId, setCookie } = resolveSessionId(routeCtx.request);
-			const cart = await getOrCreate(ctx, sessionId, await defaultCurrency(ctx));
+			const cart = await getOrCreate(ctx, sessionId, startingCurrency(ctx, routeCtx.request));
 			const nextCart: CartState = {
 				...cart,
 				coupons: cart.coupons.filter((c) => c.code.toUpperCase() !== code.toUpperCase()),
@@ -921,7 +928,7 @@ export const cartRoutes = {
 				return errorResponse("region must be a short text code", 400);
 			}
 			const { sessionId, setCookie } = resolveSessionId(routeCtx.request);
-			const cart = await getOrCreate(ctx, sessionId, await defaultCurrency(ctx));
+			const cart = await getOrCreate(ctx, sessionId, startingCurrency(ctx, routeCtx.request));
 			const prior = cart.shippingAddress;
 			const region =
 				typeof body.region === "string"
@@ -1007,7 +1014,7 @@ export const cartRoutes = {
 		handler: async (routeCtx: RouteContext, _ctx?: PluginContext) => {
 			const ctx = (_ctx ?? (routeCtx as unknown as PluginContext)) as PluginContext;
 			const { sessionId, setCookie } = resolveSessionId(routeCtx.request);
-			const cart = await getOrCreate(ctx, sessionId, await defaultCurrency(ctx));
+			const cart = await getOrCreate(ctx, sessionId, startingCurrency(ctx, routeCtx.request));
 			if (!cart.shippingAddress) {
 				return jsonResponse({ options: [] }, withSessionCookie(setCookie));
 			}
@@ -1070,7 +1077,7 @@ export const cartRoutes = {
 			const body = routeCtx.input as { methodId?: string };
 			if (!body.methodId) return errorResponse("methodId required", 400);
 			const { sessionId, setCookie } = resolveSessionId(routeCtx.request);
-			const cart = await getOrCreate(ctx, sessionId, await defaultCurrency(ctx));
+			const cart = await getOrCreate(ctx, sessionId, startingCurrency(ctx, routeCtx.request));
 			if (!cart.shippingAddress) {
 				return errorResponse("Set a shipping address first", 409, setCookie);
 			}
