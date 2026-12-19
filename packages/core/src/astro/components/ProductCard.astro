@@ -6,6 +6,7 @@
 // We read those slugs verbatim; callers don't need to normalize.
 
 import { storefrontCurrency } from "../currency";
+import { minorUnitsFactor } from "../minor-units";
 import { t } from "../storefront-text";
 import { loadStorefrontTextOverrides } from "../storefront-text-load";
 
@@ -47,9 +48,9 @@ const formatMoney = (amountMinor: number) => {
 		return new Intl.NumberFormat(locale ?? "en-US", {
 			style: "currency",
 			currency: cc,
-		}).format(amountMinor / 100);
+		}).format(amountMinor / minorUnitsFactor(cc));
 	} catch {
-		return `${cc} ${amountMinor / 100}`;
+		return `${cc} ${amountMinor / minorUnitsFactor(cc)}`;
 	}
 };
 

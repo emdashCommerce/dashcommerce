@@ -14,6 +14,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { extractErrorMessage } from "../extract-error-message";
+import { minorUnitsFactor } from "../minor-units";
 import { t, type StorefrontTextMap } from "../storefront-text";
 import { type TaxLineLike, taxRows } from "../tax-rows";
 import CouponBox, { type AppliedCoupon } from "./CouponBox";
@@ -63,9 +64,9 @@ function formatMoney(m: Money | null | undefined, locale = "en-US") {
 		return new Intl.NumberFormat(locale, {
 			style: "currency",
 			currency: m.currency,
-		}).format(m.amount / 100);
+		}).format(m.amount / minorUnitsFactor(m.currency));
 	} catch {
-		return `${m.currency} ${m.amount / 100}`;
+		return `${m.currency} ${m.amount / minorUnitsFactor(m.currency)}`;
 	}
 }
 

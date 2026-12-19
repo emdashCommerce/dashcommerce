@@ -11,6 +11,7 @@
  */
 
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { minorUnitsFactor } from "../../money";
 import type { Customer } from "../../types";
 import {
 	Alert,
@@ -28,6 +29,12 @@ import {
 import { T } from "../theme";
 import { EmptyState } from "../ui/EmptyState";
 import { TabBar, TabPanel } from "../ui/Tabs";
+
+/** An amount in major units, with the currency's own number of decimals. */
+function toMajor(minor: number, currency: string): string {
+	const factor = minorUnitsFactor(currency);
+	return (minor / factor).toFixed(String(factor).length - 1);
+}
 
 type GroupBy = "day" | "week" | "month";
 
@@ -215,7 +222,7 @@ function RevenueCard({
 		const header = ["bucket", ...currencies];
 		const rows = data.series.map((pt) => [
 			pt.bucket,
-			...currencies.map((c) => ((pt.currencies?.[c] ?? 0) / 100).toFixed(2)),
+			...currencies.map((c) => toMajor(pt.currencies?.[c] ?? 0, c)),
 		]);
 		downloadCsv(`revenue-${range.from}-to-${range.to}-${groupBy}.csv`, [header, ...rows]);
 	}
@@ -367,7 +374,7 @@ function TopProductsCard({
 				i.productId,
 				i.name,
 				String(i.units),
-				(i.revenue / 100).toFixed(2),
+				toMajor(i.revenue, i.currency),
 				i.currency,
 			]),
 		]);
@@ -429,7 +436,7 @@ function TopCustomersCard() {
 				`${c.firstName ?? ""} ${c.lastName ?? ""}`.trim(),
 				String(c.ordersCount),
 				Object.entries(c.totalSpent ?? {})
-					.map(([cc, v]) => `${cc} ${((v as number) / 100).toFixed(2)}`)
+					.map(([cc, v]) => `${cc} ${toMajor(v as number, cc)}`)
 					.join(" | "),
 			]),
 		];
