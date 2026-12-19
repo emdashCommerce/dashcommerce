@@ -44,6 +44,7 @@ import type {
 } from "../../types";
 import type { ZoneMatchReason } from "../../shipping/calculate";
 import { normalizeShippingShape, type ShippingShape } from "../shipping-shape";
+import { duplicateMethodNames, emptyZones, partlyCoveredCountries } from "../shipping-warnings";
 import { getCountryName } from "../../data/countries";
 import { REGION_TABLE, regionCode, regionLabel, regionName } from "../../data/regions";
 import { splitPostcodeEntries } from "../../shipping/postcodes";
@@ -80,6 +81,8 @@ export function ShippingPage() {
 
 	const [editingZone, setEditingZone] = useState<ShippingZone | null>(null);
 	const [creatingZone, setCreatingZone] = useState(false);
+	/** A new zone's starting country, from a partly covered country's warning. */
+	const [newZoneCountry, setNewZoneCountry] = useState<string | null>(null);
 	const [editingMethod, setEditingMethod] = useState<{
 		zoneId: string;
 		method: ShippingMethod | null;
@@ -129,7 +132,7 @@ export function ShippingPage() {
 		}
 		const ok = await confirm({
 			title: "Delete shipping zone?",
-			description: `Zone "${zone.name}" will be removed. Customers whose address matched this zone will fall back to the default zone.`,
+			description: `Zone "${zone.name}" will be removed. Customers whose address matched this zone will get another matching zone's options, or none.`,
 			confirmLabel: "Delete zone",
 			destructive: true,
 		});
@@ -198,10 +201,15 @@ export function ShippingPage() {
 					}}
 				>
 					<p style={{ margin: 0, color: T.textMuted, fontSize: "0.9em" }}>
-						Zones match customer addresses to a set of available shipping
-						methods. A zone with no locations is the fallback "everywhere" zone.
+						Zones match customer addresses to a set of available shipping methods.
 					</p>
-					<Button variant="primary" onClick={() => setCreatingZone(true)}>
+					<Button
+						variant="primary"
+						onClick={() => {
+							setNewZoneCountry(null);
+							setCreatingZone(true);
+						}}
+					>
 						Add zone
 					</Button>
 				</div>
@@ -210,13 +218,27 @@ export function ShippingPage() {
 						title="No shipping zones"
 						description="Create at least one zone so customers see shipping options at checkout."
 						action={
-							<Button variant="primary" onClick={() => setCreatingZone(true)}>
+							<Button
+								variant="primary"
+								onClick={() => {
+									setNewZoneCountry(null);
+									setCreatingZone(true);
+								}}
+							>
 								Add the first zone
 							</Button>
 						}
 					/>
 				) : (
 					<div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+						<CoverageWarnings
+							zones={data.zones}
+							onAddCountryZone={(country) => {
+								setEditingZone(null);
+								setNewZoneCountry(country);
+								setCreatingZone(true);
+							}}
+						/>
 						{data.zones.map((zone) => (
 							<ZoneCard
 								key={zone.id}
@@ -299,11 +321,13 @@ export function ShippingPage() {
 
 			{(creatingZone || editingZone) && (
 				<ZoneEditor
-					key={editingZone?.id ?? "new-zone"}
+					key={editingZone?.id ?? `new-zone-${newZoneCountry ?? ""}`}
 					initial={editingZone}
+					startCountry={editingZone ? null : newZoneCountry}
 					onClose={() => {
 						setEditingZone(null);
 						setCreatingZone(false);
+						setNewZoneCountry(null);
 					}}
 					onSave={async (patch) => {
 						try {
@@ -319,6 +343,7 @@ export function ShippingPage() {
 							}
 							setEditingZone(null);
 							setCreatingZone(false);
+							setNewZoneCountry(null);
 							await reload();
 						} catch (err) {
 							toast.error(
@@ -402,6 +427,71 @@ export function ShippingPage() {
 	);
 }
 
+/**
+ * One warning per country that only zones limited by county, postcode or
+ * area cover: shoppers elsewhere in it see no shipping options.
+ */
+export function CoverageWarnings({
+	zones,
+	onAddCountryZone,
+}: {
+	zones: ShippingZone[];
+	onAddCountryZone: (country: string) => void;
+}) {
+	const countries = partlyCoveredCountries(zones);
+	if (countries.length === 0) return null;
+	return (
+		<div>
+			{countries.map((code) => {
+				const country = getCountryName(code);
+				return (
+					<Alert
+						key={code}
+						type="warning"
+						title={`${country}: only part of the country has shipping`}
+					>
+						<p style={{ margin: "0 0 8px" }}>
+							Shoppers in this country outside the places your zones list see no shipping options.
+							Every zone that covers it is limited to a county, postcode or area.
+						</p>
+						<Button size="sm" onClick={() => onAddCountryZone(code)}>
+							Add a zone for the whole country
+						</Button>
+					</Alert>
+				);
+			})}
+		</div>
+	);
+}
+
+/** A zone's own set-up warnings: no countries, or two options with one name. */
+export function ZoneWarnings({
+	zone,
+	methods,
+}: {
+	zone: ShippingZone;
+	methods: ShippingMethod[];
+}) {
+	const empty = emptyZones([zone]).length > 0;
+	const duplicates = duplicateMethodNames(methods);
+	if (!empty && duplicates.length === 0) return null;
+	return (
+		<div>
+			{empty && (
+				<Alert type="warning">
+					This zone has no countries, so checkout never uses it. Add the countries it covers.
+				</Alert>
+			)}
+			{duplicates.map((name) => (
+				<Alert key={name.toLowerCase()} type="warning">
+					More than one of this zone's options is called "{name}", so shoppers can't tell them
+					apart. Rename all but one.
+				</Alert>
+			))}
+		</div>
+	);
+}
+
 function ZoneCard({
 	zone,
 	methods,
@@ -421,7 +511,7 @@ function ZoneCard({
 }) {
 	const covers =
 		zone.locations.length === 0
-			? "Everywhere (fallback)"
+			? "No countries"
 			: zone.locations
 					.map((l) => {
 						const parts: string[] = [];
@@ -470,6 +560,8 @@ function ZoneCard({
 					</Button>
 				</div>
 			</div>
+
+			<ZoneWarnings zone={zone} methods={methods} />
 
 			<div style={{ marginTop: 12 }}>
 				<div
@@ -588,19 +680,24 @@ function MethodCostSummary({ method }: { method: ShippingMethod }) {
 // Zone editor
 // ────────────────────────────────────────────────────────────────────────────
 
-function ZoneEditor({
+export function ZoneEditor({
 	initial,
+	startCountry = null,
 	onClose,
 	onSave,
 }: {
 	initial: ShippingZone | null;
+	/** For a new zone: the one country it starts with, named after it. */
+	startCountry?: string | null;
 	onClose: () => void;
 	onSave: (patch: Partial<ShippingZone>) => Promise<void>;
 }) {
 	const countryOpts = useMemo(() => countryOptions(), []);
-	const [name, setName] = useState(initial?.name ?? "");
+	const [name, setName] = useState(
+		initial?.name ?? (startCountry ? getCountryName(startCountry) : ""),
+	);
 	const [countries, setCountries] = useState<string[]>(
-		initial?.locations.map((l) => l.country) ?? [],
+		initial?.locations.map((l) => l.country) ?? (startCountry ? [startCountry] : []),
 	);
 	// Region codes by country. Empty means the whole country.
 	const [regions, setRegions] = useState<Record<string, string[]>>(() =>
@@ -690,7 +787,7 @@ function ZoneEditor({
 			</FormField>
 			<FormField
 				label="Countries"
-				description="Leave empty for a fallback 'everywhere' zone — only do this once per store."
+				description="The countries this zone covers. A zone with none matches no address."
 			>
 				<MultiSelect
 					value={countries}
