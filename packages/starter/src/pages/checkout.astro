@@ -480,6 +480,25 @@ const text = await loadStorefrontTextOverrides();
     const el = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null;
     if (el && !el.value) el.value = val;
   };
+  // The country lists always hold a value (the shop's country), so setVal
+  // would never fill them. A saved country replaces it once, unless the
+  // shopper has picked one; the first saved value wins, as for setVal.
+  const countrySet = new Set<string>();
+  for (const id of ["country", "bCountry"]) {
+    document.getElementById(id)?.addEventListener("change", (e) => {
+      if (e.isTrusted) countrySet.add(id);
+    });
+  }
+  const setCountry = (id: string, val: string | undefined) => {
+    const code = val?.trim().toUpperCase();
+    const el = document.getElementById(id) as HTMLSelectElement | null;
+    if (!code || !el || countrySet.has(id)) return;
+    if (![...el.options].some((o) => o.value === code)) return;
+    countrySet.add(id);
+    if (el.value === code) return;
+    el.value = code;
+    el.dispatchEvent(new Event("change"));
+  };
   try {
     const raw = localStorage.getItem(PREFILL_KEY);
     if (raw) {
@@ -489,7 +508,7 @@ const text = await loadStorefrontTextOverrides();
       setVal("firstName",  s.firstName);  setVal("lastName",   s.lastName);
       setVal("line1",      s.line1);      setVal("city",       s.city);
       setVal("region",     s.region);     setVal("postalCode", s.postalCode);
-      setVal("country",    s.country);
+      setCountry("country", s.country);
       savedRegion = s.region; savedCity = s.city;
       if (pf.sameAsShipping === false && sameAsShipping) {
         sameAsShipping.checked = false;
@@ -497,7 +516,7 @@ const text = await loadStorefrontTextOverrides();
         setVal("bFirstName",  b.firstName);  setVal("bLastName",   b.lastName);
         setVal("bLine1",      b.line1);      setVal("bCity",       b.city);
         setVal("bRegion",     b.region);     setVal("bPostalCode", b.postalCode);
-        setVal("bCountry",    b.country);
+        setCountry("bCountry", b.country);
       }
     }
   } catch { /* corrupt localStorage → ignore */ }
@@ -521,7 +540,7 @@ const text = await loadStorefrontTextOverrides();
       setVal("firstName", a.firstName); setVal("lastName", a.lastName);
       setVal("line1", a.line1);         setVal("city", a.city);
       setVal("region", a.region);       setVal("postalCode", a.postalCode);
-      setVal("country", a.country);
+      setCountry("country", a.country);
       picker?.prefill(a.region, a.city);
     })
     .catch(() => { /* not signed in, or accounts off */ });

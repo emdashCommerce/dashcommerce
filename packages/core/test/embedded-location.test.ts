@@ -352,6 +352,13 @@ describe("the embedded checkout page", () => {
 		expect(page).toContain("...(picker?.area() ? { area: picker.area() } : {})");
 		expect(page).not.toMatch(/area: picker\.area\(\),/);
 	});
+
+	it("restores a returning shopper's saved country", () => {
+		expect(page).toContain('setCountry("country", s.country)');
+		expect(page).toContain('setCountry("bCountry", b.country)');
+		expect(page).toContain('setCountry("country", a.country)');
+		expect(page).not.toContain('setVal("country"');
+	});
 });
 
 describe("the admin Ship to line", () => {
