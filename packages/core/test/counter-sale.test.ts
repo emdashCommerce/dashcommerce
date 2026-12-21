@@ -264,9 +264,17 @@ describe("counter sale: phone", () => {
 
 describe("counter sale: late payments and races", () => {
 	function backdate(kvStore: Map<string, unknown>, draft: string) {
+		const startedAt = new Date(Date.now() - 6 * 60_000).toISOString();
 		const key = `counter:${draft}`;
 		const record = kvStore.get(key) as { startedAt: string };
-		kvStore.set(key, { ...record, startedAt: new Date(Date.now() - 6 * 60_000).toISOString() });
+		kvStore.set(key, { ...record, startedAt });
+		// The draft's start time too, where the sale recorded one.
+		const draftKey = `draft:${draft}`;
+		const snapshot = kvStore.get(draftKey) as { cart: { checkoutStartedAt?: string } };
+		if (snapshot.cart.checkoutStartedAt) {
+			const cart = { ...snapshot.cart, checkoutStartedAt: startedAt };
+			kvStore.set(draftKey, { ...snapshot, cart });
+		}
 	}
 
 	async function terminalSale(ctx: PluginContext) {
