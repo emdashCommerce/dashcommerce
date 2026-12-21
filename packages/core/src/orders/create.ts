@@ -443,9 +443,10 @@ function cartPaidKey(sessionId: string): string {
  * payment duplicates another: an order from the same session that was paid
  * after this checkout attempt started. That happens when an earlier attempt
  * (say a slow M-PESA prompt) is paid after the shopper pressed Pay again and
- * paid. Then the record is left on that order and returned. Drafts from
- * before attempts were timed, and counter sales, carry no start time and are
- * never flagged. Check and write are one compare-and-set where EmDash has
+ * paid. Then the record is left on that order and returned. A counter sale's
+ * session is its retry chain, so the same holds for a late payment on an
+ * attempt the seller retried. Drafts from before attempts were timed carry
+ * no start time and are never flagged. Check and write are one compare-and-set where EmDash has
  * it, so of two payments landing together only one passes.
  */
 async function claimCartPaid(
