@@ -3,7 +3,9 @@
  *
  * Stripe subscriptions call Stripe first (with Idempotency-Key) and wait for
  * the resulting `customer.subscription.updated` webhook to refresh the local
- * row. Provider-managed subscriptions (Flutterwave Payment Plans) call the
+ * row. Pause and resume also save Stripe's reply at once, so the admin's
+ * Resume button shows (or goes) without waiting for that webhook, which
+ * stays the source of truth. Provider-managed subscriptions (Flutterwave Payment Plans) call the
  * provider and update the local row immediately, because their cancellation
  * is not delivered as a subscription webhook.
  */
@@ -24,7 +26,7 @@ import {
 	type StripeSubscription,
 } from "../stripe/subscriptions";
 import type { Subscription } from "../types";
-import { findSubscription } from "./create";
+import { findSubscription, upsertFromStripe } from "./create";
 import { inTrial, updateProviderSubscription } from "./provider";
 
 export type CancelMode = "immediate" | "at_period_end";
@@ -87,7 +89,7 @@ export async function pause(ctx: PluginContext, input: PauseInput): Promise<Stri
 	}
 	const client = requireStripeClient(input.client);
 	const idemKey = `sub-pause:${local.stripeSubscriptionId}:${input.resumesAt ?? "open"}`;
-	return stripeUpdate(
+	const updated = await stripeUpdate(
 		ctx,
 		local.stripeSubscriptionId,
 		{
@@ -99,6 +101,8 @@ export async function pause(ctx: PluginContext, input: PauseInput): Promise<Stri
 		client,
 		idemKey,
 	);
+	await saveStripeReply(ctx, updated);
+	return updated;
 }
 
 export interface ResumeInput {
@@ -119,7 +123,31 @@ export async function resume(
 
 	const client = requireStripeClient(input.client);
 	const idemKey = `sub-resume:${local.stripeSubscriptionId}`;
-	return stripeUpdate(ctx, local.stripeSubscriptionId, { pauseCollection: null }, client, idemKey);
+	const updated = await stripeUpdate(
+		ctx,
+		local.stripeSubscriptionId,
+		{ pauseCollection: null },
+		client,
+		idemKey,
+	);
+	await saveStripeReply(ctx, updated);
+	return updated;
+}
+
+/**
+ * Store Stripe's reply to a pause or resume on the local row, as the
+ * webhook would. Stripe has already made the change, so a failure here is
+ * logged and the webhook fixes the row later.
+ */
+async function saveStripeReply(ctx: PluginContext, sub: StripeSubscription): Promise<void> {
+	try {
+		await upsertFromStripe(ctx, sub);
+	} catch (err) {
+		ctx.log.warn("Could not save Stripe's reply to a subscription action", {
+			stripeSubscriptionId: sub.id,
+			error: err instanceof Error ? err.message : String(err),
+		});
+	}
 }
 
 const ENDED: Subscription["status"][] = ["canceled", "incomplete_expired"];
