@@ -89,6 +89,9 @@ export function switchCurrency(cart: CartState, currency: CurrencyCode): CartSta
 		shippingTotal: money(cc, 0),
 		taxTotal: money(cc, 0),
 		total: money(cc, 0),
+		// A chosen shipping option is priced in the old currency: drop it, so
+		// `cart/shipping-methods` quotes again in the new one.
+		shippingMethod: undefined,
 	};
 	delete switched.inclusiveTax;
 	return switched;
