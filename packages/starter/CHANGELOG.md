@@ -1,5 +1,11 @@
 # @dashcommerce/starter
 
+## 0.4.3
+
+### Patch Changes
+
+- [#261](https://github.com/emdashCommerce/dashcommerce/pull/261) [`95efb5e`](https://github.com/emdashCommerce/dashcommerce/commit/95efb5e12d33e933c993ff9ac9758d8a19b7de5f) Thanks [@cavewebs](https://github.com/cavewebs)! - Product page: fetch variants from the configured store address instead of the request's Host header, and don't follow redirects.
+
 ## 0.4.2
 
 ### Patch Changes
