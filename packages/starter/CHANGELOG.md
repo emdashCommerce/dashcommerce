@@ -1,5 +1,25 @@
 # @dashcommerce/starter
 
+## 0.4.4
+
+### Patch Changes
+
+- [#256](https://github.com/emdashCommerce/dashcommerce/pull/256) [`559c6ab`](https://github.com/emdashCommerce/dashcommerce/commit/559c6ab333628e095b0a4992c38a93e312810de5) Thanks [@moset15](https://github.com/moset15)! - The storefront header fits on phones and tablets when the cart has items.
+
+  - Core's cart button stays on one line ("Cart (2)" no longer wraps into a tall pill), and at 480px and below it shows a cart icon and the count instead of the word. The button keeps its "Cart" label for screen readers. New classes: `dc-cart-trigger__icon`, `dc-cart-trigger__label`, `dc-cart-trigger__count`.
+  - Core's currency picker hides its "Empty your cart to change currency." hint visually at 600px and below, where a header row has no room for it. The hint stays in the page for screen readers (the select's `aria-describedby` still points at it), and the select's title carries the same words.
+  - The starter header hid the picker's label with a class the picker no longer renders, so "CURRENCY" overlapped the announcement bar on phones. It now hides `dc-currency-switcher__label`, and below 1100px it keeps the hint for screen readers only, so the cart is never pushed off-screen. The menu button and the header actions no longer shrink, and on phones a long shop name ends in an ellipsis instead.
+
+- [#253](https://github.com/emdashCommerce/dashcommerce/pull/253) [`ec9c09b`](https://github.com/emdashCommerce/dashcommerce/commit/ec9c09bacaf9ffdcf850c2b3d02d0df8a890cc76) Thanks [@moset15](https://github.com/moset15)! - Listing cards now show their sold-out badge when a tracked product's live stock runs out, not only when its `stock_status` field says so: "Sold out" on the starter's cards, and the core `ProductCard`'s existing "Out of stock". Live stock is kept by the plugin and nothing updates that field, so a product could sell out and still look available until the shopper opened it.
+
+  - **Cards.** `ProductCard` and the starter's home, shop, category and tag cards render their sold-out badge hidden for tracked products. After the page loads, a small script (`LiveSoldOut`, no React) asks `GET /stock` about them once, 50 ids a request, and reveals the badge for each tracked product with nothing left; a product with variants needs every active variant at 0, and one active variant that doesn't track stock keeps it in stock. `ProductCard` keeps the hidden badge's space, so revealing it doesn't shift the grid. Pages with no tracked products send no request.
+  - **Only adds.** A badge set through `stock_status` stays. Untracked products, products that allow backorders, and failed requests leave cards as the field says. The starter's sandboxed edition has no `/stock` route, so its cards don't opt in.
+  - **`GET /stock`** adds `untrackedVariants`, the number of active variants that don't track stock, when there are any. `variants` is unchanged, so add-to-cart and the admin Live stock panel read it as before.
+  - **Your own cards** can opt in with `stockCardId` and `<LiveSoldOut />` from `@dashcommerce/core/astro`.
+
+- Updated dependencies [[`9a9d88c`](https://github.com/emdashCommerce/dashcommerce/commit/9a9d88c68feeb7eae88a1c79fb2fd97bbd6f7245), [`7eecfd9`](https://github.com/emdashCommerce/dashcommerce/commit/7eecfd964251d2d373a90f292e94ebca82ef408c), [`559c6ab`](https://github.com/emdashCommerce/dashcommerce/commit/559c6ab333628e095b0a4992c38a93e312810de5), [`b6a6c7a`](https://github.com/emdashCommerce/dashcommerce/commit/b6a6c7aa2e63a21eab12e6a5fcb34c2c0aed8d57), [`30b1955`](https://github.com/emdashCommerce/dashcommerce/commit/30b19552f34b3960a12e65f2289bc49f38b39159), [`ec9c09b`](https://github.com/emdashCommerce/dashcommerce/commit/ec9c09bacaf9ffdcf850c2b3d02d0df8a890cc76), [`4a3dddf`](https://github.com/emdashCommerce/dashcommerce/commit/4a3dddfb5acfb8fa650adb823e5140fe1ae3ee16)]:
+  - @dashcommerce/core@0.12.1
+
 ## 0.4.3
 
 ### Patch Changes
