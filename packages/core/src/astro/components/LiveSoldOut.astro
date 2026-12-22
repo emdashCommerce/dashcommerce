@@ -1,0 +1,18 @@
+---
+// LiveSoldOut — put once on a page with product cards. After the page
+// loads it reveals "Sold out" on cards whose live stock has run out; see
+// `../live-sold-out.ts` for how cards opt in. Sends no request when no
+// card on the page tracks stock.
+---
+<script>
+	import { markLiveSoldOut } from "../live-sold-out";
+
+	void markLiveSoldOut();
+</script>
+<style is:global>
+	/* A skin that sets display on a badge must not show a hidden one. The
+	   core card keeps its own rule, which holds the badge's space. */
+	[data-dc-stock-id] [data-dc-sold-out-badge][hidden]:not(.dc-product-card-badge) {
+		display: none !important;
+	}
+</style>

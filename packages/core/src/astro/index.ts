@@ -30,6 +30,7 @@ export {
 	verifySignIn,
 } from "./account";
 export { COUNTRY_TABLE, type CountryInfo } from "./countries";
+export { stockCardId } from "./live-sold-out";
 export { minorUnitsFactor } from "./minor-units";
 export {
 	type ActiveSkin,
@@ -75,6 +76,7 @@ export {
 	loadStorefrontTextOverrides,
 	storefrontT,
 } from "./storefront-text-load";
+export { default as LiveSoldOut } from "./components/LiveSoldOut.astro";
 export { default as SkinHead } from "./components/SkinHead.astro";
 export { startingCurrency, visitorCountry } from "./starting-currency";
 import ProductEmbedBlock from "./components/ProductEmbedBlock.astro";
