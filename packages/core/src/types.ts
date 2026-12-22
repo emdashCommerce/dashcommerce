@@ -225,6 +225,11 @@ export interface CartState {
 	 * checkout keeps for the order; a stored cart's copy is never read.
 	 */
 	sellerSplits?: SellerSplit[];
+	/**
+	 * When this checkout attempt started. Only on the snapshot checkout keeps
+	 * for the order, so a late payment for a replaced attempt can be spotted.
+	 */
+	checkoutStartedAt?: IsoDateTime;
 	taxLines: TaxLine[];
 	subtotal: Money;
 	discountTotal: Money;

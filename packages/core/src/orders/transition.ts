@@ -7,7 +7,7 @@
  */
 
 import type { PluginContext } from "emdash";
-import { issueGrantsForOrder } from "../downloads/grant";
+import { issueGrantsForOrder, listGrantsForOrder } from "../downloads/grant";
 import { sendReviewRequest } from "../emails";
 import { OversoldError, decrementForOrderItem } from "../inventory/decrement";
 import { restoreOrderItems } from "../inventory/restore";
@@ -92,6 +92,21 @@ export async function applyOrderStatusChange(
 			await issueGrantsForOrder(ctx, { ...working, status: "processing" }, items);
 		} catch (err) {
 			ctx.log.warn("Download grant issuance failed on stock-hold retry", {
+				orderId,
+				error: err instanceof Error ? err.message : String(err),
+			});
+		}
+	} else if (current.status === "on-hold" && nextStatus === "processing" && current.paidAt) {
+		// Payment and duplicate holds withheld the download links. Issue them
+		// on release, unless the order already has some (held by hand after
+		// they went out).
+		try {
+			if ((await listGrantsForOrder(ctx, orderId)).length === 0) {
+				const items = await loadOrderItems(ctx, orderId);
+				await issueGrantsForOrder(ctx, { ...working, status: "processing" }, items);
+			}
+		} catch (err) {
+			ctx.log.warn("Download grant issuance failed on hold release", {
 				orderId,
 				error: err instanceof Error ? err.message : String(err),
 			});
