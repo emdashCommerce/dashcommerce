@@ -8,7 +8,7 @@ import ProductDetails, { type ProductDetailsProduct } from "@dashcommerce/core/a
 import SandboxedProductInfo from "../../components/SandboxedProductInfo.astro";
 import { SANDBOXED } from "../../lib/edition";
 import { formatPrice } from "../../lib/price";
-import { loadStorefrontTextOverrides, minorUnitsFactor, scriptJson, shopperCurrency, t } from "@dashcommerce/core/astro";
+import { loadStorefrontTextOverrides, minorUnitsFactor, scriptJson, shopperCurrency, storeOrigin, t } from "@dashcommerce/core/astro";
 
 export const prerender = false;
 
@@ -156,12 +156,13 @@ type StorefrontVariant = {
 let variants: StorefrontVariant[] = [];
 if (d.type === "variable") {
   try {
+    // The configured store address, not the request's Host header, so a forged Host can't point this fetch elsewhere.
     const variantsUrl = new URL(
       "/_emdash/api/plugins/dashcommerce/products/variants",
-      Astro.url,
+      await storeOrigin(Astro.locals, Astro.site, Astro.url),
     );
     variantsUrl.searchParams.set("productId", productDbId);
-    const variantsRes = await fetch(variantsUrl);
+    const variantsRes = await fetch(variantsUrl, { redirect: "manual" });
     if (variantsRes.ok) {
       const body = (await variantsRes.json()) as { items?: StorefrontVariant[] };
       if (Array.isArray(body.items)) variants = body.items;
