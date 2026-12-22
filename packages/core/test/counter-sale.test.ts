@@ -26,7 +26,7 @@ type Caller = { id: string; email: string; role: number } | undefined;
 /** A Kenyan shop whose provider takes phone prompts and card terminals. */
 function shop(
 	opts: {
-		status?: () => PaymentStatusResult;
+		status?: (paymentReference: string) => PaymentStatusResult;
 		/** Runs when the provider is asked to start; throw to refuse. */
 		onStart?: (input: StartInPersonPaymentInput) => void;
 	} = {},
@@ -218,6 +218,18 @@ describe("counter sale: phone", () => {
 		expect(kvStore.has(`lock:${second.orderDraftId}`)).toBe(true);
 	});
 
+	it("a new sale isn't refused for stock the seller's unpaid attempt holds", async () => {
+		const { ctx } = shop();
+		const first = await call(ctx, "admin/counter/sale", EDITOR_USER, {
+			input: { ...PHONE_SALE, lines: [{ productId: "prod_mug", quantity: 3 }] },
+		});
+		expect(first.status).toBe(200);
+		const next = await call(ctx, "admin/counter/sale", EDITOR_USER, {
+			input: { ...PHONE_SALE, lines: [{ productId: "prod_mug", quantity: 4 }] },
+		});
+		expect(next.status).toBe(200);
+	});
+
 	it("refuses more than the stock on hand", async () => {
 		const { ctx, kvStore } = shop();
 		const res = await call(ctx, "admin/counter/sale", EDITOR_USER, {
@@ -252,9 +264,17 @@ describe("counter sale: phone", () => {
 
 describe("counter sale: late payments and races", () => {
 	function backdate(kvStore: Map<string, unknown>, draft: string) {
+		const startedAt = new Date(Date.now() - 6 * 60_000).toISOString();
 		const key = `counter:${draft}`;
 		const record = kvStore.get(key) as { startedAt: string };
-		kvStore.set(key, { ...record, startedAt: new Date(Date.now() - 6 * 60_000).toISOString() });
+		kvStore.set(key, { ...record, startedAt });
+		// The draft's start time too, where the sale recorded one.
+		const draftKey = `draft:${draft}`;
+		const snapshot = kvStore.get(draftKey) as { cart: { checkoutStartedAt?: string } };
+		if (snapshot.cart.checkoutStartedAt) {
+			const cart = { ...snapshot.cart, checkoutStartedAt: startedAt };
+			kvStore.set(draftKey, { ...snapshot, cart });
+		}
 	}
 
 	async function terminalSale(ctx: PluginContext) {
@@ -304,6 +324,98 @@ describe("counter sale: late payments and races", () => {
 		expect(retry.body.sale).toMatchObject({ status: "paid" });
 		expect(started).toHaveLength(1);
 		expect(getCol("orders").size).toBe(1);
+	});
+
+	describe("a late payment for an attempt the seller already retried", () => {
+		/** A shop whose provider answers per attempt, by its counter reference. */
+		function perAttemptShop() {
+			const paid = new Set<string>();
+			const h = shop({
+				status: (ref) =>
+					paid.has(ref.replace("mock_counter_", ""))
+						? { status: "succeeded", amount: 80_000, currency: "KES" }
+						: { status: "pending" },
+			});
+			return { ...h, pay: (draft: string) => paid.add(draft) };
+		}
+
+		async function retry(ctx: PluginContext, retryOf?: string) {
+			const res = await call(ctx, "admin/counter/sale", EDITOR_USER, {
+				input: {
+					lines: [{ productId: "prod_mug", quantity: 1 }],
+					method: { type: "terminal", terminalId: "TERM_front" },
+					...(retryOf ? { retryOf } : {}),
+				},
+			});
+			expect(res.status).toBe(200);
+			return String(res.body.orderDraftId);
+		}
+
+		function orderFor(getCol: (name: string) => Map<string, unknown>, orderNumber: unknown) {
+			return Array.from(getCol("orders").values()).find(
+				(o) => (o as Order).orderNumber === orderNumber,
+			) as Order;
+		}
+
+		it("is held as a duplicate of the retry's order", async () => {
+			const { ctx, kvStore, getCol, pay } = perAttemptShop();
+			const first = await terminalSale(ctx);
+			backdate(kvStore, first);
+			await status(ctx, first, EDITOR_USER);
+
+			const second = await retry(ctx, first);
+			pay(second);
+			const paid = await status(ctx, second, EDITOR_USER);
+			const kept = orderFor(getCol, paid.body.orderNumber);
+			expect(kept.status).toBe("processing");
+
+			// The customer's first tap goes through after all.
+			pay(first);
+			const late = await status(ctx, first, EDITOR_USER);
+			expect(late.body.status).toBe("paid");
+			const duplicate = orderFor(getCol, late.body.orderNumber);
+			expect(duplicate.status).toBe("on-hold");
+			expect(duplicate.metadata?.duplicateOfOrderId).toBe(kept.id);
+		});
+
+		it("follows a retry of a retry back to the first attempt", async () => {
+			const { ctx, kvStore, getCol, pay } = perAttemptShop();
+			const first = await terminalSale(ctx);
+			backdate(kvStore, first);
+			await status(ctx, first, EDITOR_USER);
+			const second = await retry(ctx, first);
+			backdate(kvStore, second);
+			await status(ctx, second, EDITOR_USER);
+
+			const third = await retry(ctx, second);
+			pay(third);
+			const kept = orderFor(getCol, (await status(ctx, third, EDITOR_USER)).body.orderNumber);
+
+			pay(first);
+			const late = await status(ctx, first, EDITOR_USER);
+			const duplicate = orderFor(getCol, late.body.orderNumber);
+			expect(duplicate.status).toBe("on-hold");
+			expect(duplicate.metadata?.duplicateOfOrderId).toBe(kept.id);
+		});
+
+		it("never holds a separate sale by the same seller", async () => {
+			const { ctx, kvStore, getCol, pay } = perAttemptShop();
+			const first = await terminalSale(ctx);
+			backdate(kvStore, first);
+			await status(ctx, first, EDITOR_USER);
+
+			// The seller moves on to the next customer: a new sale, not a Retry.
+			const next = await retry(ctx);
+			pay(next);
+			const other = orderFor(getCol, (await status(ctx, next, EDITOR_USER)).body.orderNumber);
+
+			pay(first);
+			const late = await status(ctx, first, EDITOR_USER);
+			const order = orderFor(getCol, late.body.orderNumber);
+			expect(order.status).toBe("processing");
+			expect(order.metadata?.duplicateOfOrderId).toBeUndefined();
+			expect(other.status).toBe("processing");
+		});
 	});
 
 	it("the webhook and the status check confirming at once create one order", async () => {

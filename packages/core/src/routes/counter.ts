@@ -104,6 +104,12 @@ export interface CounterSaleRecord {
 	reason?: string;
 	orderId?: string;
 	orderNumber?: string;
+	/**
+	 * The first attempt of this sale. A Retry carries it on, so attempts
+	 * that replaced one another share it; absent on records from before it
+	 * was kept.
+	 */
+	retryChain?: string;
 }
 
 function counterKey(orderDraftId: string): string {
@@ -446,8 +452,10 @@ async function startSale(
 	// Retry: the earlier attempt may have been paid after it timed out (a
 	// late tap on the terminal). Check it first so the customer isn't
 	// charged twice.
+	let retryChain: string | undefined;
 	if (input.retryOf) {
 		const earlier = await ctx.kv.get<CounterSaleRecord>(counterKey(input.retryOf));
+		retryChain = earlier?.retryChain ?? input.retryOf;
 		if (earlier) {
 			const now = await checkStatus(ctx, earlier);
 			if (now.status === "paid") {
@@ -564,10 +572,20 @@ async function startSale(
 	}
 	await ctx.kv.set(holdKey(staff.id), orderDraftId);
 
+	// The order is made from this cart. Its session names the sale's retry
+	// chain, not the seller, so a late payment for an attempt the seller
+	// retried and was paid for is held as a duplicate, and another sale by
+	// the same seller never is. The hold keeps the seller's session, so a
+	// new sale isn't refused for stock their earlier attempt still holds.
+	const createdAt = new Date().toISOString();
 	const snapshot: CheckoutDraftSnapshot = {
-		cart,
+		cart: {
+			...cart,
+			sessionId: `counter-sale:${retryChain ?? orderDraftId}`,
+			checkoutStartedAt: createdAt,
+		},
 		ttlMs: HOLD_TTL_MS,
-		createdAt: new Date().toISOString(),
+		createdAt,
 		providerId: provider.id,
 		channel: "in_person",
 		soldBy: staff.id,
@@ -660,6 +678,7 @@ async function startSale(
 		soldBy: staff.id,
 		startedAt: snapshot.createdAt,
 		status: "pending",
+		retryChain: retryChain ?? orderDraftId,
 	};
 	await ctx.kv.set(draftKey(orderDraftId), {
 		...snapshot,
