@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import type { PluginContext, RouteContext } from "emdash";
-import { maskEmail, ordersPublicRoutes } from "../src/routes/orders-public";
+import { maskEmail, ordersPublicRoutes, toPublicOrder } from "../src/routes/orders-public";
+import type { Order } from "../src/types";
 
 /**
  * Regression tests for issue #68: the public /orders/by-draft poll must
@@ -100,6 +101,11 @@ describe("GET /orders/by-draft (issue #68)", () => {
 			status: "processing",
 			customerEmail: "j***@example.com",
 			currency: "USD",
+			subtotal: { currency: "USD", amount: 2000 },
+			discountTotal: { currency: "USD", amount: 0 },
+			shippingTotal: { currency: "USD", amount: 0 },
+			taxTotal: { currency: "USD", amount: 0 },
+			taxLines: [],
 			total: { currency: "USD", amount: 2000 },
 		});
 		expect(body.items).toEqual([
@@ -109,6 +115,38 @@ describe("GET /orders/by-draft (issue #68)", () => {
 				quantity: 1,
 				total: { currency: "USD", amount: 2000 },
 			},
+		]);
+	});
+
+	it("adds only the receipt's breakdown to a tax-inclusive order", () => {
+		const order = toPublicOrder({
+			...storedOrder,
+			id: "ord_1",
+			subtotal: { currency: "USD", amount: 2000 },
+			taxLines: [{ label: "VAT", amount: { currency: "USD", amount: 276 }, rate: 16 }],
+			taxTotal: { currency: "USD", amount: 276 },
+			inclusiveTax: { rate: 16, label: "VAT" },
+		} as unknown as Order);
+		expect(Object.keys(order).sort()).toEqual(
+			[
+				"currency",
+				"customerEmail",
+				"discountTotal",
+				"id",
+				"inclusiveTax",
+				"orderNumber",
+				"shippingTotal",
+				"status",
+				"subtotal",
+				"taxLines",
+				"taxTotal",
+				"total",
+			].sort(),
+		);
+		expect(order.customerEmail).toBe("j***@example.com");
+		expect(order.inclusiveTax).toEqual({ rate: 16, label: "VAT" });
+		expect(order.taxLines).toEqual([
+			{ label: "VAT", amount: { currency: "USD", amount: 276 }, rate: 16 },
 		]);
 	});
 
