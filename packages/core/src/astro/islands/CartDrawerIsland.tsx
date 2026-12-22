@@ -192,7 +192,23 @@ export default function CartDrawerIsland({
 				onClick={() => setOpen(!open)}
 				aria-label={t("header.cart", text)}
 			>
-				{t("header.cart", text)} {itemCount > 0 && <span>({itemCount})</span>}
+				<svg
+					className="dc-cart-trigger__icon"
+					width="20"
+					height="20"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					strokeWidth="1.5"
+					aria-hidden="true"
+				>
+					<path d="M6 6h15l-1.5 9h-12z" strokeLinecap="round" strokeLinejoin="round" />
+					<path d="M6 6L5 3H2" strokeLinecap="round" strokeLinejoin="round" />
+					<circle cx="9" cy="20" r="1" />
+					<circle cx="18" cy="20" r="1" />
+				</svg>
+				<span className="dc-cart-trigger__label">{t("header.cart", text)}</span>
+				{itemCount > 0 && <span className="dc-cart-trigger__count">({itemCount})</span>}
 			</button>
 			{open && (
 				<aside className="dc-cart-drawer" aria-label={t("cart.shoppingCartAria", text)}>
@@ -311,6 +327,20 @@ export default function CartDrawerIsland({
           font: inherit;
           font-family: var(--font-sans, inherit);
           color: var(--text, inherit);
+          /* One line in any header: "Cart (2)" never wraps into a tall pill. */
+          display: inline-flex;
+          align-items: center;
+          gap: 0.3em;
+          white-space: nowrap;
+          flex-shrink: 0;
+        }
+        .dc-cart-trigger__icon { display: none; flex-shrink: 0; }
+        /* Phones: the icon and the count, not the word. The button keeps its
+           aria-label, so screen readers still hear "Cart". */
+        @media (max-width: 480px) {
+          .dc-cart-trigger { min-height: 36px; }
+          .dc-cart-trigger__icon { display: block; }
+          .dc-cart-trigger__label { display: none; }
         }
         .dc-cart-drawer {
           position: fixed;
