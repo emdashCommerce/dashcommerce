@@ -62,6 +62,8 @@ Mounts alongside at `/_emdash/admin` with the full EmDash surface plus DashComme
    ```
    Copy the `whsec_…` the CLI prints → paste into Settings → `stripeWebhookSecret` → save.
 
+On a live store, `stripe listen` is replaced by a webhook destination in the Stripe dashboard, and you choose which events it sends. Turn on every event in [Stripe webhooks](https://github.com/emdashCommerce/dashcommerce/blob/main/packages/core/README.md#stripe-webhooks), or some payments, refunds and renewals won't reach your store.
+
 ### Exercise the checkout
 
 1. Open any product from `/shop`, add to cart → drawer cart → **Checkout**.

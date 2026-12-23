@@ -215,6 +215,33 @@ Put it inside your own layout, and keep the path: the link and the way back from
 
 An Admin sends the link from the Vendors page (**Settings link** on the vendor's row), which shows the link to copy, when it expires and whether it was emailed.
 
+### Stripe webhooks
+
+On a live store, core needs a webhook destination in Stripe. In the Stripe dashboard, under Developers → Webhooks, add a destination for **your account** with this URL:
+
+```
+https://<your-store>/_emdash/api/plugins/dashcommerce/checkout/webhook
+```
+
+Turn on these events. Stripe sends only the ones you choose, and core can't tell when one is missing.
+
+| Events | What core does with them |
+|---|---|
+| `payment_intent.succeeded` | Creates the order for a payment made in the card form |
+| `payment_intent.payment_failed`, `payment_intent.canceled` | Releases the stock held for that payment |
+| `checkout.session.completed` | Creates the order for a payment made on Stripe's hosted page |
+| `checkout.session.async_payment_succeeded` | Creates the order when a slower payment, such as a bank debit, arrives |
+| `checkout.session.async_payment_failed`, `checkout.session.expired` | Releases the held stock and lets the shopper pay again. Without `async_payment_failed`, a shopper whose bank debit failed can't pay again from the same cart |
+| `charge.refunded` | Records a refund made in Stripe on its order |
+| `refund.created`, `refund.updated`, `refund.failed` | Records refunds of subscription payments |
+| `charge.dispute.created`, `charge.dispute.updated`, `charge.dispute.closed` | Records a dispute on its order and alerts the store |
+| `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `customer.subscription.paused`, `customer.subscription.resumed` | Keeps the subscription's status up to date |
+| `invoice.paid`, `invoice.payment_failed` | Records subscription payments, and sends the renewal and failed payment emails |
+
+Choose `invoice.paid` or `invoice.payment_succeeded`, not both: core treats them the same.
+
+Copy the destination's `whsec_…` signing secret into Settings → Payment provider → **Stripe webhook secret**. A marketplace also needs the second destination below.
+
 ### Stripe Connect webhooks
 
 Stripe sends events about a vendor's connected account (`account.updated` when they finish onboarding, `payout.*` for their payout emails) only to a **Connected accounts** destination, which has its own signing secret. In the Stripe dashboard, under Developers → Webhooks, add a destination with **Events from: Connected accounts**, the events `account.updated`, `payout.paid`, `payout.failed`, `payout.canceled` and `payout.updated`, and the same URL as your main destination (`/_emdash/api/plugins/dashcommerce/checkout/webhook`). Paste its `whsec_…` into Settings → Multi-vendor → **Connected accounts webhook secret** (shown while the marketplace is on). The webhook accepts an event that either secret verifies. On the Connect secret it acts only on `account.updated` about the account the event came from and on `payout.*`, and answers 200 to anything else without acting on it, because a vendor can cause events on their own account. Without it, a vendor's status changes only when an Admin presses **Refresh** on their row on the Vendors page, and the Vendors page says so.
