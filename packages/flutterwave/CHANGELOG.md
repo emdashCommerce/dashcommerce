@@ -1,5 +1,11 @@
 # @dashcommerce/flutterwave
 
+## 0.1.1
+
+### Patch Changes
+
+- [#255](https://github.com/emdashCommerce/dashcommerce/pull/255) [`439d4fb`](https://github.com/emdashCommerce/dashcommerce/commit/439d4fbce660fddb2741bdc528b5c4785d697424) Thanks [@moset15](https://github.com/moset15)! - Adds `cancelCheckout`: when the shopper presses Pay again, the earlier hosted link is disabled (`POST /v3/payments/link/disable`) and its `tx_ref` is checked, so a payment already made, or still pending on it for under 15 minutes, refuses the new attempt instead of being paid twice. A pending transaction older than that is treated as abandoned. Needs `@dashcommerce/core` with `cancelCheckout`; older core ignores it. Unit-tested with fixtures from Flutterwave's docs only.
+
 ## 0.1.0
 
 ### Minor Changes

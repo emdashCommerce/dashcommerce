@@ -1,5 +1,11 @@
 # @dashcommerce/paystack
 
+## 0.3.1
+
+### Patch Changes
+
+- [#255](https://github.com/emdashCommerce/dashcommerce/pull/255) [`439d4fb`](https://github.com/emdashCommerce/dashcommerce/commit/439d4fbce660fddb2741bdc528b5c4785d697424) Thanks [@moset15](https://github.com/moset15)! - The README and the secret key's help text in Settings now say that Paystack can't cancel an earlier checkout, and suggest setting Payment Session Timeout in the Paystack dashboard (for example 30 minutes) to limit how long an abandoned checkout can still be paid.
+
 ## 0.3.0
 
 ### Minor Changes

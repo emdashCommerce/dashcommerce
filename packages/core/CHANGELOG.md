@@ -1,5 +1,15 @@
 # Changelog — @dashcommerce/core
 
+## 0.12.2
+
+### Patch Changes
+
+- [#264](https://github.com/emdashCommerce/dashcommerce/pull/264) [`7811d80`](https://github.com/emdashCommerce/dashcommerce/commit/7811d80181a838e072ca38021fe6328b4e2aca9b) Thanks [@moset15](https://github.com/moset15)! - Fix a new shopper's first item disappearing from the cart. Reading the cart no longer starts a session, so a slow read can't replace the cart the shopper has just added to.
+
+- [#255](https://github.com/emdashCommerce/dashcommerce/pull/255) [`439d4fb`](https://github.com/emdashCommerce/dashcommerce/commit/439d4fbce660fddb2741bdc528b5c4785d697424) Thanks [@moset15](https://github.com/moset15)! - Pressing Pay again now stops the shopper's earlier checkout attempt at the provider first, where the provider allows it, so both can't be paid. Core cancels the Stripe card form's PaymentIntent, and calls a provider's new optional `cancelCheckout` for any other checkout; the Stripe adapter expires the Checkout Session. If the earlier attempt is paid or its payment is still going through, `checkout/create-intent` and `checkout/create-session` answer 409 `earlier_payment_processing`, make no new payment, draft, stock hold or free order, and both checkout forms show the new storefront text `checkout.earlierPaymentProcessing`. A provider error lets the new attempt go ahead, with a warning in the log. Core keeps one `attempt:<sessionId>` record per cart session, deleted when that attempt's order is created, or when its Stripe Checkout Session ends without one (expired, a failed bank debit, or a subscription whose first payment is still on its way). The conformance kit checks `cancelCheckout` when a provider has it.
+
+- [#259](https://github.com/emdashCommerce/dashcommerce/pull/259) [`a5369b4`](https://github.com/emdashCommerce/dashcommerce/commit/a5369b46244ceb2e8acee5e608d58991134db828) Thanks [@moset15](https://github.com/moset15)! - Pausing or resuming a Stripe subscription from the admin now saves Stripe's reply to the subscription at once, so the row shows Paused and its Resume button (or Active again) without waiting for the `customer.subscription.updated` webhook. Each pause and resume is its own request to Stripe, so pausing again soon after a resume really pauses; before, Stripe replayed its first answer to the repeated request key. The webhook still updates the row as before. Keep is unchanged: it waits for the webhook, so a repeated Keep reuses its request key.
+
 ## 0.12.1
 
 ### Patch Changes
