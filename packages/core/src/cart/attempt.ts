@@ -4,8 +4,9 @@
  * stay payable and the shopper can be charged twice.
  *
  * One record per cart session (`attempt:{sessionId}`), overwritten by each
- * attempt and deleted when that attempt's order is created. It has no
- * expiry: it is small, and a later attempt replaces it.
+ * attempt and deleted when that attempt's order is created or its Stripe
+ * Checkout Session ends without one. It has no expiry: it is small, and a
+ * later attempt replaces it.
  */
 
 import type { PluginContext } from "emdash";
@@ -59,7 +60,7 @@ export async function recordAttempt(
 }
 
 /**
- * Forget the attempt once its order exists. A record naming a later
+ * Forget the attempt once its order exists or it can't be paid. A record naming a later
  * attempt is kept: that one may still be open.
  */
 export async function clearAttempt(

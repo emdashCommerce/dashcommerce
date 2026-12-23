@@ -610,6 +610,86 @@ describe("clearing the record when an order is made", () => {
 		expect(s.stripe.stops()).toEqual([]);
 	});
 
+	const hostedShop = () =>
+		shop({
+			"settings:paymentProvider": "stripe",
+			"settings:checkoutMode": "hosted",
+			"settings:stripeSecretKey": "sk_test_x",
+			"settings:stripeWebhookSecret": whsec,
+		});
+	const payHosted = (s: ReturnType<typeof shop>) => s.pressPay("sess_a", "checkout/create-session");
+
+	/** Stripe's webhook for a Checkout Session that is complete but unpaid. */
+	async function sendSessionEvent(
+		s: ReturnType<typeof shop>,
+		type: string,
+		id: string,
+		orderDraftId: unknown,
+		mode = "payment",
+	) {
+		const payload = JSON.stringify({
+			id: `evt_${type}_${id}`,
+			type,
+			data: {
+				object: {
+					id,
+					object: "checkout.session",
+					mode,
+					status: "complete",
+					payment_status: "unpaid",
+					...(mode === "subscription" ? { subscription: "sub_1" } : {}),
+					metadata: { orderDraftId },
+				},
+			},
+		});
+		const res = await deliverWebhook(s.ctx, payload, {
+			"stripe-signature": await stripeSignature(payload),
+		});
+		expect(res.status).toBe(200);
+	}
+
+	it("lets the shopper pay again once a bank debit has failed, but not while it is on its way", async () => {
+		const s = hostedShop();
+		await s.fillCart("sess_a");
+		const first = await payHosted(s);
+		const session = s.stripe.sessions.get("cs_1");
+		if (session) Object.assign(session, { status: "complete", payment_status: "unpaid" });
+		const draft = first.body.orderDraftId;
+
+		await sendSessionEvent(s, "checkout.session.completed", "cs_1", draft);
+		expect((await payHosted(s)).status).toBe(409);
+
+		await sendSessionEvent(s, "checkout.session.async_payment_failed", "cs_1", draft);
+		expect(s.kvStore.has(attemptKey("sess_a"))).toBe(false);
+		const again = await payHosted(s);
+		expect(again.status).toBe(200);
+		expect(again.body.sessionId).toBe("cs_2");
+	});
+
+	it("keeps the later attempt when an earlier session's end arrives late", async () => {
+		const s = hostedShop();
+		await s.fillCart("sess_a");
+		const first = await payHosted(s);
+		await payHosted(s);
+		await sendSessionEvent(s, "checkout.session.expired", "cs_1", first.body.orderDraftId);
+		expect(s.kvStore.get(attemptKey("sess_a"))).toMatchObject({ reference: "cs_2" });
+	});
+
+	it("forgets a subscription checkout whose first payment is still on its way", async () => {
+		const s = hostedShop();
+		await s.fillCart("sess_a");
+		const first = await payHosted(s);
+		const session = s.stripe.sessions.get("cs_1");
+		if (session) Object.assign(session, { status: "complete", payment_status: "unpaid" });
+		const draft = first.body.orderDraftId;
+		await sendSessionEvent(s, "checkout.session.completed", "cs_1", draft, "subscription");
+		expect(s.kvStore.has(attemptKey("sess_a"))).toBe(false);
+
+		// The webhook emptied that cart; the next one is a new purchase.
+		await s.fillCart("sess_a");
+		expect((await payHosted(s)).status).toBe(200);
+	});
+
 	it("deletes the attempt its order came from, and keeps a later one", async () => {
 		const { ctx, kvStore } = makeRouteContext({});
 		const record = (orderDraftId: string) => ({
