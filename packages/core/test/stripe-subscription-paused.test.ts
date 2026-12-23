@@ -117,9 +117,15 @@ describe("a Stripe subscription with its collection paused", () => {
 	});
 });
 
-/** A Stripe shop whose API answers a pause or resume with the paused state it set. */
+/**
+ * A Stripe shop whose API pauses and resumes one subscription. Like Stripe,
+ * it replays its first answer to a repeated idempotency key and changes
+ * nothing.
+ */
 function stripeApiShop() {
-	return makeRouteContext(
+	const stripe = { paused: false };
+	const answers = new Map<string, unknown>();
+	const shop = makeRouteContext(
 		{
 			"settings:paymentProvider": "stripe",
 			"settings:stripeSecretKey": "sk_test_sub_paused",
@@ -127,13 +133,18 @@ function stripeApiShop() {
 		},
 		async (url, init) => {
 			if (url.includes("/v1/subscriptions/sub_plan") && init?.method === "POST") {
-				const body = new URLSearchParams(typeof init.body === "string" ? init.body : "");
-				const resumed = body.get("pause_collection") === "";
-				return Response.json(stripeSub(resumed ? {} : paused));
+				const key = new Headers(init.headers).get("Idempotency-Key") ?? "";
+				if (!answers.has(key)) {
+					const body = new URLSearchParams(typeof init.body === "string" ? init.body : "");
+					stripe.paused = body.get("pause_collection") !== "";
+					answers.set(key, stripeSub(stripe.paused ? paused : {}));
+				}
+				return Response.json(answers.get(key));
 			}
 			throw new Error(`Unexpected request: ${init?.method} ${url}`);
 		},
 	);
+	return { ...shop, stripe };
 }
 
 async function subscriptionAction(ctx: PluginContext, id: string, action: "pause" | "resume") {
@@ -164,5 +175,19 @@ describe("pausing from the admin", () => {
 
 		await subscriptionAction(ctx, id as string, "resume");
 		expect(storedStatus(getCol)).toBe("active");
+	});
+
+	it("reaches Stripe again when the same action repeats: pause, resume, pause, resume", async () => {
+		const { ctx, getCol, stripe } = stripeApiShop();
+		await sendSubscriptionEvent(ctx, "evt_created", stripeSub());
+		const [id] = [...getCol("subscriptions").keys()] as string[];
+
+		for (const action of ["pause", "resume", "pause", "resume"] as const) {
+			// `updatedAt` has millisecond precision; a person is slower than that.
+			await Bun.sleep(2);
+			await subscriptionAction(ctx, id as string, action);
+			expect(stripe.paused).toBe(action === "pause");
+			expect(storedStatus(getCol)).toBe(action === "pause" ? "paused" : "active");
+		}
 	});
 });

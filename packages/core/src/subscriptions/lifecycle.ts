@@ -88,7 +88,9 @@ export async function pause(ctx: PluginContext, input: PauseInput): Promise<Stri
 		);
 	}
 	const client = requireStripeClient(input.client);
-	const idemKey = `sub-pause:${local.stripeSubscriptionId}:${input.resumesAt ?? "open"}`;
+	// `updatedAt` makes each pause its own request: Stripe replays its first
+	// answer to a repeated key, so a later pause would change nothing.
+	const idemKey = `sub-pause:${local.stripeSubscriptionId}:${input.resumesAt ?? "open"}:${local.updatedAt}`;
 	const updated = await stripeUpdate(
 		ctx,
 		local.stripeSubscriptionId,
@@ -122,7 +124,7 @@ export async function resume(
 	}
 
 	const client = requireStripeClient(input.client);
-	const idemKey = `sub-resume:${local.stripeSubscriptionId}`;
+	const idemKey = `sub-resume:${local.stripeSubscriptionId}:${local.updatedAt}`;
 	const updated = await stripeUpdate(
 		ctx,
 		local.stripeSubscriptionId,
