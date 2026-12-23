@@ -1,7 +1,7 @@
 /**
  * Cart responses tell server-rendered pages the cart's currency through the
  * `dashcommerce_currency` cookie, so product pages can show the same
- * currency as the cart. The session cookie still comes back alongside it.
+ * currency as the cart. The session cookie comes back with the first write.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -47,9 +47,15 @@ function routeCtx(pathname: string, method: string, cookie?: string, input: unkn
 }
 
 describe("currency cookie on cart responses", () => {
-	it("sets the session cookie and the cart's currency on a new shopper's first request", async () => {
-		const ctx = stubCtx({ "settings:defaultCurrency": "KES" });
-		const res = (await cartRoutes.cart.handler(routeCtx("/cart", "GET"), ctx)) as Response;
+	it("sets the session cookie and the cart's currency on a new shopper's first write", async () => {
+		const ctx = stubCtx({
+			"settings:defaultCurrency": "USD",
+			"settings:enabledCurrencies": ["USD", "KES"],
+		});
+		const res = (await cartRoutes["cart/currency"].handler(
+			routeCtx("/cart/currency", "POST", undefined, { currency: "KES" }),
+			ctx,
+		)) as Response;
 		expect(res.status).toBe(200);
 		const cookies = res.headers.getSetCookie();
 		expect(cookies).toHaveLength(2);
@@ -57,6 +63,20 @@ describe("currency cookie on cart responses", () => {
 		expect(cookies[1]).toBe(
 			`${STOREFRONT_CURRENCY_COOKIE}=KES; Path=/; SameSite=Lax; Max-Age=2592000`,
 		);
+	});
+
+	// A page reads the cart as it loads. If that read started a session, its
+	// reply could land after an add to cart and swap the shopper to an empty cart.
+	it("starts no session when a new shopper only reads the cart", async () => {
+		const ctx = stubCtx({ "settings:defaultCurrency": "KES" });
+		const res = (await cartRoutes.cart.handler(routeCtx("/cart", "GET"), ctx)) as Response;
+		expect(res.status).toBe(200);
+		expect(res.headers.getSetCookie()).toEqual([
+			`${STOREFRONT_CURRENCY_COOKIE}=KES; Path=/; SameSite=Lax; Max-Age=2592000`,
+		]);
+		const { cart } = (await res.json()) as { cart: { items: unknown[]; sessionId: string } };
+		expect(cart.items).toEqual([]);
+		expect(await ctx.kv.get(`cart:${cart.sessionId}`)).toBeNull();
 	});
 
 	it("follows a currency switch, and only sets the currency for a returning shopper", async () => {

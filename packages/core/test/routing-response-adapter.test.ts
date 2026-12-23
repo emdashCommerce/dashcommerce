@@ -275,18 +275,20 @@ describe("patched adapter vs unpatched apiSuccess", () => {
 });
 
 describe("cart session through the adapter", () => {
-	it("initial GET /cart sets dashcommerce_sid and returns a real cart object", async () => {
+	it("a first write sets dashcommerce_sid and returns a real cart object", async () => {
 		const nativeRoutes = toNativeRoutes(cartRoutes);
 		const kvStore = new Map<string, unknown>();
 		const ctx = createMockPluginContext(kvStore);
 		const routeCtx = {
 			...ctx,
-			request: new Request("http://localhost/_emdash/api/plugins/dashcommerce/cart"),
-			input: undefined,
+			request: new Request("http://localhost/_emdash/api/plugins/dashcommerce/cart/currency", {
+				method: "POST",
+			}),
+			input: { currency: "USD" },
 		} as unknown as RouteContext;
 
-		const handlerResult = await nativeRoutes.cart.handler(routeCtx);
-		const response = dispatchWithPatchedAdapter(nativeRoutes.cart, {
+		const handlerResult = await nativeRoutes["cart/currency"].handler(routeCtx);
+		const response = dispatchWithPatchedAdapter(nativeRoutes["cart/currency"], {
 			success: true,
 			data: handlerResult,
 		});
@@ -300,6 +302,7 @@ describe("cart session through the adapter", () => {
 		const body = (await response.json()) as { cart: { sessionId: string; items: unknown[] } };
 		expect(body.cart.sessionId).toBe(sessionId);
 		expect(body.cart.items).toEqual([]);
+		expect([...kvStore.keys()].some((key) => key.endsWith(`cart:${sessionId}`))).toBe(true);
 	});
 });
 
