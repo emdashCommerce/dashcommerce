@@ -16,6 +16,7 @@
  */
 
 import type { PluginContext, RouteContext } from "emdash";
+import { EARLIER_PAYMENT_PROCESSING, recordAttempt, stopEarlierAttempt } from "../cart/attempt";
 import { type PricingPolicy, recalculate } from "../cart/calculate";
 import { holdStock, releaseLock, sumActiveLocksForProduct } from "../cart/lock";
 import {
@@ -514,6 +515,10 @@ export const checkoutRoutes = {
 				});
 			}
 			await save(ctx, recalculated);
+			// Stop the shopper's earlier attempt first, so both can't be paid.
+			if (!(await stopEarlierAttempt(ctx, sessionId))) {
+				return Response.json(EARLIER_PAYMENT_PROCESSING, { status: 409 });
+			}
 
 			const orderDraftId = randomId();
 			// Kept on the draft only, so a late payment for this attempt can
@@ -605,6 +610,12 @@ export const checkoutRoutes = {
 				);
 
 				reserved = false;
+				await recordAttempt(ctx, sessionId, {
+					orderDraftId,
+					providerId: "stripe",
+					kind: "intent",
+					reference: pi.id,
+				});
 				// Return a raw Response to match the wire shape of every other
 				// storefront route (cart/*, orders/*, etc.). Returning a plain
 				// object would trigger emdash's default `apiSuccess(data)`
@@ -800,6 +811,10 @@ export const checkoutRoutes = {
 			// shortcut: a free cart still needs a configured provider to reach this point; move the provider checks below it if free-only stores appear.
 			if (recalculated.total.amount <= 0) {
 				await save(ctx, recalculated);
+				// An earlier paid attempt for this cart could still be paid.
+				if (!(await stopEarlierAttempt(ctx, sessionId))) {
+					return Response.json(EARLIER_PAYMENT_PROCESSING, { status: 409 });
+				}
 				return placeFreeOrder(ctx, recalculated, routeCtx.request, getPublicSiteUrl(ctx));
 			}
 			if (!provider.supportsCurrency(recalculated.currency)) {
@@ -829,6 +844,10 @@ export const checkoutRoutes = {
 				}
 			}
 			await save(ctx, recalculated);
+			// As in create-intent.
+			if (!(await stopEarlierAttempt(ctx, sessionId))) {
+				return Response.json(EARLIER_PAYMENT_PROCESSING, { status: 409 });
+			}
 
 			const orderDraftId = randomId();
 			// On the draft only, as in create-intent.
@@ -1298,6 +1317,12 @@ export const checkoutRoutes = {
 					}
 					await ctx.kv.set(draftKey(orderDraftId), snapshot);
 					reserved = false;
+					await recordAttempt(ctx, sessionId, {
+						orderDraftId,
+						providerId: provider.id,
+						kind: "checkout",
+						reference: checkoutResult.checkoutReference,
+					});
 					return new Response(
 						JSON.stringify({
 							kind: "on_page",
@@ -1326,6 +1351,13 @@ export const checkoutRoutes = {
 
 				await ctx.kv.set(draftKey(orderDraftId), snapshot);
 				reserved = false;
+				await recordAttempt(ctx, sessionId, {
+					orderDraftId,
+					providerId: provider.id,
+					kind: "checkout",
+					reference: checkoutResult.checkoutReference,
+					checkoutUrl: checkoutResult.redirectUrl,
+				});
 
 				return new Response(
 					JSON.stringify({

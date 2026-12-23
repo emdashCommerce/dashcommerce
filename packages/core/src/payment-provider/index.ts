@@ -44,6 +44,8 @@ export {
 export type { RegisterProviderOptions } from "./registry";
 export { stripePaymentProvider, toCreateCheckoutSessionInput } from "./stripe-provider";
 export type {
+	CancelCheckoutInput,
+	CancelCheckoutResult,
 	CheckoutStyle,
 	ConnectionCheckResult,
 	CreateRefundInput,

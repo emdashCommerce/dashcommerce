@@ -494,6 +494,14 @@ export const STOREFRONT_TEXT_GROUPS: readonly StorefrontTextGroup[] = [
 				description: "{total} is the new order total.",
 				default: "Your total changed to {total}. Check your order and press Pay again.",
 			},
+			{
+				key: "checkout.earlierPaymentProcessing",
+				label: "Earlier payment still going through",
+				description:
+					"Shown when the shopper presses Pay again while an earlier payment can't be stopped.",
+				default:
+					"Your earlier payment is still going through. Check your email for a receipt before paying again.",
+			},
 			{ key: "checkout.paymentNotCompleted", label: "Payment not completed", default: "Payment not completed. You can try again." },
 			{ key: "checkout.redirecting", label: "Redirecting", default: "Redirecting to {provider}…" },
 			{ key: "checkout.openingPayment", label: "Opening payment", default: "Opening payment page…" },

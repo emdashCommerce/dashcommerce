@@ -27,6 +27,7 @@
  */
 
 import type { PluginContext, RouteContext, StorageCollection } from "emdash";
+import { clearAttempt } from "../cart/attempt";
 import { deleteLock, getLock } from "../cart/lock";
 import { clear as clearCart } from "../cart/store";
 import { regionCode } from "../data/regions";
@@ -746,6 +747,9 @@ async function handleCheckoutSessionCompleted(
 				});
 			}
 		}
+		// No order will clear the attempt here, and its cart is emptied below,
+		// so the shopper's next Pay is a new purchase.
+		if (draft) await clearAttempt(ctx, draft.cart.sessionId, orderDraftId);
 		await ctx.kv.delete(draftKey(orderDraftId));
 		const lock = await getLock(ctx, orderDraftId);
 		if (lock) await deleteLock(ctx, orderDraftId);
@@ -925,7 +929,15 @@ async function handleCheckoutSessionTerminated(
 	ctx: PluginContext,
 	session: StripeCheckoutSession,
 ): Promise<Response> {
-	await releaseCheckoutLock(ctx, session.metadata?.orderDraftId, "stripe", session.id);
+	const orderDraftId = session.metadata?.orderDraftId;
+	await releaseCheckoutLock(ctx, orderDraftId, "stripe", session.id);
+	// Nobody can pay this session any more. After a failed bank debit Stripe
+	// still says complete and unpaid, as while one is on its way, so an
+	// attempt left behind would refuse every later Pay.
+	if (orderDraftId) {
+		const draft = await ctx.kv.get<CheckoutDraftSnapshot>(draftKey(orderDraftId));
+		if (draft) await clearAttempt(ctx, draft.cart.sessionId, orderDraftId);
+	}
 	return new Response(JSON.stringify({ received: true }), {
 		status: 200,
 		headers: { "Content-Type": "application/json" },
