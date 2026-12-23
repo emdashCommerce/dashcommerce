@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { nameWithOptions } from "../item-options";
 import { minorUnitsFactor } from "../minor-units";
 import { orderTotalRows } from "../order-total-rows";
 import { t, type StorefrontTextMap } from "../storefront-text";
@@ -10,6 +11,7 @@ interface Money {
 interface Item {
 	id: string;
 	name: string;
+	attributes?: Record<string, string>;
 	quantity: number;
 	total: Money;
 }
@@ -58,6 +60,18 @@ export function formatMoney(m: Money, locale = "en-US") {
 	} catch {
 		return `${m.currency} ${m.amount / minorUnitsFactor(m.currency)}`;
 	}
+}
+
+export function OrderLines({ items }: { items: Item[] }) {
+	return (
+		<ul>
+			{items.map((it) => (
+				<li key={it.id}>
+					{it.quantity} × {nameWithOptions(it)} — {formatMoney(it.total)}
+				</li>
+			))}
+		</ul>
+	);
 }
 
 export default function OrderSummaryIsland({
@@ -170,13 +184,7 @@ export default function OrderSummaryIsland({
 			<p>
 				{t("order.receiptSent", text, { email: order.customerEmail })}
 			</p>
-			<ul>
-				{items.map((it) => (
-					<li key={it.id}>
-						{it.quantity} × {it.name} — {formatMoney(it.total)}
-					</li>
-				))}
-			</ul>
+			<OrderLines items={items} />
 			<OrderTotals order={order} text={text} />
 			<p className="dc-total">
 				<strong>{t("cart.total", text)}:</strong> {formatMoney(order.total)}

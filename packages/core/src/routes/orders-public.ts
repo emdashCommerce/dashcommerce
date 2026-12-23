@@ -97,6 +97,8 @@ export interface PublicOrderSummary {
 export interface PublicOrderItem {
 	id: string;
 	name: string;
+	/** The options bought, e.g. `{ size: "M" }`. */
+	attributes?: OrderItem["attributes"];
 	quantity: number;
 	total: OrderItem["total"];
 }
@@ -146,6 +148,7 @@ export function toPublicOrderItem(item: OrderItem): PublicOrderItem {
 	return {
 		id: item.id,
 		name: item.name,
+		...(item.attributes ? { attributes: item.attributes } : {}),
 		quantity: item.quantity,
 		total: item.total,
 	};
