@@ -256,8 +256,10 @@ const item: OrderItem = {
 const { attributes: _attributes, ...plain } = item;
 
 describe("where an order's items are shown", () => {
-	it("the admin order page lists the options", () => {
-		expect(renderToStaticMarkup(<ItemsCard items={[item]} />)).toContain("Size: M, Colour: Black");
+	it("the admin order page lists the options and the SKU", () => {
+		const html = renderToStaticMarkup(<ItemsCard items={[item]} />);
+		expect(html).toContain("Size: M, Colour: Black");
+		expect(html).toContain("SKU TEE-M");
 	});
 
 	it("the thank-you page and the account list them, from the public item", () => {
