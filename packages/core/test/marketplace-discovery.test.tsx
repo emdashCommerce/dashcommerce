@@ -36,7 +36,7 @@ describe("marketplace discovery links", () => {
 			fileURLToPath(new URL("../src/admin/pages/AppearancePage.tsx", import.meta.url)),
 			"utf8",
 		);
-		expect(src).toContain("MARKETPLACE_SKINS");
+		expect(src).toContain("<MarketplaceLink href={MARKETPLACE_SKINS}>");
 		expect(src).toContain("More skins on the DashCommerce Marketplace");
 		expect(MARKETPLACE_SKINS).toBe("https://marketplace.dashcommerce.dev/category/skins");
 	});
