@@ -16,6 +16,7 @@ import type {
 	SkinColorSelection,
 	SkinColorToken,
 } from "../../astro/skin-colors";
+import { MARKETPLACE_SKINS, MarketplaceLink } from "../MarketplaceLink";
 import { Alert, Button, Card, Loading, Toggle, confirm, toast, usePluginAPI } from "../kit";
 import { responseErrorMessage } from "../response-error";
 import { T, TONES } from "../theme";
@@ -372,6 +373,11 @@ export function AppearancePage() {
 								replaces it.
 							</p>
 						</details>
+						<p style={{ margin: 0 }}>
+							<MarketplaceLink href={MARKETPLACE_SKINS}>
+								More skins on the DashCommerce Marketplace ↗
+							</MarketplaceLink>
+						</p>
 
 						<div
 							style={{

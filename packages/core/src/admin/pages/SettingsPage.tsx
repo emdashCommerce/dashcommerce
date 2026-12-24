@@ -13,6 +13,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CheckoutMode, TaxMode, VendorApplicationMode } from "../../settings/schema";
+import { MARKETPLACE_EXTENSIONS, MarketplaceLink } from "../MarketplaceLink";
 import {
 	Alert,
 	Button,
@@ -1182,6 +1183,9 @@ export function GroupBody({
 				>
 					Generate a secret
 				</Button>
+				<p style={{ margin: "0.75rem 0 0" }}>
+					<MarketplaceLink href={MARKETPLACE_EXTENSIONS}>Browse extensions ↗</MarketplaceLink>
+				</p>
 			</>
 		);
 	}
