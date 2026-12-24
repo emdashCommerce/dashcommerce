@@ -213,13 +213,68 @@
 					"slug": "downloadable_files",
 					"label": "Downloadable Files",
 					"type": "json",
-					"help": "JSON array. Each entry: { \"name\": \"Manual.pdf\", \"mediaId\": \"01K...\" } or { \"name\": \"...\", \"url\": \"https://...\" }. Only used when Downloadable is on."
+					"help": "JSON array. Each entry: { \"name\": \"Manual.pdf\", \"mediaId\": \"01K...\" } or { \"name\": \"...\", \"url\": \"https://...\" }. Only used when Downloadable is on.",
+					"widget": "field-kit:list",
+					"options": {
+						"itemLabel": "File",
+						"summary": "{{name}}",
+						"fields": [
+							{
+								"key": "name",
+								"label": "File Name",
+								"type": "text",
+								"required": true
+							},
+							{
+								"key": "mediaId",
+								"label": "Media ID",
+								"type": "text"
+							},
+							{
+								"key": "url",
+								"label": "External URL",
+								"type": "url"
+							}
+						]
+					}
 				},
 				{
 					"slug": "subscription_config",
 					"label": "Subscription Config",
 					"type": "json",
-					"help": "Required for subscription products. JSON: { \"interval\": \"month\", \"intervalCount\": 1, \"trialDays\": 7 }. Interval is one of day | week | month | year."
+					"help": "Required for subscription products. JSON: { \"interval\": \"month\", \"intervalCount\": 1, \"trialDays\": 7 }. Interval is one of day | week | month | year.",
+					"widget": "field-kit:object-form",
+					"options": {
+						"fields": [
+							{
+								"key": "interval",
+								"label": "Billing Interval",
+								"type": "select",
+								"options": [
+									"day",
+									"week",
+									"month",
+									"year"
+								],
+								"required": true
+							},
+							{
+								"key": "intervalCount",
+								"label": "Interval Count",
+								"type": "number",
+								"min": 1,
+								"step": 1,
+								"required": true
+							},
+							{
+								"key": "trialDays",
+								"label": "Trial Days",
+								"type": "number",
+								"min": 0,
+								"step": 1
+							}
+						]
+					}
 				},
 				{
 					"slug": "child_product_ids",

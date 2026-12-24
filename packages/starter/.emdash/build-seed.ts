@@ -26,6 +26,63 @@ import {
 const productCategoryTerms = DEMO_PRODUCT_CATEGORY_TERMS;
 const productTagTerms = DEMO_PRODUCT_TAG_TERMS;
 
+const productsCollection = defineProductsCollection() as {
+	slug: string;
+	fields: Record<string, unknown>[];
+};
+
+// The shared commerce schema stays independent of Field Kit. The starter opts
+// into friendlier editors for its JSON product fields without changing their
+// stored data shapes or requiring Field Kit in every DashCommerce consumer.
+for (const field of productsCollection.fields) {
+	if (field.slug === "downloadable_files") {
+		Object.assign(field, {
+			widget: "field-kit:list",
+			options: {
+				itemLabel: "File",
+				summary: "{{name}}",
+				fields: [
+					{ key: "name", label: "File Name", type: "text", required: true },
+					{ key: "mediaId", label: "Media ID", type: "text" },
+					{ key: "url", label: "External URL", type: "url" },
+				],
+			},
+		});
+	}
+
+	if (field.slug === "subscription_config") {
+		Object.assign(field, {
+			widget: "field-kit:object-form",
+			options: {
+				fields: [
+					{
+						key: "interval",
+						label: "Billing Interval",
+						type: "select",
+						options: ["day", "week", "month", "year"],
+						required: true,
+					},
+					{
+						key: "intervalCount",
+						label: "Interval Count",
+						type: "number",
+						min: 1,
+						step: 1,
+						required: true,
+					},
+					{
+						key: "trialDays",
+						label: "Trial Days",
+						type: "number",
+						min: 0,
+						step: 1,
+					},
+				],
+			},
+		});
+	}
+}
+
 interface HeroSlideEntry {
 	id: string;
 	slug: string;
@@ -1764,7 +1821,7 @@ const seed = {
 		},
 	},
 	collections: [
-		defineProductsCollection(),
+		productsCollection,
 		heroSlidesCollection,
 		postsCollection,
 		bannersCollection,
