@@ -21,6 +21,12 @@ export interface ProductPickerProps {
 	readOnly?: boolean;
 }
 
+interface ProductPage {
+	items: ProductOption[];
+	cursor: string | null;
+	hasMore: boolean;
+}
+
 function parseIds(value: ProductPickerProps["value"]): string[] {
 	let parsed: unknown = value;
 	if (typeof value === "string") {
@@ -32,43 +38,72 @@ function parseIds(value: ProductPickerProps["value"]): string[] {
 	}
 	if (!Array.isArray(parsed)) return [];
 	return [
-		...new Set(parsed.filter((id): id is string => typeof id === "string" && id.trim() !== "")),
+		...new Set(parsed.map((id) => (typeof id === "string" ? id.trim() : "")).filter(Boolean)),
 	];
 }
 
 export function ProductPicker({ value, onChange, field, readOnly }: ProductPickerProps) {
 	const api = usePluginAPI();
-	const [products, setProducts] = useState<ProductOption[] | null>(null);
+	const [products, setProducts] = useState<ProductOption[]>([]);
 	const [error, setError] = useState<string | null>(null);
 	const [query, setQuery] = useState("");
+	const [nextCursor, setNextCursor] = useState<string | null>(null);
+	const [hasMore, setHasMore] = useState(false);
+	const [loading, setLoading] = useState(true);
+	const [loadingMore, setLoadingMore] = useState(false);
 	const selectedIds = useMemo(() => parseIds(value), [value]);
 
 	useEffect(() => {
 		let alive = true;
-		api
-			.get<{ items: ProductOption[] }>("admin/products")
-			.then((result) => {
-				if (alive) setProducts(result.items ?? []);
-			})
-			.catch((err) => {
-				if (alive) setError(err instanceof Error ? err.message : "Could not load products");
-			});
+		const timer = setTimeout(
+			() => {
+				setLoading(true);
+				setProducts([]);
+				setNextCursor(null);
+				setHasMore(false);
+				setError(null);
+				api
+					.get<ProductPage>("admin/products", { q: query.trim(), limit: 50 })
+					.then((result) => {
+						if (!alive) return;
+						setProducts(result.items ?? []);
+						setNextCursor(result.cursor);
+						setHasMore(result.hasMore);
+					})
+					.catch((err) => {
+						if (alive) setError(err instanceof Error ? err.message : "Could not load products");
+					})
+					.finally(() => {
+						if (alive) setLoading(false);
+					});
+			},
+			query ? 200 : 0,
+		);
 		return () => {
 			alive = false;
+			clearTimeout(timer);
 		};
-	}, [api]);
+	}, [api, query]);
 
-	const selectable = useMemo(() => {
-		const normalized = query.trim().toLocaleLowerCase();
-		return (products ?? []).filter((product) => {
-			if (product.type === "grouped") return false;
-			return (
-				normalized === "" ||
-				product.title.toLocaleLowerCase().includes(normalized) ||
-				product.sku.toLocaleLowerCase().includes(normalized)
-			);
-		});
-	}, [products, query]);
+	async function loadMore(): Promise<void> {
+		if (!nextCursor || loadingMore) return;
+		setLoadingMore(true);
+		setError(null);
+		try {
+			const result = await api.get<ProductPage>("admin/products", {
+				q: query.trim(),
+				limit: 50,
+				cursor: nextCursor,
+			});
+			setProducts((current) => [...current, ...(result.items ?? [])]);
+			setNextCursor(result.cursor);
+			setHasMore(result.hasMore);
+		} catch (err) {
+			setError(err instanceof Error ? err.message : "Could not load more products");
+		} finally {
+			setLoadingMore(false);
+		}
+	}
 
 	const selectedProducts = useMemo(
 		() => selectedIds.map((id) => products?.find((product) => product.id === id)),
@@ -86,11 +121,11 @@ export function ProductPicker({ value, onChange, field, readOnly }: ProductPicke
 			description={field?.help ?? "Choose products to include in this grouped product."}
 			{...(field?.required ? { required: true } : {})}
 		>
-			{error ? (
+			{error && products.length === 0 ? (
 				<Alert type="error" title="Could not load products">
 					{error}
 				</Alert>
-			) : products === null ? (
+			) : loading ? (
 				<Loading label="Loading products…" />
 			) : (
 				<div>
@@ -138,7 +173,7 @@ export function ProductPicker({ value, onChange, field, readOnly }: ProductPicke
 							overflowY: "auto",
 						}}
 					>
-						{selectable.map((product) => {
+						{products.map((product) => {
 							const selected = selectedIds.includes(product.id);
 							return (
 								<Button
@@ -154,8 +189,23 @@ export function ProductPicker({ value, onChange, field, readOnly }: ProductPicke
 								</Button>
 							);
 						})}
-						{selectable.length === 0 && <span>No eligible products found.</span>}
+						{products.length === 0 && <span>No eligible products found.</span>}
 					</fieldset>
+					{hasMore && (
+						<Button
+							type="button"
+							variant="secondary"
+							disabled={loadingMore}
+							onClick={() => void loadMore()}
+						>
+							{loadingMore ? "Loading…" : "Load more products"}
+						</Button>
+					)}
+					{error && (
+						<Alert type="error" title="Could not load more products">
+							{error}
+						</Alert>
+					)}
 				</div>
 			)}
 		</FormField>
