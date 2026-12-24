@@ -218,6 +218,7 @@
 					"options": {
 						"itemLabel": "File",
 						"summary": "{{name}}",
+						"helpText": "Each file needs exactly one source: a Media ID or an external URL.",
 						"fields": [
 							{
 								"key": "name",
@@ -272,6 +273,11 @@
 								"type": "number",
 								"min": 0,
 								"step": 1
+							},
+							{
+								"key": "stripePriceId",
+								"label": "Pre-provisioned Stripe Price ID",
+								"type": "text"
 							}
 						]
 					}

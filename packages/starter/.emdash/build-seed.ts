@@ -41,6 +41,7 @@ for (const field of productsCollection.fields) {
 			options: {
 				itemLabel: "File",
 				summary: "{{name}}",
+				helpText: "Each file needs exactly one source: a Media ID or an external URL.",
 				fields: [
 					{ key: "name", label: "File Name", type: "text", required: true },
 					{ key: "mediaId", label: "Media ID", type: "text" },
@@ -76,6 +77,11 @@ for (const field of productsCollection.fields) {
 						type: "number",
 						min: 0,
 						step: 1,
+					},
+					{
+						key: "stripePriceId",
+						label: "Pre-provisioned Stripe Price ID",
+						type: "text",
 					},
 				],
 			},

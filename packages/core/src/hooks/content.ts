@@ -10,6 +10,7 @@
  *   - `sku` is non-empty and not whitespace
  *   - `stockQuantity` is non-negative when `manageStock` is true
  *   - `weightGrams` is non-negative when present
+ *   - Downloadable files have a name and exactly one source (`mediaId` or `url`)
  *   - Product-type-specific required fields (grouped → childProductIds,
  *     external → productUrl, subscription → subscriptionConfig)
  */
@@ -75,6 +76,27 @@ export function validateProductFields(data: Partial<ProductFields>): void {
 	if (data.weightGrams !== null && data.weightGrams !== undefined) {
 		if (!Number.isInteger(data.weightGrams) || data.weightGrams < 0) {
 			throw new ProductValidationError("weightGrams must be a non-negative integer.");
+		}
+	}
+
+	if (data.downloadableFiles !== undefined) {
+		if (!Array.isArray(data.downloadableFiles)) {
+			throw new ProductValidationError("downloadableFiles must be an array.");
+		}
+		for (const [index, file] of data.downloadableFiles.entries()) {
+			if (!file || typeof file !== "object") {
+				throw new ProductValidationError(`downloadableFiles[${index}] must be an object.`);
+			}
+			if (typeof file.name !== "string" || file.name.trim() === "") {
+				throw new ProductValidationError(`downloadableFiles[${index}].name is required.`);
+			}
+			const hasMediaId = typeof file.mediaId === "string" && file.mediaId.trim() !== "";
+			const hasUrl = typeof file.url === "string" && file.url.trim() !== "";
+			if (hasMediaId === hasUrl) {
+				throw new ProductValidationError(
+					`downloadableFiles[${index}] must have exactly one of mediaId or url.`,
+				);
+			}
 		}
 	}
 
