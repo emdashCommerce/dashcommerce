@@ -1,5 +1,6 @@
 ---
 "@dashcommerce/core": patch
+"@dashcommerce/starter": minor
 ---
 
-Reject downloadable product files unless exactly one download source is set.
+Add Field Kit product editors and a catalog-aware grouped-product picker to the starter. Require each downloadable product file to have a non-blank name and exactly one download source.

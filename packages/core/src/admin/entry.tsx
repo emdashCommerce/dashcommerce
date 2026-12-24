@@ -21,8 +21,8 @@ import { OrdersPage } from "./pages/OrdersPage";
 import { ReportsPage } from "./pages/ReportsPage";
 import { ReviewsPage } from "./pages/ReviewsPage";
 import { SettingsPage } from "./pages/SettingsPage";
-import { StorefrontTextPage } from "./pages/StorefrontTextPage";
 import { ShippingPage } from "./pages/ShippingPage";
+import { StorefrontTextPage } from "./pages/StorefrontTextPage";
 import { SubscriptionsPage } from "./pages/SubscriptionsPage";
 import { TaxPage } from "./pages/TaxPage";
 import { VariantsPage } from "./pages/VariantsPage";
@@ -30,6 +30,7 @@ import { VendorsPage } from "./pages/VendorsPage";
 
 import { BgTypeSelect } from "./fields/BgTypeSelect";
 import { PriceMapInput } from "./fields/PriceMapInput";
+import { ProductPicker } from "./fields/ProductPicker";
 import { VendorSelect } from "./fields/VendorSelect";
 import { LiveStockPanel } from "./panels/LiveStockPanel";
 
@@ -95,6 +96,7 @@ export const widgets: Record<string, ComponentType> = {
 export const fields: Record<string, ComponentType<Record<string, unknown>>> = {
 	"vendor-select": VendorSelect as ComponentType<Record<string, unknown>>,
 	"price-map": PriceMapInput as ComponentType<Record<string, unknown>>,
+	"product-picker": ProductPicker as ComponentType<Record<string, unknown>>,
 	"bg-type-select": BgTypeSelect as ComponentType<Record<string, unknown>>,
 };
 
