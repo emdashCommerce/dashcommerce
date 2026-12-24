@@ -1,5 +1,5 @@
 ---
-"@dashcommerce/core": patch
+"@dashcommerce/core": minor
 "@dashcommerce/starter": minor
 ---
 
