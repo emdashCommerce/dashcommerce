@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
+	GetMoreSkinsCallout,
 	MARKETPLACE_EXTENSIONS,
 	MARKETPLACE_HOME,
 	MARKETPLACE_SKINS,
@@ -31,14 +32,22 @@ describe("marketplace discovery links", () => {
 		expect(html).toContain('rel="noopener noreferrer"');
 	});
 
-	it("Appearance Skins points at the marketplace skins category", () => {
+	it("Appearance Skins has a Get more skins call-out to the marketplace", () => {
+		const html = renderToStaticMarkup(<GetMoreSkinsCallout />);
+		expect(html).toContain(`href="${MARKETPLACE_SKINS}"`);
+		expect(html).toContain('target="_blank"');
+		expect(html).toContain('rel="noopener noreferrer"');
+		expect(html).toContain("Get more skins");
+		expect(html).toContain("Skins work like themes");
+		expect(html).toContain("store and cart");
+		expect(MARKETPLACE_SKINS).toBe("https://marketplace.dashcommerce.dev/category/skins");
+
 		const src = readFileSync(
 			fileURLToPath(new URL("../src/admin/pages/AppearancePage.tsx", import.meta.url)),
 			"utf8",
 		);
-		expect(src).toContain("<MarketplaceLink href={MARKETPLACE_SKINS}>");
-		expect(src).toContain("More skins on the DashCommerce Marketplace");
-		expect(MARKETPLACE_SKINS).toBe("https://marketplace.dashcommerce.dev/category/skins");
+		expect(src).toContain("<GetMoreSkinsCallout");
+		expect(src).not.toContain("More skins on the DashCommerce Marketplace");
 	});
 
 	it("Settings Extensions points at the marketplace extensions category", () => {
