@@ -321,6 +321,40 @@ describe("manifest", () => {
 		).toEqual([]);
 	});
 
+	it("accepts optional options and rejects an injected choice value", () => {
+		expect(
+			check(tokenBlock("fixture"), {
+				options: [
+					{
+						id: "headerLayout",
+						label: "Header layout",
+						type: "select",
+						attr: "data-header-layout",
+						token: "--header-layout",
+						default: "split",
+						choices: [
+							{ value: "split", label: "Split" },
+							{ value: "stacked", label: "Stacked" },
+						],
+					},
+				],
+			}).errors,
+		).toEqual([]);
+		expect(
+			check(tokenBlock("fixture"), {
+				options: [
+					{
+						id: "headerLayout",
+						label: "Header layout",
+						type: "select",
+						default: "a",
+						choices: [{ value: "a</style>", label: "A" }],
+					},
+				],
+			}).errors.some((e) => /bad value/.test(e)),
+		).toBe(true);
+	});
+
 	it("rejects a manifest that is not an object", () => {
 		expect(checkSkinSource([], tokenBlock("fixture"), core).errors).toContain(
 			"manifest: must be a JSON object",

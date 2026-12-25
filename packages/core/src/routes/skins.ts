@@ -9,6 +9,7 @@
  *   POST admin/skins/delete           Admins: { id } of an uploaded skin
  *   POST admin/skins/activate         Admins: { id } ("" restores the default)
  *   POST admin/skins/colors           Admins: { skinId, schemeId, overrides, activate? }
+ *   POST admin/skins/options          Admins: { skinId, values, reset? }
  *
  * Uploaded CSS is validated (validate.ts), parsed and re-serialised with
  * postcss; only the re-serialised text is stored and served. It is only
@@ -16,8 +17,8 @@
  * `X-Content-Type-Options: nosniff`, never inlined into a page.
  */
 
-import { type BrandFonts, isGoogleFont, parseBrandFonts } from "../astro/brand-fonts";
 import type { PluginContext, RouteContext } from "emdash";
+import { type BrandFonts, isGoogleFont, parseBrandFonts } from "../astro/brand-fonts";
 import {
 	SCHEME_ID_PATTERN,
 	buildSkinColorCss,
@@ -33,16 +34,20 @@ import {
 	DEFAULT_SKIN_VALUE,
 	SKIN_ID_PATTERN,
 	STOREFRONT_SKIN_COLORS_SETTING,
+	STOREFRONT_SKIN_OPTIONS_SETTING,
 	STOREFRONT_SKIN_SETTING,
 	skinCssHref,
 } from "../astro/skin-contract";
+import { parseSkinOptionsSetting, validateSkinOptionValues } from "../astro/skin-options";
 import {
 	type StoredSkin,
 	deleteUploadedSkin,
 	getSkinColorFields,
 	getSkinCss,
+	getSkinOptionDefs,
 	isBuiltinSkin,
 	listSkins,
+	patchStorefrontSkinOptions,
 	saveUploadedSkin,
 	skinExists,
 } from "../skins/store";
@@ -113,7 +118,9 @@ async function serveSkinColors(ctx: PluginContext, request: Request): Promise<Re
 	const id = url.searchParams.get("id") ?? "";
 	if (!SKIN_ID_PATTERN.test(id)) return notFoundCss();
 	const palette = (await getSkinColorFields(ctx, id)) ?? { colors: [], schemes: [] };
-	const stored = parseColorSelection(await ctx.kv.get(`settings:${STOREFRONT_SKIN_COLORS_SETTING}`));
+	const stored = parseColorSelection(
+		await ctx.kv.get(`settings:${STOREFRONT_SKIN_COLORS_SETTING}`),
+	);
 	// The Customize tab's preview frame passes unsaved fonts; listed names only.
 	const previewing = url.searchParams.has("heading") || url.searchParams.has("body");
 	const selection = previewing
@@ -234,6 +241,9 @@ export const skinsRoutes = {
 			const colors = parseColorSelection(
 				await ctx.kv.get(`settings:${STOREFRONT_SKIN_COLORS_SETTING}`),
 			);
+			const options = parseSkinOptionsSetting(
+				await ctx.kv.get(`settings:${STOREFRONT_SKIN_OPTIONS_SETTING}`),
+			);
 			const skins = (await listSkins(ctx)).map((s) => ({
 				...s,
 				active: s.id === active,
@@ -243,6 +253,7 @@ export const skinsRoutes = {
 				skins,
 				activeSkin: skins.some((s) => s.active) ? active : "",
 				colors,
+				options,
 				allowSkinPreview: allowPreview,
 				canManage: isAdmin(routeCtx),
 				limits: { cssBytes: MAX_BYTES, manifestBytes: MAX_MANIFEST_BYTES, zipBytes: MAX_ZIP_BYTES },
@@ -477,6 +488,56 @@ export const skinsRoutes = {
 				hash: await skinColorCssHash(css),
 				...(activate ? { activeSkin: body.skinId } : {}),
 			});
+		},
+	},
+
+	"admin/skins/options": {
+		methods: ["POST"],
+		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
+			if (!isAdmin(routeCtx)) return adminOnly();
+			const ctx = getCtx(routeCtx, _c);
+			const body = (routeCtx.input ?? {}) as {
+				skinId?: unknown;
+				values?: unknown;
+				reset?: unknown;
+			};
+			const skinId = body.skinId;
+			if (typeof skinId !== "string" || !SKIN_ID_PATTERN.test(skinId)) {
+				return json({ error: "Send a skin id." }, 400);
+			}
+			if (!(await skinExists(ctx, skinId))) {
+				return json({ error: `There is no skin "${skinId}".` }, 404);
+			}
+			const defs = await getSkinOptionDefs(ctx, skinId);
+			if (defs.length === 0) {
+				return json({ error: "This skin does not declare customisation options." }, 400);
+			}
+			if (body.reset === true) {
+				const stored = await patchStorefrontSkinOptions(ctx, (map) => {
+					delete map[skinId];
+				});
+				if (!stored) return json({ error: "Could not save options. Try again in a moment." }, 503);
+				ctx.log.info("Storefront skin options reset", { skinId });
+				return json({ ok: true, options: stored, values: {} });
+			}
+			const checked = validateSkinOptionValues(defs, body.values ?? {});
+			if (!checked.ok) return json({ error: checked.error }, 400);
+			const stored = await patchStorefrontSkinOptions(ctx, (map) => {
+				if (Object.keys(checked.values).length === 0) delete map[skinId];
+				else map[skinId] = checked.values;
+			});
+			if (!stored) return json({ error: "Could not save options. Try again in a moment." }, 503);
+			if (!(await skinExists(ctx, skinId))) {
+				await patchStorefrontSkinOptions(ctx, (map) => {
+					delete map[skinId];
+				});
+				return json({ error: `There is no skin "${skinId}".` }, 404);
+			}
+			ctx.log.info("Storefront skin options changed", {
+				skinId,
+				count: Object.keys(checked.values).length,
+			});
+			return json({ ok: true, options: stored, values: checked.values });
 		},
 	},
 };

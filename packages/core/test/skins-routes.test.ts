@@ -429,3 +429,227 @@ describe("brand fonts", () => {
 		expect(text).not.toContain("Nope");
 	});
 });
+
+describe("skin options", () => {
+	const options = [
+		{
+			id: "headerLayout",
+			label: "Header layout",
+			type: "select",
+			attr: "data-header-layout",
+			token: "--header-layout",
+			default: "split",
+			choices: [
+				{ value: "split", label: "Split" },
+				{ value: "stacked", label: "Stacked" },
+			],
+		},
+		{
+			id: "stickyHeader",
+			label: "Sticky header",
+			type: "toggle",
+			attr: "data-sticky-header",
+			default: false,
+		},
+	];
+
+	it("GET admin/skins includes options: {} until a value is saved", async () => {
+		const h = setup();
+		const list = (await (await h.call("admin/skins", { user: EDITOR })).json()) as {
+			options: unknown;
+		};
+		expect(list.options).toEqual({});
+	});
+
+	it("POST admin/skins/options stores sanitised values and resets them", async () => {
+		const h = setup();
+		const skin = calmCopy("opted");
+		const up = await h.call("admin/skins/upload", {
+			input: {
+				manifest: JSON.stringify({ ...skin.manifest, options }),
+				css: skin.css,
+			},
+			user: ADMIN,
+		});
+		expect(up.status).toBe(200);
+
+		let res = await h.call("admin/skins/options", {
+			input: { skinId: "opted", values: { headerLayout: "stacked", stickyHeader: true } },
+			user: ADMIN,
+		});
+		expect(res.status).toBe(200);
+		expect(h.kvStore.get("settings:storefrontSkinOptions")).toEqual({
+			opted: { headerLayout: "stacked", stickyHeader: true },
+		});
+		const listed = (await (await h.call("admin/skins", { user: EDITOR })).json()) as {
+			options: { opted?: unknown };
+		};
+		expect(listed.options.opted).toEqual({ headerLayout: "stacked", stickyHeader: true });
+
+		res = await h.call("admin/skins/options", {
+			input: { skinId: "opted", values: { headerLayout: "nope" } },
+			user: ADMIN,
+		});
+		expect(res.status).toBe(400);
+		expect(h.kvStore.get("settings:storefrontSkinOptions")).toEqual({
+			opted: { headerLayout: "stacked", stickyHeader: true },
+		});
+
+		res = await h.call("admin/skins/options", {
+			input: { skinId: "opted", values: { unknown: "x" } },
+			user: ADMIN,
+		});
+		expect(res.status).toBe(400);
+
+		res = await h.call("admin/skins/options", {
+			input: { skinId: "opted", reset: true },
+			user: ADMIN,
+		});
+		expect(res.status).toBe(200);
+		expect(h.kvStore.get("settings:storefrontSkinOptions")).toEqual({});
+
+		res = await h.call("admin/skins/options", {
+			input: { skinId: "opted", values: { headerLayout: "stacked" } },
+			user: EDITOR,
+		});
+		expect(res.status).toBe(403);
+	});
+
+	it("refuses options on a skin that does not declare them", async () => {
+		const h = setup();
+		const res = await h.call("admin/skins/options", {
+			input: { skinId: "calm", values: { headerLayout: "split" } },
+			user: ADMIN,
+		});
+		expect(res.status).toBe(400);
+	});
+
+	it("deleting an uploaded skin drops its option overrides", async () => {
+		const h = setup();
+		const skin = calmCopy("opted");
+		await h.call("admin/skins/upload", {
+			input: {
+				manifest: JSON.stringify({ ...skin.manifest, options }),
+				css: skin.css,
+			},
+			user: ADMIN,
+		});
+		await h.call("admin/skins/options", {
+			input: { skinId: "opted", values: { headerLayout: "stacked" } },
+			user: ADMIN,
+		});
+		await h.call("admin/skins/delete", { input: { id: "opted" }, user: ADMIN });
+		expect(h.kvStore.get("settings:storefrontSkinOptions")).toEqual({});
+	});
+
+	it("retries a lost compare-and-set so two skins' options both land", async () => {
+		const h = setup();
+		for (const id of ["opted", "opted-b"]) {
+			const skin = calmCopy(id);
+			expect(
+				(
+					await h.call("admin/skins/upload", {
+						input: { manifest: JSON.stringify({ ...skin.manifest, options }), css: skin.css },
+						user: ADMIN,
+					})
+				).status,
+			).toBe(200);
+		}
+
+		const kv = h.ctx.kv as {
+			compareAndSet: (
+				key: string,
+				expected: string | null,
+				value: unknown,
+			) => Promise<{ applied: boolean }>;
+		};
+		const cas = kv.compareAndSet.bind(kv);
+		let failedOnce = false;
+		kv.compareAndSet = async (key, expected, value) => {
+			if (key === "settings:storefrontSkinOptions" && !failedOnce) {
+				failedOnce = true;
+				return { applied: false };
+			}
+			return cas(key, expected, value);
+		};
+
+		const first = await h.call("admin/skins/options", {
+			input: { skinId: "opted", values: { headerLayout: "stacked" } },
+			user: ADMIN,
+		});
+		expect(first.status).toBe(200);
+		expect(failedOnce).toBe(true);
+
+		const [a, b] = await Promise.all([
+			h.call("admin/skins/options", {
+				input: { skinId: "opted", values: { stickyHeader: true } },
+				user: ADMIN,
+			}),
+			h.call("admin/skins/options", {
+				input: { skinId: "opted-b", values: { headerLayout: "stacked" } },
+				user: ADMIN,
+			}),
+		]);
+		expect(a.status).toBe(200);
+		expect(b.status).toBe(200);
+		expect(h.kvStore.get("settings:storefrontSkinOptions")).toEqual({
+			opted: { stickyHeader: true },
+			"opted-b": { headerLayout: "stacked" },
+		});
+	});
+
+	it("keeps another skin's options when that save races a delete", async () => {
+		const h = setup();
+		for (const id of ["opted", "opted-b"]) {
+			const skin = calmCopy(id);
+			await h.call("admin/skins/upload", {
+				input: { manifest: JSON.stringify({ ...skin.manifest, options }), css: skin.css },
+				user: ADMIN,
+			});
+		}
+		await h.call("admin/skins/options", {
+			input: { skinId: "opted", values: { headerLayout: "stacked" } },
+			user: ADMIN,
+		});
+		await h.call("admin/skins/options", {
+			input: { skinId: "opted-b", values: { headerLayout: "split" } },
+			user: ADMIN,
+		});
+
+		const [deleted, saved] = await Promise.all([
+			h.call("admin/skins/delete", { input: { id: "opted" }, user: ADMIN }),
+			h.call("admin/skins/options", {
+				input: { skinId: "opted-b", values: { stickyHeader: true } },
+				user: ADMIN,
+			}),
+		]);
+		expect(deleted.status).toBe(200);
+		expect(saved.status).toBe(200);
+		expect(h.kvStore.get("settings:storefrontSkinOptions")).toEqual({
+			"opted-b": { stickyHeader: true },
+		});
+	});
+
+	it("returns 503 when compare-and-set never wins", async () => {
+		const h = setup();
+		const skin = calmCopy("opted");
+		await h.call("admin/skins/upload", {
+			input: { manifest: JSON.stringify({ ...skin.manifest, options }), css: skin.css },
+			user: ADMIN,
+		});
+		const kv = h.ctx.kv as {
+			compareAndSet: (
+				key: string,
+				expected: string | null,
+				value: unknown,
+			) => Promise<{ applied: boolean }>;
+		};
+		kv.compareAndSet = async () => ({ applied: false });
+		const res = await h.call("admin/skins/options", {
+			input: { skinId: "opted", values: { headerLayout: "stacked" } },
+			user: ADMIN,
+		});
+		expect(res.status).toBe(503);
+		expect(h.kvStore.get("settings:storefrontSkinOptions")).toBeUndefined();
+	});
+});
