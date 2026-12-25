@@ -506,7 +506,7 @@ describe("skin options", () => {
 			user: ADMIN,
 		});
 		expect(res.status).toBe(200);
-		expect(h.kvStore.get("settings:storefrontSkinOptions")).toBeNull();
+		expect(h.kvStore.get("settings:storefrontSkinOptions")).toEqual({});
 
 		res = await h.call("admin/skins/options", {
 			input: { skinId: "opted", values: { headerLayout: "stacked" } },
@@ -539,6 +539,117 @@ describe("skin options", () => {
 			user: ADMIN,
 		});
 		await h.call("admin/skins/delete", { input: { id: "opted" }, user: ADMIN });
-		expect(h.kvStore.get("settings:storefrontSkinOptions")).toBeNull();
+		expect(h.kvStore.get("settings:storefrontSkinOptions")).toEqual({});
+	});
+
+	it("retries a lost compare-and-set so two skins' options both land", async () => {
+		const h = setup();
+		for (const id of ["opted", "opted-b"]) {
+			const skin = calmCopy(id);
+			expect(
+				(
+					await h.call("admin/skins/upload", {
+						input: { manifest: JSON.stringify({ ...skin.manifest, options }), css: skin.css },
+						user: ADMIN,
+					})
+				).status,
+			).toBe(200);
+		}
+
+		const kv = h.ctx.kv as {
+			compareAndSet: (
+				key: string,
+				expected: string | null,
+				value: unknown,
+			) => Promise<{ applied: boolean }>;
+		};
+		const cas = kv.compareAndSet.bind(kv);
+		let failedOnce = false;
+		kv.compareAndSet = async (key, expected, value) => {
+			if (key === "settings:storefrontSkinOptions" && !failedOnce) {
+				failedOnce = true;
+				return { applied: false };
+			}
+			return cas(key, expected, value);
+		};
+
+		const first = await h.call("admin/skins/options", {
+			input: { skinId: "opted", values: { headerLayout: "stacked" } },
+			user: ADMIN,
+		});
+		expect(first.status).toBe(200);
+		expect(failedOnce).toBe(true);
+
+		const [a, b] = await Promise.all([
+			h.call("admin/skins/options", {
+				input: { skinId: "opted", values: { stickyHeader: true } },
+				user: ADMIN,
+			}),
+			h.call("admin/skins/options", {
+				input: { skinId: "opted-b", values: { headerLayout: "stacked" } },
+				user: ADMIN,
+			}),
+		]);
+		expect(a.status).toBe(200);
+		expect(b.status).toBe(200);
+		expect(h.kvStore.get("settings:storefrontSkinOptions")).toEqual({
+			opted: { stickyHeader: true },
+			"opted-b": { headerLayout: "stacked" },
+		});
+	});
+
+	it("keeps another skin's options when that save races a delete", async () => {
+		const h = setup();
+		for (const id of ["opted", "opted-b"]) {
+			const skin = calmCopy(id);
+			await h.call("admin/skins/upload", {
+				input: { manifest: JSON.stringify({ ...skin.manifest, options }), css: skin.css },
+				user: ADMIN,
+			});
+		}
+		await h.call("admin/skins/options", {
+			input: { skinId: "opted", values: { headerLayout: "stacked" } },
+			user: ADMIN,
+		});
+		await h.call("admin/skins/options", {
+			input: { skinId: "opted-b", values: { headerLayout: "split" } },
+			user: ADMIN,
+		});
+
+		const [deleted, saved] = await Promise.all([
+			h.call("admin/skins/delete", { input: { id: "opted" }, user: ADMIN }),
+			h.call("admin/skins/options", {
+				input: { skinId: "opted-b", values: { stickyHeader: true } },
+				user: ADMIN,
+			}),
+		]);
+		expect(deleted.status).toBe(200);
+		expect(saved.status).toBe(200);
+		expect(h.kvStore.get("settings:storefrontSkinOptions")).toEqual({
+			"opted-b": { stickyHeader: true },
+		});
+	});
+
+	it("returns 503 when compare-and-set never wins", async () => {
+		const h = setup();
+		const skin = calmCopy("opted");
+		await h.call("admin/skins/upload", {
+			input: { manifest: JSON.stringify({ ...skin.manifest, options }), css: skin.css },
+			user: ADMIN,
+		});
+		const kv = h.ctx.kv as {
+			compareAndSet: (
+				key: string,
+				expected: string | null,
+				value: unknown,
+			) => Promise<{ applied: boolean }>;
+		};
+		kv.compareAndSet = async () => ({ applied: false });
+		const res = await h.call("admin/skins/options", {
+			input: { skinId: "opted", values: { headerLayout: "stacked" } },
+			user: ADMIN,
+		});
+		expect(res.status).toBe(503);
+		expect(h.kvStore.get("settings:storefrontSkinOptions")).toBeUndefined();
 	});
 });

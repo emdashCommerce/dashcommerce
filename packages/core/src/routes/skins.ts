@@ -47,6 +47,7 @@ import {
 	getSkinOptionDefs,
 	isBuiltinSkin,
 	listSkins,
+	patchStorefrontSkinOptions,
 	saveUploadedSkin,
 	skinExists,
 } from "../skins/store";
@@ -500,41 +501,40 @@ export const skinsRoutes = {
 				values?: unknown;
 				reset?: unknown;
 			};
-			if (typeof body.skinId !== "string" || !SKIN_ID_PATTERN.test(body.skinId)) {
+			const skinId = body.skinId;
+			if (typeof skinId !== "string" || !SKIN_ID_PATTERN.test(skinId)) {
 				return json({ error: "Send a skin id." }, 400);
 			}
-			if (!(await skinExists(ctx, body.skinId))) {
-				return json({ error: `There is no skin "${body.skinId}".` }, 404);
+			if (!(await skinExists(ctx, skinId))) {
+				return json({ error: `There is no skin "${skinId}".` }, 404);
 			}
-			const defs = await getSkinOptionDefs(ctx, body.skinId);
+			const defs = await getSkinOptionDefs(ctx, skinId);
 			if (defs.length === 0) {
 				return json({ error: "This skin does not declare customisation options." }, 400);
 			}
-			const stored = parseSkinOptionsSetting(
-				await ctx.kv.get(`settings:${STOREFRONT_SKIN_OPTIONS_SETTING}`),
-			);
 			if (body.reset === true) {
-				delete stored[body.skinId];
-				await ctx.kv.set(
-					`settings:${STOREFRONT_SKIN_OPTIONS_SETTING}`,
-					Object.keys(stored).length > 0 ? stored : null,
-				);
-				ctx.log.info("Storefront skin options reset", { skinId: body.skinId });
+				const stored = await patchStorefrontSkinOptions(ctx, (map) => {
+					delete map[skinId];
+				});
+				if (!stored) return json({ error: "Could not save options. Try again in a moment." }, 503);
+				ctx.log.info("Storefront skin options reset", { skinId });
 				return json({ ok: true, options: stored, values: {} });
 			}
 			const checked = validateSkinOptionValues(defs, body.values ?? {});
 			if (!checked.ok) return json({ error: checked.error }, 400);
-			if (Object.keys(checked.values).length === 0) {
-				delete stored[body.skinId];
-			} else {
-				stored[body.skinId] = checked.values;
+			const stored = await patchStorefrontSkinOptions(ctx, (map) => {
+				if (Object.keys(checked.values).length === 0) delete map[skinId];
+				else map[skinId] = checked.values;
+			});
+			if (!stored) return json({ error: "Could not save options. Try again in a moment." }, 503);
+			if (!(await skinExists(ctx, skinId))) {
+				await patchStorefrontSkinOptions(ctx, (map) => {
+					delete map[skinId];
+				});
+				return json({ error: `There is no skin "${skinId}".` }, 404);
 			}
-			await ctx.kv.set(
-				`settings:${STOREFRONT_SKIN_OPTIONS_SETTING}`,
-				Object.keys(stored).length > 0 ? stored : null,
-			);
 			ctx.log.info("Storefront skin options changed", {
-				skinId: body.skinId,
+				skinId,
 				count: Object.keys(checked.values).length,
 			});
 			return json({ ok: true, options: stored, values: checked.values });

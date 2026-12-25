@@ -17,8 +17,13 @@ import {
 	type SkinLinkInfo,
 	UPLOADED_SKINS_INDEX_SETTING,
 } from "../astro/skin-contract";
-import { optionFieldsFrom } from "../astro/skin-options";
+import {
+	type StorefrontSkinOptions,
+	optionFieldsFrom,
+	parseSkinOptionsSetting,
+} from "../astro/skin-options";
 import { BUILTIN_SKINS } from "../astro/skins-builtin.generated";
+import { updateKv } from "../util/versioned-kv";
 import { BUILTIN_SKIN_CSS } from "./builtin-css.generated";
 import type { SkinManifest } from "./validate";
 
@@ -158,6 +163,29 @@ export async function saveUploadedSkin(ctx: PluginContext, skin: StoredSkin): Pr
 	await syncUploadedSkinsIndex(ctx);
 }
 
+function optionsSettingKey(): string {
+	return `settings:${STOREFRONT_SKIN_OPTIONS_SETTING}`;
+}
+
+/**
+ * Patch `storefrontSkinOptions` with compare-and-set (EmDash 1.x) so two
+ * writers of different skin ids cannot clobber each other. Returns the
+ * map that landed, or null when the key stayed too busy to win.
+ */
+export async function patchStorefrontSkinOptions(
+	ctx: PluginContext,
+	mutate: (stored: StorefrontSkinOptions) => void,
+): Promise<StorefrontSkinOptions | null> {
+	let written: StorefrontSkinOptions = {};
+	const applied = await updateKv<StorefrontSkinOptions>(ctx, optionsSettingKey(), (current) => {
+		const stored = parseSkinOptionsSetting(current);
+		mutate(stored);
+		written = stored;
+		return stored;
+	});
+	return applied ? written : null;
+}
+
 /**
  * Delete an uploaded skin. When it was the active skin the store goes back
  * to the template's default look.
@@ -178,17 +206,9 @@ export async function deleteUploadedSkin(
 	if (colors && colors.skinId === id) {
 		await ctx.kv.set(`settings:${STOREFRONT_SKIN_COLORS_SETTING}`, null);
 	}
-	const options = await ctx.kv.get<Record<string, unknown>>(
-		`settings:${STOREFRONT_SKIN_OPTIONS_SETTING}`,
-	);
-	if (options && typeof options === "object" && !Array.isArray(options) && id in options) {
-		const next = { ...options };
-		delete next[id];
-		await ctx.kv.set(
-			`settings:${STOREFRONT_SKIN_OPTIONS_SETTING}`,
-			Object.keys(next).length > 0 ? next : null,
-		);
-	}
+	await patchStorefrontSkinOptions(ctx, (stored) => {
+		delete stored[id];
+	});
 	await syncUploadedSkinsIndex(ctx);
 	return { deleted: true, wasActive };
 }

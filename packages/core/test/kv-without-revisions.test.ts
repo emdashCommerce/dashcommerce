@@ -7,6 +7,7 @@
 import { describe, expect, it } from "bun:test";
 import type { PluginContext } from "emdash";
 import { getOrCreateSigningSecret } from "../src/downloads/tokens";
+import { patchStorefrontSkinOptions } from "../src/skins/store";
 import { reserveApplication } from "../src/vendors/applications";
 
 function plainKvCtx(): PluginContext {
@@ -34,5 +35,20 @@ describe("KV without versioned calls (EmDash 0.37)", () => {
 		for (let i = 0; i < 6; i++) results.push(await reserveApplication(ctx, "203.0.113.9"));
 		expect(results.filter((r) => "release" in r).length).toBeGreaterThan(0);
 		expect(results.some((r) => "error" in r)).toBe(true);
+	});
+
+	it("still writes storefrontSkinOptions", async () => {
+		const ctx = plainKvCtx();
+		const first = await patchStorefrontSkinOptions(ctx, (stored) => {
+			stored.opted = { headerLayout: "stacked" };
+		});
+		expect(first).toEqual({ opted: { headerLayout: "stacked" } });
+		const second = await patchStorefrontSkinOptions(ctx, (stored) => {
+			stored["opted-b"] = { stickyHeader: true };
+		});
+		expect(second).toEqual({
+			opted: { headerLayout: "stacked" },
+			"opted-b": { stickyHeader: true },
+		});
 	});
 });
