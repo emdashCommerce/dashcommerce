@@ -1,5 +1,11 @@
 # Changelog — @dashcommerce/core
 
+## 0.13.0
+
+### Minor Changes
+
+- [#272](https://github.com/emdashCommerce/dashcommerce/pull/272) [`421d6f3`](https://github.com/emdashCommerce/dashcommerce/commit/421d6f3e025dd17bae3e952771e3b5c6b3d0d5cb) Thanks [@cavewebs](https://github.com/cavewebs)! - Skins can declare customisation `options` in `dashcommerce-skin.json`. Appearance renders those select and toggle controls from the manifest, and `SkinHead` applies the saved values as HTML `data-*` attributes and CSS tokens so a template that already renders `<SkinHead />` does not need an npm update when a skin adds options.
+
 ## 0.12.2
 
 ### Patch Changes
