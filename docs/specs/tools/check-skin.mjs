@@ -62,6 +62,7 @@ const MANIFEST_KEYS = new Set([
 	"preview",
 	"colors",
 	"schemes",
+	"options",
 ]);
 
 // Anchored Google Fonts css2 family= query: 1–3 families, no extra parameters.
@@ -82,6 +83,25 @@ export const SCHEME_ID_PATTERN = /^[a-z][a-z0-9-]{1,39}$/;
 export const MAX_COLOR_TOKENS = 32;
 export const MAX_COLOR_SCHEMES = 16;
 export const MAX_COLOR_VALUE_LENGTH = 64;
+export const OPTION_ID_PATTERN = /^[a-zA-Z][a-zA-Z0-9-]{0,39}$/;
+export const OPTION_ATTR_PATTERN = /^data-[a-z0-9-]+$/;
+export const OPTION_TOKEN_PATTERN = /^--[a-z0-9-]+$/;
+export const MAX_SKIN_OPTIONS = 32;
+export const MAX_OPTION_CHOICES = 24;
+export const MAX_OPTION_VALUE_LENGTH = 64;
+export const MAX_OPTION_LABEL_LENGTH = 40;
+export const MAX_OPTION_DESCRIPTION_LENGTH = 160;
+export const MAX_OPTION_GROUP_LENGTH = 40;
+export const MAX_OPTION_ATTR_LENGTH = 64;
+export const MAX_OPTION_TOKEN_LENGTH = 64;
+const UNSAFE_OPTION_VALUE = /[{};<>"'\\]/;
+
+function hasControlChars(s) {
+	for (let i = 0; i < s.length; i++) {
+		if ((s.charCodeAt(i) ?? 0) < 32) return true;
+	}
+	return false;
+}
 export const SKIN_COLOR_ROLES = [
 	"brand",
 	"accent",
@@ -243,6 +263,233 @@ export function validateManifestColorFields(m) {
 		}
 		parseColorSchemes(m.schemes, new Set(tokens.map((t) => t.token)), errors);
 	}
+	return errors;
+}
+
+function sanitizeOptionValue(value) {
+	if (typeof value !== "string") return null;
+	const s = value.trim();
+	if (s.length < 1 || s.length > MAX_OPTION_VALUE_LENGTH) return null;
+	if (UNSAFE_OPTION_VALUE.test(s) || hasControlChars(s)) return null;
+	return s;
+}
+
+function optionLabelOk(value, max = MAX_OPTION_LABEL_LENGTH) {
+	return typeof value === "string" && value.trim().length >= 1 && value.length <= max;
+}
+
+function parseOptionChoices(input, index, errors) {
+	if (!Array.isArray(input)) {
+		errors.push(`manifest: options[${index}] choices must be an array`);
+		return null;
+	}
+	if (input.length === 0) {
+		errors.push(`manifest: options[${index}] must have at least one choice`);
+		return null;
+	}
+	if (input.length > MAX_OPTION_CHOICES) {
+		errors.push(`manifest: options[${index}] has more than ${MAX_OPTION_CHOICES} choices`);
+	}
+	const out = [];
+	const seen = new Set();
+	for (let j = 0; j < input.length && j < MAX_OPTION_CHOICES; j++) {
+		const r = input[j];
+		if (r === null || typeof r !== "object" || Array.isArray(r)) {
+			errors.push(`manifest: options[${index}] choices[${j}] must be an object`);
+			continue;
+		}
+		for (const k of Object.keys(r)) {
+			if (k !== "value" && k !== "label") {
+				errors.push(`manifest: options[${index}] choices[${j}] unknown field "${k}"`);
+			}
+		}
+		const value = sanitizeOptionValue(r.value);
+		if (!value) {
+			errors.push(`manifest: options[${index}] choices[${j}] has a bad value`);
+			continue;
+		}
+		if (seen.has(value)) {
+			errors.push(`manifest: options[${index}] choice value "${value}" is duplicated`);
+			continue;
+		}
+		seen.add(value);
+		if (!optionLabelOk(r.label)) {
+			errors.push(
+				`manifest: options[${index}] choices[${j}] label must be 1–${MAX_OPTION_LABEL_LENGTH} characters`,
+			);
+			continue;
+		}
+		out.push({ value, label: r.label.trim() });
+	}
+	return out;
+}
+
+const OPTION_FIELDS = new Set([
+	"id",
+	"label",
+	"type",
+	"attr",
+	"token",
+	"default",
+	"choices",
+	"group",
+	"description",
+]);
+
+export function parseOptionDefs(input, errors) {
+	if (input === undefined) return [];
+	if (!Array.isArray(input)) {
+		errors.push("manifest: options must be an array");
+		return [];
+	}
+	if (input.length > MAX_SKIN_OPTIONS) {
+		errors.push(`manifest: options has more than ${MAX_SKIN_OPTIONS} entries`);
+	}
+	const out = [];
+	const seenIds = new Set();
+	const seenAttrs = new Set();
+	const seenTokens = new Set();
+	for (let i = 0; i < input.length && i < MAX_SKIN_OPTIONS; i++) {
+		const r = input[i];
+		if (r === null || typeof r !== "object" || Array.isArray(r)) {
+			errors.push(`manifest: options[${i}] must be an object`);
+			continue;
+		}
+		for (const k of Object.keys(r)) {
+			if (!OPTION_FIELDS.has(k)) {
+				errors.push(`manifest: options[${i}] unknown field "${k}"`);
+			}
+		}
+		if (typeof r.id !== "string" || !OPTION_ID_PATTERN.test(r.id.trim())) {
+			errors.push(`manifest: options[${i}] has a bad id`);
+			continue;
+		}
+		const id = r.id.trim();
+		if (seenIds.has(id)) {
+			errors.push(`manifest: options id "${id}" is duplicated`);
+			continue;
+		}
+		seenIds.add(id);
+		if (!optionLabelOk(r.label)) {
+			errors.push(`manifest: options[${i}] label must be 1–${MAX_OPTION_LABEL_LENGTH} characters`);
+			continue;
+		}
+		if (r.type !== "select" && r.type !== "toggle") {
+			errors.push(`manifest: options[${i}] type must be "select" or "toggle"`);
+			continue;
+		}
+		let attr;
+		if (r.attr !== undefined) {
+			if (
+				typeof r.attr !== "string" ||
+				r.attr.trim().length > MAX_OPTION_ATTR_LENGTH ||
+				!OPTION_ATTR_PATTERN.test(r.attr.trim())
+			) {
+				errors.push(`manifest: options[${i}] attr must match data-[a-z0-9-]+`);
+				continue;
+			}
+			attr = r.attr.trim();
+			if (seenAttrs.has(attr)) {
+				errors.push(`manifest: options attr "${attr}" is duplicated`);
+				continue;
+			}
+			seenAttrs.add(attr);
+		}
+		let token;
+		if (r.token !== undefined) {
+			if (
+				typeof r.token !== "string" ||
+				r.token.trim().length > MAX_OPTION_TOKEN_LENGTH ||
+				!OPTION_TOKEN_PATTERN.test(r.token.trim())
+			) {
+				errors.push(`manifest: options[${i}] token must match --[a-z0-9-]+`);
+				continue;
+			}
+			token = r.token.trim();
+			if (seenTokens.has(token)) {
+				errors.push(`manifest: options token "${token}" is duplicated`);
+				continue;
+			}
+			seenTokens.add(token);
+		}
+		let group;
+		if (r.group !== undefined) {
+			if (!optionLabelOk(r.group, MAX_OPTION_GROUP_LENGTH)) {
+				errors.push(
+					`manifest: options[${i}] group must be 1–${MAX_OPTION_GROUP_LENGTH} characters`,
+				);
+				continue;
+			}
+			group = r.group.trim();
+		}
+		let description;
+		if (r.description !== undefined) {
+			if (
+				typeof r.description !== "string" ||
+				r.description.trim().length < 1 ||
+				r.description.length > MAX_OPTION_DESCRIPTION_LENGTH
+			) {
+				errors.push(
+					`manifest: options[${i}] description must be 1–${MAX_OPTION_DESCRIPTION_LENGTH} characters`,
+				);
+				continue;
+			}
+			description = r.description.trim();
+		}
+		if (r.type === "select") {
+			if (r.choices === undefined) {
+				errors.push(`manifest: options[${i}] choices are required for type "select"`);
+				continue;
+			}
+			const choices = parseOptionChoices(r.choices, i, errors);
+			if (!choices || choices.length === 0) continue;
+			const fallback = sanitizeOptionValue(r.default);
+			if (!fallback) {
+				errors.push(`manifest: options[${i}] default is not a safe value`);
+				continue;
+			}
+			if (!choices.some((c) => c.value === fallback)) {
+				errors.push(`manifest: options[${i}] default must match a choice value`);
+				continue;
+			}
+			out.push({
+				id,
+				label: r.label.trim(),
+				type: "select",
+				default: fallback,
+				choices,
+				...(attr ? { attr } : {}),
+				...(token ? { token } : {}),
+				...(group ? { group } : {}),
+				...(description ? { description } : {}),
+			});
+			continue;
+		}
+		if (r.choices !== undefined) {
+			errors.push(`manifest: options[${i}] choices must not be set for type "toggle"`);
+			continue;
+		}
+		if (typeof r.default !== "boolean") {
+			errors.push(`manifest: options[${i}] default must be a boolean for type "toggle"`);
+			continue;
+		}
+		out.push({
+			id,
+			label: r.label.trim(),
+			type: "toggle",
+			default: r.default,
+			...(attr ? { attr } : {}),
+			...(token ? { token } : {}),
+			...(group ? { group } : {}),
+			...(description ? { description } : {}),
+		});
+	}
+	return out;
+}
+
+export function validateManifestOptionFields(m) {
+	const errors = [];
+	parseOptionDefs(m.options, errors);
 	return errors;
 }
 
@@ -783,6 +1030,7 @@ export function validateManifest(m) {
 		}
 	}
 	errors.push(...validateManifestColorFields(m));
+	errors.push(...validateManifestOptionFields(m));
 	return errors;
 }
 

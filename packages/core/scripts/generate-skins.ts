@@ -88,6 +88,7 @@ export const BUILTIN_SKIN_CSS: Readonly<Record<string, string>> = ${JSON.stringi
 `;
 
 	const metaFile = `${HEADER("docs/specs/skins")}import type { SkinColorSchemeDef, SkinColorToken } from "./skin-colors";
+import type { SkinOptionDef } from "./skin-options";
 import type { SkinColorScheme } from "./skin-contract";
 
 export interface BuiltinSkin {
@@ -107,6 +108,7 @@ export interface BuiltinSkin {
 		homepage?: string;
 		colors?: SkinColorToken[];
 		schemes?: SkinColorSchemeDef[];
+		options?: SkinOptionDef[];
 	};
 	/** Hash of the served CSS. */
 	hash: string;

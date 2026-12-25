@@ -133,6 +133,49 @@ At least cover brand/primary, accent, background, surface, text, muted text, bor
 
 v2 marketplace skins (`calm-v2`, `bold-v2`, `precision-v2`) should copy `schemes.json` onto the manifest. The built-in skins (v2 designs since core 0.12) ship the same shape: four schemes, id `default` first.
 
+### 4.6 Customisation options
+
+Optional, backwards compatible. A skin may declare `options` so the store admin can change layout or style switches from **Appearance → Customize** without a core or template npm update. Skins that omit the field keep validating.
+
+```json
+{
+  "options": [
+    {
+      "id": "headerLayout",
+      "label": "Header layout",
+      "type": "select",
+      "attr": "data-header-layout",
+      "token": "--header-layout",
+      "default": "split",
+      "group": "Layout",
+      "choices": [
+        { "value": "split", "label": "Split" },
+        { "value": "stacked", "label": "Stacked" }
+      ]
+    },
+    {
+      "id": "stickyHeader",
+      "label": "Sticky header",
+      "type": "toggle",
+      "attr": "data-sticky-header",
+      "default": false,
+      "group": "Layout"
+    }
+  ]
+}
+```
+
+- **`id`**: camelCase or kebab-case (`^[a-zA-Z][a-zA-Z0-9-]{0,39}$`). Unique in the skin.
+- **`type`**: `select` (pill buttons, or a dropdown when there are more than 8 choices) or `toggle`.
+- **`attr`**: optional `data-*` name (`/^data-[a-z0-9-]+$/`) set on `<html>`.
+- **`token`**: optional CSS custom property (`/^--[a-z0-9-]+$/`) emitted in a scoped `html[data-skin="<id>"]{…}` block.
+- **`choices`**: required for `select` (1–24). Values are short strings without `{};<>` or quotes, so an untrusted zip cannot inject HTML or CSS.
+- **`default`**: a choice `value` for `select`, or a boolean for `toggle`.
+
+**Storage.** `{ [skinId]: { [optionId]: string | boolean } }` in the plugin setting `storefrontSkinOptions`. Written through `POST admin/skins/options` (admin-only) and checked against the skin's declared options. `reset: true` drops that skin's overrides. Applied only while that skin is active or previewed.
+
+**Rendering.** `getActiveSkin` / `resolveStorefrontSkin` overlays saved values on the manifest defaults (`skin.options`, `skin.optionAttrs`, `skin.optionCss`). `SkinHead` emits option tokens in a `<style>` after the colour overrides, and a tiny inline script that sets any missing `data-*` attributes on `document.documentElement`, so existing templates that only render `<SkinHead />` pick the options up. Layouts may also spread `skinOptionHtmlAttrs(skin)` onto `<html>`.
+
 ### 4.4 Distribution
 
 Decided: **uploads first** (Q5), then npm.
@@ -244,6 +287,7 @@ The schemas live in `docs/specs/schemas/` and are the source of truth; this tabl
 | `preview` | path | 1440×900 image |
 | `colors` | array | Optional. `{ token, label, default }` (v2 sidecar shape). Optional `role` for contrast warnings; omitted on v2 sidecars. |
 | `schemes` | array | Optional. Requires `colors`. `{ id, name, values }`. Scheme id **`default`** is the skin's current look. Hex / rgb() / hsl() only. |
+| `options` | array | Optional. `{ id, label, type, default, choices?, attr?, token?, group?, description? }`. `type` is `select` or `toggle`. Omit for skins with no extra controls. |
 | `description`, `author`, `license`, `homepage` | | |
 
 ### Template: `dashcommerce-template.json`
@@ -268,7 +312,7 @@ One record per marketplace item: `type` (`skin`, `template`, `payment`, `extensi
 
 Status as of the skin loader v1 (`@dashcommerce/core` 0.8): done items are ticked.
 
-- [x] **1a. Skin settings.** `settings/schema.ts` validates `storefrontSkin` (the spec's `storefront.skin`; `""` is the template default, and the id must be a built-in or uploaded skin) and `allowSkinPreview` (`storefront.allowSkinPreview`, default off). Both are admin-only. Colour selection is `storefrontSkinColors` (`{ skinId, schemeId, overrides }`), written through `POST admin/skins/colors` (admin-only) and applied by `getActiveSkin` / `SkinHead`.
+- [x] **1a. Skin settings.** `settings/schema.ts` validates `storefrontSkin` (the spec's `storefront.skin`; `""` is the template default, and the id must be a built-in or uploaded skin) and `allowSkinPreview` (`storefront.allowSkinPreview`, default off). Both are admin-only. Colour selection is `storefrontSkinColors` (`{ skinId, schemeId, overrides }`), written through `POST admin/skins/colors` (admin-only) and applied by `getActiveSkin` / `SkinHead`. Option overrides are `storefrontSkinOptions` (`{ [skinId]: { [optionId]: value } }`), written through `POST admin/skins/options`.
 - [ ] **1b. Template settings.** `template.<id>.*`, validated against the active template's manifest.
 - [x] **2a. Skin store.** Built-in skins (calm, bold, precision, generated from `docs/specs/skins`) plus skins uploaded in the admin (**Appearance**, as JSON or a `.zip`), kept in the `skins` storage collection. Uploads are checked with core's port of `check-skin.mjs` (`packages/core/src/skins/validate.ts`), parsed and re-serialised with postcss, and served from the public `skins/css` route as `text/css` with `nosniff`. Core exposes `getActiveSkin(Astro)` for layouts and reads skins at request time.
 - [ ] **2b. npm skin registry.** `dashcommerce({ skins: [...] })` accepting skin modules (`{ manifest, css }`), stored and served like uploads.

@@ -12,10 +12,12 @@ import type { PluginContext, StorageCollection } from "emdash";
 import { colorFieldsFrom } from "../astro/skin-colors";
 import {
 	STOREFRONT_SKIN_COLORS_SETTING,
+	STOREFRONT_SKIN_OPTIONS_SETTING,
 	STOREFRONT_SKIN_SETTING,
 	type SkinLinkInfo,
 	UPLOADED_SKINS_INDEX_SETTING,
 } from "../astro/skin-contract";
+import { optionFieldsFrom } from "../astro/skin-options";
 import { BUILTIN_SKINS } from "../astro/skins-builtin.generated";
 import { BUILTIN_SKIN_CSS } from "./builtin-css.generated";
 import type { SkinManifest } from "./validate";
@@ -123,16 +125,29 @@ export async function getSkinColorFields(
 	return row ? colorFieldsFrom(row.manifest) : null;
 }
 
+/** Customisation options a skin exposes (empty when it has none). */
+export async function getSkinOptionDefs(
+	ctx: PluginContext,
+	id: string,
+): Promise<ReturnType<typeof optionFieldsFrom>> {
+	const builtin = BUILTIN_SKINS.find((s) => s.manifest.id === id);
+	if (builtin) return optionFieldsFrom(builtin.manifest);
+	const row = await skinsCollection(ctx).get(id);
+	return row ? optionFieldsFrom(row.manifest) : [];
+}
+
 /** Rebuild the storefront's index of uploaded skins from storage. */
 export async function syncUploadedSkinsIndex(ctx: PluginContext): Promise<void> {
 	const index: Record<string, SkinLinkInfo> = {};
 	for (const s of await listUploadedSkins(ctx)) {
 		const palette = colorFieldsFrom(s.manifest);
+		const options = optionFieldsFrom(s.manifest);
 		index[s.id] = {
 			colorScheme: s.manifest.colorScheme,
 			hash: s.hash,
 			...(s.manifest.fonts ? { fonts: s.manifest.fonts } : {}),
 			...(palette ? { colors: palette.colors, schemes: palette.schemes } : {}),
+			...(options.length > 0 ? { options } : {}),
 		};
 	}
 	await ctx.kv.set(`settings:${UPLOADED_SKINS_INDEX_SETTING}`, index);
@@ -162,6 +177,17 @@ export async function deleteUploadedSkin(
 	);
 	if (colors && colors.skinId === id) {
 		await ctx.kv.set(`settings:${STOREFRONT_SKIN_COLORS_SETTING}`, null);
+	}
+	const options = await ctx.kv.get<Record<string, unknown>>(
+		`settings:${STOREFRONT_SKIN_OPTIONS_SETTING}`,
+	);
+	if (options && typeof options === "object" && !Array.isArray(options) && id in options) {
+		const next = { ...options };
+		delete next[id];
+		await ctx.kv.set(
+			`settings:${STOREFRONT_SKIN_OPTIONS_SETTING}`,
+			Object.keys(next).length > 0 ? next : null,
+		);
 	}
 	await syncUploadedSkinsIndex(ctx);
 	return { deleted: true, wasActive };
