@@ -133,9 +133,17 @@ At least cover brand/primary, accent, background, surface, text, muted text, bor
 
 v2 marketplace skins (`calm-v2`, `bold-v2`, `precision-v2`) should copy `schemes.json` onto the manifest. The built-in skins (v2 designs since core 0.12) ship the same shape: four schemes, id `default` first.
 
+### 4.4 Distribution
+
+Decided: **uploads first** (Q5), then npm.
+
+- **Upload in the admin** (primary): the store owner uploads a skin (a zip of `dashcommerce-skin.json`, the CSS and the preview) in the EmDash admin. The store validates it (§4.2, with the AST parsing and serving rules above), keeps it in storage, and lists it next to the built-in skins. No npm install, no rebuild, no code runs. Buying a skin in the marketplace ends with this zip. The loader therefore reads skin records at request time rather than importing skin modules at build time.
+- **npm package** (for developers): install and register it in the DashCommerce integration options (`skins: [calmSkin]`), then choose it in settings. It is stored and served the same way as an upload.
+- **EmDash plugin registry** (target): a skin has no code, so it is a candidate for a sandboxed EmDash plugin installable from the admin, like DashCommerce Lite. This depends on EmDash letting a sandboxed plugin contribute public, scoped CSS; see open question Q1.
+
 ### 4.6 Customisation options
 
-Optional, backwards compatible. A skin may declare `options` so the store admin can change layout or style switches from **Appearance → Customize** without a core or template npm update. Skins that omit the field keep validating.
+Optional, backwards compatible. A skin may declare `options` so the store admin can change layout or style switches from **Appearance → Customize** without a core or template npm update. Skins that omit the field keep validating. At most 32 option definitions.
 
 ```json
 {
@@ -165,9 +173,9 @@ Optional, backwards compatible. A skin may declare `options` so the store admin 
 }
 ```
 
-- **`id`**: camelCase or kebab-case (`^[a-zA-Z][a-zA-Z0-9-]{0,39}$`). Unique in the skin.
+- **`id`**: camelCase or kebab-case (`^[a-zA-Z][a-zA-Z0-9-]{0,39}$`). Unique in the skin. No leading or trailing whitespace.
 - **`type`**: `select` (pill buttons, or a dropdown when there are more than 8 choices) or `toggle`.
-- **`attr`**: optional `data-*` name (`/^data-[a-z0-9-]+$/`) set on `<html>`.
+- **`attr`**: optional `data-*` name (`/^data-[a-z0-9-]+$/`) set on `<html>`. `data-skin` is reserved for the active skin id.
 - **`token`**: optional CSS custom property (`/^--[a-z0-9-]+$/`) emitted in a scoped `html[data-skin="<id>"]{…}` block.
 - **`choices`**: required for `select` (1–24). Values are short strings without `{};<>` or quotes, so an untrusted zip cannot inject HTML or CSS.
 - **`default`**: a choice `value` for `select`, or a boolean for `toggle`.
@@ -175,14 +183,6 @@ Optional, backwards compatible. A skin may declare `options` so the store admin 
 **Storage.** `{ [skinId]: { [optionId]: string | boolean } }` in the plugin setting `storefrontSkinOptions`. Written through `POST admin/skins/options` (admin-only) and checked against the skin's declared options. `reset: true` drops that skin's overrides. Applied only while that skin is active or previewed.
 
 **Rendering.** `getActiveSkin` / `resolveStorefrontSkin` overlays saved values on the manifest defaults (`skin.options`, `skin.optionAttrs`, `skin.optionCss`). `SkinHead` emits option tokens in a `<style>` after the colour overrides, and a tiny inline script that sets any missing `data-*` attributes on `document.documentElement`, so existing templates that only render `<SkinHead />` pick the options up. Layouts may also spread `skinOptionHtmlAttrs(skin)` onto `<html>`.
-
-### 4.4 Distribution
-
-Decided: **uploads first** (Q5), then npm.
-
-- **Upload in the admin** (primary): the store owner uploads a skin (a zip of `dashcommerce-skin.json`, the CSS and the preview) in the EmDash admin. The store validates it (§4.2, with the AST parsing and serving rules above), keeps it in storage, and lists it next to the built-in skins. No npm install, no rebuild, no code runs. Buying a skin in the marketplace ends with this zip. The loader therefore reads skin records at request time rather than importing skin modules at build time.
-- **npm package** (for developers): install and register it in the DashCommerce integration options (`skins: [calmSkin]`), then choose it in settings. It is stored and served the same way as an upload.
-- **EmDash plugin registry** (target): a skin has no code, so it is a candidate for a sandboxed EmDash plugin installable from the admin, like DashCommerce Lite. This depends on EmDash letting a sandboxed plugin contribute public, scoped CSS; see open question Q1.
 
 ## 5. Templates
 

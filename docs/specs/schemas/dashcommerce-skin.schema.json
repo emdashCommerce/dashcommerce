@@ -180,7 +180,8 @@
             "type": "string",
             "pattern": "^data-[a-z0-9-]+$",
             "maxLength": 64,
-            "description": "Optional HTML data-* attribute set on <html>."
+            "not": { "const": "data-skin" },
+            "description": "Optional HTML data-* attribute set on <html>. data-skin is reserved."
           },
           "token": {
             "type": "string",
@@ -204,7 +205,8 @@
                 "value": {
                   "type": "string",
                   "minLength": 1,
-                  "maxLength": 64
+                  "maxLength": 64,
+                  "pattern": "^[^\\u0000-\\u001F{};<>\"'\\\\]+$"
                 },
                 "label": {
                   "type": "string",
@@ -225,7 +227,39 @@
             "minLength": 1,
             "maxLength": 160
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": { "type": { "const": "select" } },
+              "required": ["type"]
+            },
+            "then": {
+              "required": ["choices", "default"],
+              "properties": {
+                "default": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64,
+                  "pattern": "^[^\\u0000-\\u001F{};<>\"'\\\\]+$"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": { "type": { "const": "toggle" } },
+              "required": ["type"]
+            },
+            "then": {
+              "required": ["default"],
+              "properties": {
+                "default": { "type": "boolean" }
+              },
+              "not": { "required": ["choices"] }
+            }
+          }
+        ]
       }
     }
   }

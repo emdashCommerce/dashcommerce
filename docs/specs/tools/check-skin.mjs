@@ -86,6 +86,7 @@ export const MAX_COLOR_VALUE_LENGTH = 64;
 export const OPTION_ID_PATTERN = /^[a-zA-Z][a-zA-Z0-9-]{0,39}$/;
 export const OPTION_ATTR_PATTERN = /^data-[a-z0-9-]+$/;
 export const OPTION_TOKEN_PATTERN = /^--[a-z0-9-]+$/;
+export const RESERVED_OPTION_ATTRS = new Set(["data-skin"]);
 export const MAX_SKIN_OPTIONS = 32;
 export const MAX_OPTION_CHOICES = 24;
 export const MAX_OPTION_VALUE_LENGTH = 64;
@@ -360,11 +361,11 @@ export function parseOptionDefs(input, errors) {
 				errors.push(`manifest: options[${i}] unknown field "${k}"`);
 			}
 		}
-		if (typeof r.id !== "string" || !OPTION_ID_PATTERN.test(r.id.trim())) {
+		if (typeof r.id !== "string" || r.id !== r.id.trim() || !OPTION_ID_PATTERN.test(r.id)) {
 			errors.push(`manifest: options[${i}] has a bad id`);
 			continue;
 		}
-		const id = r.id.trim();
+		const id = r.id;
 		if (seenIds.has(id)) {
 			errors.push(`manifest: options id "${id}" is duplicated`);
 			continue;
@@ -380,15 +381,20 @@ export function parseOptionDefs(input, errors) {
 		}
 		let attr;
 		if (r.attr !== undefined) {
+			if (typeof r.attr === "string" && RESERVED_OPTION_ATTRS.has(r.attr)) {
+				errors.push(`manifest: options[${i}] attr "${r.attr}" is reserved`);
+				continue;
+			}
 			if (
 				typeof r.attr !== "string" ||
-				r.attr.trim().length > MAX_OPTION_ATTR_LENGTH ||
-				!OPTION_ATTR_PATTERN.test(r.attr.trim())
+				r.attr !== r.attr.trim() ||
+				r.attr.length > MAX_OPTION_ATTR_LENGTH ||
+				!OPTION_ATTR_PATTERN.test(r.attr)
 			) {
 				errors.push(`manifest: options[${i}] attr must match data-[a-z0-9-]+`);
 				continue;
 			}
-			attr = r.attr.trim();
+			attr = r.attr;
 			if (seenAttrs.has(attr)) {
 				errors.push(`manifest: options attr "${attr}" is duplicated`);
 				continue;
@@ -399,13 +405,14 @@ export function parseOptionDefs(input, errors) {
 		if (r.token !== undefined) {
 			if (
 				typeof r.token !== "string" ||
-				r.token.trim().length > MAX_OPTION_TOKEN_LENGTH ||
-				!OPTION_TOKEN_PATTERN.test(r.token.trim())
+				r.token !== r.token.trim() ||
+				r.token.length > MAX_OPTION_TOKEN_LENGTH ||
+				!OPTION_TOKEN_PATTERN.test(r.token)
 			) {
 				errors.push(`manifest: options[${i}] token must match --[a-z0-9-]+`);
 				continue;
 			}
-			token = r.token.trim();
+			token = r.token;
 			if (seenTokens.has(token)) {
 				errors.push(`manifest: options token "${token}" is duplicated`);
 				continue;

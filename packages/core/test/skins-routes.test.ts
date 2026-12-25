@@ -481,6 +481,10 @@ describe("skin options", () => {
 		expect(h.kvStore.get("settings:storefrontSkinOptions")).toEqual({
 			opted: { headerLayout: "stacked", stickyHeader: true },
 		});
+		const listed = (await (await h.call("admin/skins", { user: EDITOR })).json()) as {
+			options: { opted?: unknown };
+		};
+		expect(listed.options.opted).toEqual({ headerLayout: "stacked", stickyHeader: true });
 
 		res = await h.call("admin/skins/options", {
 			input: { skinId: "opted", values: { headerLayout: "nope" } },

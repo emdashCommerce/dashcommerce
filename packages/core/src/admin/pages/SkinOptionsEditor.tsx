@@ -77,10 +77,11 @@ export function SkinOptionsEditor({ skin, saved, canManage, disabled, onSaved }:
 	const defs = skin.manifest.options ?? EMPTY_OPTIONS;
 	const [values, setValues] = useState<SkinOptionValues>({});
 	const [busy, setBusy] = useState(false);
+	const persistedKey = JSON.stringify(resolveSkinOptionValues(defs, saved));
 
 	useEffect(() => {
-		setValues(resolveSkinOptionValues(skin.manifest.options ?? EMPTY_OPTIONS, saved));
-	}, [saved, skin.manifest.options]);
+		setValues(JSON.parse(persistedKey) as SkinOptionValues);
+	}, [persistedKey]);
 
 	const sections = useMemo(() => groupOptions(defs), [defs]);
 	const resolvedSaved = useMemo(() => resolveSkinOptionValues(defs, saved), [defs, saved]);
@@ -121,7 +122,10 @@ export function SkinOptionsEditor({ skin, saved, canManage, disabled, onSaved }:
 			</div>
 
 			{sections.map((section) => (
-				<div key={section.title ?? "__ungrouped"} style={{ display: "grid", gap: 12 }}>
+				<div
+					key={section.title === null ? "ungrouped" : `group:${section.title}`}
+					style={{ display: "grid", gap: 12 }}
+				>
 					{section.title && (
 						<div style={{ fontWeight: 600, fontSize: "0.9em", color: T.textMuted }}>
 							{section.title}

@@ -19,6 +19,8 @@ export const OPTION_ID_PATTERN = /^[a-zA-Z][a-zA-Z0-9-]{0,39}$/;
 export const OPTION_ATTR_PATTERN = /^data-[a-z0-9-]+$/;
 /** CSS custom property a skin may emit for an option. */
 export const OPTION_TOKEN_PATTERN = /^--[a-z0-9-]+$/;
+/** Core already sets this on `<html>` for the active skin id. */
+export const RESERVED_OPTION_ATTRS = new Set(["data-skin"]);
 export const MAX_SKIN_OPTIONS = 32;
 export const MAX_OPTION_CHOICES = 24;
 export const MAX_OPTION_VALUE_LENGTH = 64;
@@ -58,24 +60,29 @@ export type SkinOptionValues = Record<string, string | boolean>;
 /** Per-store saved overrides (`storefrontSkinOptions`). */
 export type StorefrontSkinOptions = Record<string, SkinOptionValues>;
 
-export function sanitizeOptionId(value: unknown): string | null {
+function exactPattern(value: unknown, pattern: RegExp, maxLen?: number): string | null {
 	if (typeof value !== "string") return null;
-	const s = value.trim();
-	return OPTION_ID_PATTERN.test(s) ? s : null;
+	if (value !== value.trim()) return null;
+	if (maxLen !== undefined && value.length > maxLen) return null;
+	return pattern.test(value) ? value : null;
+}
+
+export function sanitizeOptionId(value: unknown): string | null {
+	return exactPattern(value, OPTION_ID_PATTERN);
 }
 
 export function sanitizeOptionAttr(value: unknown): string | null {
-	if (typeof value !== "string") return null;
-	const s = value.trim();
-	if (s.length > MAX_OPTION_ATTR_LENGTH) return null;
-	return OPTION_ATTR_PATTERN.test(s) ? s : null;
+	const s = exactPattern(value, OPTION_ATTR_PATTERN, MAX_OPTION_ATTR_LENGTH);
+	if (!s || RESERVED_OPTION_ATTRS.has(s)) return null;
+	return s;
+}
+
+export function isReservedOptionAttr(value: unknown): boolean {
+	return typeof value === "string" && RESERVED_OPTION_ATTRS.has(value);
 }
 
 export function sanitizeOptionToken(value: unknown): string | null {
-	if (typeof value !== "string") return null;
-	const s = value.trim();
-	if (s.length > MAX_OPTION_TOKEN_LENGTH) return null;
-	return OPTION_TOKEN_PATTERN.test(s) ? s : null;
+	return exactPattern(value, OPTION_TOKEN_PATTERN, MAX_OPTION_TOKEN_LENGTH);
 }
 
 /**
@@ -205,6 +212,10 @@ export function parseOptionDefs(input: unknown, errors: string[] = []): SkinOpti
 		}
 		let attr: string | undefined;
 		if (r.attr !== undefined) {
+			if (isReservedOptionAttr(r.attr)) {
+				errors.push(`manifest: options[${i}] attr "${String(r.attr)}" is reserved`);
+				continue;
+			}
 			const a = sanitizeOptionAttr(r.attr);
 			if (!a) {
 				errors.push(`manifest: options[${i}] attr must match data-[a-z0-9-]+`);

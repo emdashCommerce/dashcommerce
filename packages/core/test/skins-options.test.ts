@@ -247,6 +247,90 @@ describe("manifest options", () => {
 				}),
 			).some((e) => /attr "data-x" is duplicated/.test(e)),
 		).toBe(true);
+		expect(
+			validateManifest(
+				fixtureManifest({
+					options: [
+						{
+							id: "a",
+							label: "A",
+							type: "select",
+							token: "--x",
+							default: "a",
+							choices: [choice],
+						},
+						{
+							id: "b",
+							label: "B",
+							type: "select",
+							token: "--x",
+							default: "a",
+							choices: [choice],
+						},
+					],
+				}),
+			).some((e) => /token "--x" is duplicated/.test(e)),
+		).toBe(true);
+	});
+
+	it("rejects whitespace-padded ids and the reserved data-skin attr", () => {
+		const choice = { value: "a", label: "A" };
+		expect(
+			validateManifest(
+				fixtureManifest({
+					options: [
+						{ id: " headerLayout ", label: "H", type: "select", default: "a", choices: [choice] },
+					],
+				}),
+			).some((e) => /bad id/.test(e)),
+		).toBe(true);
+		expect(
+			validateManifest(
+				fixtureManifest({
+					options: [
+						{
+							id: "h",
+							label: "H",
+							type: "select",
+							attr: "data-skin",
+							default: "a",
+							choices: [choice],
+						},
+					],
+				}),
+			).some((e) => /reserved/.test(e)),
+		).toBe(true);
+		expect(
+			draft.validateManifest(
+				fixtureManifest({
+					options: [
+						{
+							id: "h",
+							label: "H",
+							type: "select",
+							attr: "data-skin",
+							default: "a",
+							choices: [choice],
+						},
+					],
+				}),
+			),
+		).toEqual(
+			validateManifest(
+				fixtureManifest({
+					options: [
+						{
+							id: "h",
+							label: "H",
+							type: "select",
+							attr: "data-skin",
+							default: "a",
+							choices: [choice],
+						},
+					],
+				}),
+			),
+		);
 	});
 });
 
