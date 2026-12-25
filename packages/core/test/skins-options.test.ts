@@ -247,43 +247,39 @@ describe("manifest options", () => {
 				}),
 			).some((e) => /attr "data-x" is duplicated/.test(e)),
 		).toBe(true);
-		expect(
-			validateManifest(
-				fixtureManifest({
-					options: [
-						{
-							id: "a",
-							label: "A",
-							type: "select",
-							token: "--x",
-							default: "a",
-							choices: [choice],
-						},
-						{
-							id: "b",
-							label: "B",
-							type: "select",
-							token: "--x",
-							default: "a",
-							choices: [choice],
-						},
-					],
-				}),
-			).some((e) => /token "--x" is duplicated/.test(e)),
-		).toBe(true);
+		const dupToken = fixtureManifest({
+			options: [
+				{
+					id: "a",
+					label: "A",
+					type: "select",
+					token: "--x",
+					default: "a",
+					choices: [choice],
+				},
+				{
+					id: "b",
+					label: "B",
+					type: "select",
+					token: "--x",
+					default: "a",
+					choices: [choice],
+				},
+			],
+		});
+		expect(validateManifest(dupToken)).toEqual(draft.validateManifest(dupToken));
+		expect(validateManifest(dupToken).some((e) => /token "--x" is duplicated/.test(e))).toBe(true);
 	});
 
 	it("rejects whitespace-padded ids and the reserved data-skin attr", () => {
 		const choice = { value: "a", label: "A" };
-		expect(
-			validateManifest(
-				fixtureManifest({
-					options: [
-						{ id: " headerLayout ", label: "H", type: "select", default: "a", choices: [choice] },
-					],
-				}),
-			).some((e) => /bad id/.test(e)),
-		).toBe(true);
+		const padded = fixtureManifest({
+			options: [
+				{ id: " headerLayout ", label: "H", type: "select", default: "a", choices: [choice] },
+			],
+		});
+		expect(validateManifest(padded)).toEqual(draft.validateManifest(padded));
+		expect(validateManifest(padded).some((e) => /bad id/.test(e))).toBe(true);
 		expect(
 			validateManifest(
 				fixtureManifest({
