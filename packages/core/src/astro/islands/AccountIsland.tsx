@@ -2,6 +2,7 @@ import { type FormEvent, useCallback, useEffect, useState } from "react";
 import type { AccountAddress, AccountMe } from "../account";
 import { COUNTRY_TABLE } from "../countries";
 import { extractErrorMessage } from "../extract-error-message";
+import { nameWithOptions } from "../item-options";
 
 /**
  * The buyer's store account. Signed out: a form that emails a sign-in
@@ -132,6 +133,7 @@ function useList<T>(route: string) {
 
 export interface OrderItemRow {
 	name: string;
+	attributes?: Record<string, string>;
 	quantity: number;
 	total: Money;
 }
@@ -141,7 +143,7 @@ export function OrderItems({ items }: { items: OrderItemRow[] }) {
 		<ul className="acc-list">
 			{items.map((it, i) => (
 				<li key={`${it.name}-${i}`}>
-					{it.name} × {it.quantity} · {formatMoney(it.total)}
+					{nameWithOptions(it)} × {it.quantity} · {formatMoney(it.total)}
 				</li>
 			))}
 		</ul>

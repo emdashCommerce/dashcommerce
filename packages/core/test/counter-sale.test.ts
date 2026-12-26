@@ -183,6 +183,35 @@ describe("counter sale: phone", () => {
 		expect(getCol("orders").size).toBe(1);
 	});
 
+	it("records which variant was sold on the order's item", async () => {
+		const { ctx, getCol, setLive, products } = shop();
+		Object.assign(products.get("prod_mug")?.data ?? {}, { type: "variable" });
+		getCol("product_variants").set("var_blue", {
+			id: "var_blue",
+			productId: "prod_mug",
+			sku: "MUG-BLUE",
+			prices: { KES: { amount: 80_000 } },
+			stockQuantity: null,
+			weightGrams: null,
+			attributes: { Colour: "Blue" },
+			isActive: true,
+			createdAt: "2026-01-01T00:00:00.000Z",
+			updatedAt: "2026-01-01T00:00:00.000Z",
+		});
+		const res = await call(ctx, "admin/counter/sale", EDITOR_USER, {
+			input: {
+				...PHONE_SALE,
+				lines: [{ productId: "prod_mug", variantId: "var_blue", quantity: 1 }],
+			},
+		});
+		expect(res.status).toBe(200);
+		setLive({ status: "succeeded", amount: 80_000, currency: "KES" });
+		await status(ctx, res.body.orderDraftId as string, EDITOR_USER);
+
+		const [item] = [...getCol("order_items").values()];
+		expect(item).toMatchObject({ productSku: "MUG-BLUE", attributes: { Colour: "Blue" } });
+	});
+
 	it("a declined payment releases the stock and says why", async () => {
 		const { ctx, kvStore, getCol, setLive } = shop();
 		const sale = await startPhoneSale(ctx);
