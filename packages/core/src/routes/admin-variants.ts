@@ -64,27 +64,99 @@ export interface AdminProductListItem {
 	sku: string;
 }
 
-async function listAdminProducts(ctx: PluginContext): Promise<Response> {
-	if (!ctx.content) return json({ items: [] });
+interface AdminProductsCursor {
+	query: string;
+	contentCursor?: string;
+	offset: number;
+}
+
+function encodeAdminProductsCursor(cursor: AdminProductsCursor): string {
+	return encodeURIComponent(JSON.stringify(cursor));
+}
+
+function decodeAdminProductsCursor(raw: string | null, query: string): AdminProductsCursor | null {
+	if (!raw) return { query, offset: 0 };
+	if (raw.length > 4096) return null;
 	try {
-		const result = await ctx.content.list("products", { limit: 200 });
-		const items: AdminProductListItem[] = result.items.map((it) => {
-			const data = normalizeProductFields(it.data as Record<string, unknown>);
-			const slug =
-				typeof it.slug === "string"
-					? it.slug
-					: typeof (it.data as { slug?: unknown }).slug === "string"
-						? (it.data as { slug: string }).slug
-						: undefined;
-			return {
-				id: it.id,
-				...(slug ? { slug } : {}),
-				title: data.title,
-				type: data.type,
-				sku: data.sku,
-			};
-		});
-		return json({ items });
+		const parsed = JSON.parse(decodeURIComponent(raw)) as Partial<AdminProductsCursor>;
+		if (
+			parsed.query !== query ||
+			!Number.isSafeInteger(parsed.offset) ||
+			(parsed.offset ?? -1) < 0 ||
+			(parsed.contentCursor !== undefined && typeof parsed.contentCursor !== "string")
+		) {
+			return null;
+		}
+		return {
+			query,
+			contentCursor: parsed.contentCursor,
+			offset: parsed.offset as number,
+		};
+	} catch {
+		return null;
+	}
+}
+
+async function listAdminProducts(ctx: PluginContext, req: Request): Promise<Response> {
+	if (!ctx.content) return json({ items: [], cursor: null, hasMore: false });
+	const url = new URL(req.url);
+	const query = (url.searchParams.get("q") ?? "").trim().toLocaleLowerCase().slice(0, 100);
+	const limitParam = Number.parseInt(url.searchParams.get("limit") ?? "50", 10);
+	const limit = Number.isFinite(limitParam) ? Math.min(Math.max(limitParam, 1), 100) : 50;
+	const pageCursor = decodeAdminProductsCursor(url.searchParams.get("cursor"), query);
+	if (!pageCursor) return json({ error: "invalid_cursor" }, 400);
+	let contentCursor = pageCursor.contentCursor;
+	let offset = pageCursor.offset;
+	let nextCursor: string | null = null;
+	try {
+		const items: AdminProductListItem[] = [];
+		while (items.length < limit) {
+			const result = await ctx.content.list("products", {
+				limit: 100,
+				...(contentCursor ? { cursor: contentCursor } : {}),
+			});
+			for (let index = offset; index < result.items.length; index++) {
+				const it = result.items[index];
+				if (!it) continue;
+				const data = normalizeProductFields(it.data as Record<string, unknown>);
+				if (
+					data.type !== "grouped" &&
+					(!query || `${data.title} ${data.sku}`.toLocaleLowerCase().includes(query))
+				) {
+					const slug =
+						typeof it.slug === "string"
+							? it.slug
+							: typeof (it.data as { slug?: unknown }).slug === "string"
+								? (it.data as { slug: string }).slug
+								: undefined;
+					items.push({
+						id: it.id,
+						...(slug ? { slug } : {}),
+						title: data.title,
+						type: data.type,
+						sku: data.sku,
+					});
+					if (items.length === limit) {
+						const followingIndex = index + 1;
+						nextCursor =
+							followingIndex < result.items.length
+								? encodeAdminProductsCursor({ query, contentCursor, offset: followingIndex })
+								: result.hasMore && result.cursor
+									? encodeAdminProductsCursor({
+											query,
+											contentCursor: result.cursor,
+											offset: 0,
+										})
+									: null;
+						break;
+					}
+				}
+			}
+			if (items.length === limit || !result.hasMore || !result.cursor) break;
+			contentCursor = result.cursor;
+			offset = 0;
+		}
+		return json({ items, cursor: nextCursor, hasMore: nextCursor !== null });
 	} catch (err) {
 		ctx.log.error("admin/products list failed", {
 			error: err instanceof Error ? err.message : String(err),
@@ -127,7 +199,7 @@ export const adminVariantRoutes = {
 	"admin/products": {
 		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) =>
-			listAdminProducts(getCtx(routeCtx, _c)),
+			listAdminProducts(getCtx(routeCtx, _c), routeCtx.request),
 	},
 	"admin/variants": {
 		permission: EDITOR_ROUTE_PERMISSION,
