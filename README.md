@@ -211,7 +211,7 @@ See [CHANGELOG.md](/CHANGELOG.md) for full release notes.
 | [`@dashcommerce/newsletter`](./packages/newsletter) | Optional: footer / form subscriptions. GudLetter by default, plus a generic webhook |
 | [`@dashcommerce/mailer`](./packages/mailer) | Optional: Resend, Postmark, Amazon SES, SMTP, or console for transactional email |
 
-The marketing / docs site source also lives in this monorepo under [`site/`](./site) and serves <https://dashcommerce.dev>.
+The marketing / docs site source also lives in this monorepo under [`site/`](./site) and serves <https://dashcommerce.dev>. Skins, templates, and extensions: [marketplace.dashcommerce.dev](https://marketplace.dashcommerce.dev).
 
 ## Quick start
 

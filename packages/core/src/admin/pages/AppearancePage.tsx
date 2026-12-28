@@ -17,6 +17,7 @@ import type {
 	SkinColorToken,
 } from "../../astro/skin-colors";
 import type { SkinOptionDef, StorefrontSkinOptions } from "../../astro/skin-options";
+import { GetMoreSkinsCallout } from "../MarketplaceLink";
 import { Alert, Button, Card, Loading, Toggle, confirm, toast, usePluginAPI } from "../kit";
 import { responseErrorMessage } from "../response-error";
 import { T, TONES } from "../theme";
@@ -447,6 +448,7 @@ export function AppearancePage() {
 								</Card>
 							))}
 						</div>
+						<GetMoreSkinsCallout />
 					</>
 				)}
 
