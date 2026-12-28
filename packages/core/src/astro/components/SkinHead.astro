@@ -5,22 +5,27 @@
 // wins ties:
 //
 //   const skin = await getActiveSkin(Astro);
-//   <html data-skin={skin?.id} style={skin ? `color-scheme: ${skin.colorScheme}` : undefined}>
+//   <html data-skin={skin?.id} {...skinOptionHtmlAttrs(skin)} style={skin ? `color-scheme: ${skin.colorScheme}` : undefined}>
 //   <head> … <SkinHead skin={skin} /> </head>
 //
 // The skin's CSS is always a separate stylesheet served by the plugin as
 // text/css with nosniff; it is never inlined into a <style> element.
 // Merchant colour overrides (a scheme or brand colours) are a tiny scoped
 // block after that link so they win; values are hex/rgb/hsl only.
+// Option tokens are a second scoped <style> (sanitised values only).
+// A tiny inline script sets any missing html data-* option attributes, so
+// templates that only render <SkinHead> still get them.
 // Renders nothing when no skin is active.
 
 import type { ActiveSkin } from "../skins";
+import { skinOptionHtmlAttrs } from "../skin-options";
 
 interface Props {
   skin: ActiveSkin | null | undefined;
 }
 
 const { skin } = Astro.props;
+const optionAttrs = skinOptionHtmlAttrs(skin);
 ---
 {skin && (
   <>
@@ -36,6 +41,20 @@ const { skin } = Astro.props;
     <link rel="stylesheet" href={skin.cssHref} data-dc-skin={skin.id} />
     {skin.colorsHref && (
       <link rel="stylesheet" href={skin.colorsHref} data-dc-skin-colors={skin.id} />
+    )}
+    {skin.optionCss && <style is:inline set:html={skin.optionCss} data-dc-skin-options={skin.id}></style>}
+    {Object.keys(optionAttrs).length > 0 && (
+      <script is:inline define:vars={{ dcSkinOptionAttrs: optionAttrs }}>
+        (function () {
+          var el = document.documentElement;
+          var a = dcSkinOptionAttrs;
+          for (var k in a) {
+            if (Object.prototype.hasOwnProperty.call(a, k) && !el.hasAttribute(k)) {
+              el.setAttribute(k, String(a[k]));
+            }
+          }
+        })();
+      </script>
     )}
   </>
 )}

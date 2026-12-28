@@ -331,6 +331,41 @@ describe("manifest path and schema", () => {
 		expect(checkSkin(dir, core).errors).toEqual([]);
 	});
 
+	it("accepts optional options and rejects an injected choice value", () => {
+		const ok = writeSkin({
+			manifest: {
+				options: [
+					{
+						id: "headerLayout",
+						label: "Header layout",
+						type: "select",
+						attr: "data-header-layout",
+						default: "split",
+						choices: [
+							{ value: "split", label: "Split" },
+							{ value: "stacked", label: "Stacked" },
+						],
+					},
+				],
+			},
+		});
+		expect(checkSkin(ok, core).errors).toEqual([]);
+		const bad = writeSkin({
+			manifest: {
+				options: [
+					{
+						id: "headerLayout",
+						label: "Header layout",
+						type: "select",
+						default: "a",
+						choices: [{ value: "a</style>", label: "A" }],
+					},
+				],
+			},
+		});
+		expect(checkSkin(bad, core).errors.some((e) => /bad value/.test(e))).toBe(true);
+	});
+
 	it("rejects a bad tokenContract", () => {
 		const dir = writeSkin({
 			manifest: { tokenContract: 2 },

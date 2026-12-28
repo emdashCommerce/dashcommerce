@@ -16,12 +16,14 @@ import type {
 	SkinColorSelection,
 	SkinColorToken,
 } from "../../astro/skin-colors";
+import type { SkinOptionDef, StorefrontSkinOptions } from "../../astro/skin-options";
 import { GetMoreSkinsCallout } from "../MarketplaceLink";
 import { Alert, Button, Card, Loading, Toggle, confirm, toast, usePluginAPI } from "../kit";
 import { responseErrorMessage } from "../response-error";
 import { T, TONES } from "../theme";
 import { TabBar, TabPanel } from "../ui/Tabs";
 import { SkinColorsEditor } from "./SkinColorsEditor";
+import { SkinOptionsEditor } from "./SkinOptionsEditor";
 
 interface SkinManifestView {
 	id: string;
@@ -33,6 +35,7 @@ interface SkinManifestView {
 	author?: string;
 	colors?: SkinColorToken[];
 	schemes?: SkinColorSchemeDef[];
+	options?: SkinOptionDef[];
 }
 
 interface SkinRow {
@@ -50,6 +53,7 @@ interface SkinsResponse {
 	skins: SkinRow[];
 	activeSkin: string;
 	colors: SkinColorSelection | null;
+	options?: StorefrontSkinOptions;
 	allowSkinPreview: boolean;
 	canManage: boolean;
 }
@@ -459,7 +463,7 @@ export function AppearancePage() {
 						<p style={{ margin: "0 0 16px", color: T.textMuted }}>
 							{customized.active
 								? "Changes here apply to the store when you save."
-								: "Try colours for this skin. The store keeps its current look until you activate it."}{" "}
+								: "Try colours and options for this skin. The store keeps its current look until you activate it."}{" "}
 							<button
 								type="button"
 								onClick={() => setTab("skins")}
@@ -476,6 +480,18 @@ export function AppearancePage() {
 								Change skin
 							</button>
 						</p>
+						{(customized.manifest.options?.length ?? 0) > 0 && (
+							<div style={{ marginBottom: 24 }}>
+								<SkinOptionsEditor
+									key={customized.id}
+									skin={customized}
+									saved={data.options?.[customized.id] ?? null}
+									canManage={canManage}
+									disabled={busy !== null}
+									onSaved={reload}
+								/>
+							</div>
+						)}
 						<SkinColorsEditor
 							skin={customized}
 							saved={data.colors ?? null}
