@@ -115,7 +115,8 @@ export function makeRouteContext(
 						if (opts?.orderBy) assertIndexed(prop, opts.orderBy, "order by");
 						const matches = (value: unknown, wanted: unknown) => {
 							const from = (wanted as { gte?: string } | null)?.gte;
-							return from === undefined ? value === wanted : String(value) >= from;
+							if (from === undefined) return value === wanted;
+							return value !== undefined && value !== null && String(value) >= from;
 						};
 						const items = where
 							? all.filter((item) =>
