@@ -2672,7 +2672,7 @@ async function reportTopProducts(ctx: PluginContext, req: Request): Promise<Resp
 
 async function reportTopCustomers(ctx: PluginContext, req: Request): Promise<Response> {
 	const url = new URL(req.url);
-	const limit = Math.min(50, Number.parseInt(url.searchParams.get("limit") ?? "10", 10));
+	const limit = Math.max(0, Math.min(50, Number.parseInt(url.searchParams.get("limit") ?? "10", 10)));
 	const spent = (customer: Customer) =>
 		Object.values(customer.totalSpent ?? {}).reduce((sum, value) => sum + value, 0);
 	let items: Customer[] = [];

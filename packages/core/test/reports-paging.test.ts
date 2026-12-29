@@ -64,6 +64,10 @@ describe("reports in a store with more than one page of orders", () => {
 		expect(items.map(({ id }) => id)).toEqual([`cus_${COUNT - 1}`]);
 	});
 
+	it("lists no customers for a negative limit", async () => {
+		expect(await report("admin/reports/top-customers", "?limit=-5")).toEqual({ items: [] });
+	});
+
 	it("counts every active subscription", async () => {
 		expect(await report("admin/reports/mrr")).toEqual({ mrr: { USD: COUNT * 100 } });
 	});
