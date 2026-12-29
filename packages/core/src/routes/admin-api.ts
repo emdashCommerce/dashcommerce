@@ -2578,19 +2578,20 @@ function parseToMs(value: string | null): number {
 		: Date.parse(value);
 }
 
-/** Every row a query matches: storage returns at most 100 of them at a time, whatever `limit` asks for. */
-async function everyRow<T>(
+/**
+ * Every row a query matches: storage returns at most 100 of them at a time, whatever `limit` asks
+ * for. Only one page is held at a time, so add rows up as they come instead of collecting them.
+ */
+async function* everyRow<T>(
 	store: StorageCollection<T>,
 	query: Parameters<StorageCollection<T>["query"]>[0] = {},
-): Promise<{ id: string; data: T }[]> {
-	const rows: { id: string; data: T }[] = [];
+): AsyncGenerator<{ id: string; data: T }> {
 	let cursor: string | undefined;
 	do {
 		const page = await store.query({ ...query, limit: 100, cursor });
-		rows.push(...page.items);
+		yield* page.items;
 		cursor = page.hasMore ? (page.cursor ?? undefined) : undefined;
 	} while (cursor);
-	return rows;
 }
 
 async function reportRevenue(ctx: PluginContext, req: Request): Promise<Response> {
@@ -2599,9 +2600,9 @@ async function reportRevenue(ctx: PluginContext, req: Request): Promise<Response
 	const toMs = parseToMs(url.searchParams.get("to"));
 	const groupBy = url.searchParams.get("groupBy") ?? "day";
 
-	const rows = await everyRow(storeOf<Order>(ctx, "orders"), { where: { paymentStatus: "paid" } });
+	const rows = everyRow(storeOf<Order>(ctx, "orders"), { where: { paymentStatus: "paid" } });
 	const byBucket = new Map<string, Map<string, number>>();
-	for (const { data: o } of rows) {
+	for await (const { data: o } of rows) {
 		const ts = Date.parse(o.createdAt);
 		if (ts < fromMs || ts > toMs) continue;
 		const bucket = bucketFor(o.createdAt, groupBy);
@@ -2641,7 +2642,7 @@ async function reportTopProducts(ctx: PluginContext, req: Request): Promise<Resp
 	// Filter orders by date first so we only sum line items from orders in
 	// the requested range.
 	const inRangeOrderIds = new Set<string>();
-	for (const row of await everyRow(storeOf<Order>(ctx, "orders"))) {
+	for await (const row of everyRow(storeOf<Order>(ctx, "orders"))) {
 		const o = row.data;
 		const ts = Date.parse(o.createdAt);
 		if (ts >= fromMs && ts <= toMs) inRangeOrderIds.add(row.id);
@@ -2651,7 +2652,7 @@ async function reportTopProducts(ctx: PluginContext, req: Request): Promise<Resp
 		string,
 		{ productId: string; name: string; units: number; revenue: number; currency: string }
 	>();
-	for (const { data: it } of await everyRow(storeOf<OrderItem>(ctx, "order_items"))) {
+	for await (const { data: it } of everyRow(storeOf<OrderItem>(ctx, "order_items"))) {
 		if (!inRangeOrderIds.has(it.orderId)) continue;
 		const key = it.productId;
 		const prev = counts.get(key) ?? {
@@ -2672,23 +2673,24 @@ async function reportTopProducts(ctx: PluginContext, req: Request): Promise<Resp
 async function reportTopCustomers(ctx: PluginContext, req: Request): Promise<Response> {
 	const url = new URL(req.url);
 	const limit = Math.min(50, Number.parseInt(url.searchParams.get("limit") ?? "10", 10));
-	const items = (await everyRow(storeOf<Customer>(ctx, "customers")))
-		.map((r) => ({ ...r.data, id: r.id }))
-		.sort((a, b) => {
-			const totalA = Object.values(a.totalSpent ?? {}).reduce((s, v) => s + v, 0);
-			const totalB = Object.values(b.totalSpent ?? {}).reduce((s, v) => s + v, 0);
-			return totalB - totalA;
-		})
-		.slice(0, limit);
+	const spent = (customer: Customer) =>
+		Object.values(customer.totalSpent ?? {}).reduce((sum, value) => sum + value, 0);
+	let items: Customer[] = [];
+	for await (const row of everyRow(storeOf<Customer>(ctx, "customers"))) {
+		items.push({ ...row.data, id: row.id });
+		if (items.length < limit + 100) continue;
+		items = items.sort((a, b) => spent(b) - spent(a)).slice(0, limit);
+	}
+	items = items.sort((a, b) => spent(b) - spent(a)).slice(0, limit);
 	return json({ items });
 }
 
 async function reportMrr(ctx: PluginContext): Promise<Response> {
-	const rows = await everyRow(storeOf<Subscription>(ctx, "subscriptions"), {
+	const rows = everyRow(storeOf<Subscription>(ctx, "subscriptions"), {
 		where: { status: "active" },
 	});
 	const mrr: Record<string, number> = {};
-	for (const { data: sub } of rows) {
+	for await (const { data: sub } of rows) {
 		const months =
 			sub.interval === "month"
 				? sub.intervalCount
