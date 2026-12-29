@@ -136,28 +136,19 @@ export async function listIntegrationEvents(
 	const store = eventsStore(ctx);
 	if (!store) return { items: [], hasMore: false };
 	const limit = Math.min(100, Math.max(1, options.limit ?? 50));
-	const where: Record<string, string> = {};
+	const where: Record<string, string | { gte: string }> = {};
+	if (options.since) where.createdAt = { gte: options.since };
 	if (options.type) where.type = options.type;
 	if (options.orderId) where.orderId = options.orderId;
 	const result = await store.query({
 		...(Object.keys(where).length > 0 ? { where } : {}),
-		limit: 200,
+		orderBy: { createdAt: "asc" },
+		limit,
 		...(options.cursor ? { cursor: options.cursor } : {}),
 	});
-	let items = result.items.map((row) => ({ ...(row.data as IntegrationEvent), id: row.id }));
-	const since = options.since;
-	if (since) {
-		items = items.filter((e) => e.createdAt >= since);
-	}
-	items.sort((a, b) => {
-		const byTime = a.createdAt.localeCompare(b.createdAt);
-		if (byTime !== 0) return byTime;
-		return a.id.localeCompare(b.id);
-	});
-	const sliced = items.slice(0, limit);
 	return {
-		items: sliced,
+		items: result.items.map((row) => ({ ...(row.data as IntegrationEvent), id: row.id })),
 		cursor: result.cursor,
-		hasMore: items.length > limit || Boolean(result.hasMore),
+		hasMore: Boolean(result.hasMore),
 	};
 }
