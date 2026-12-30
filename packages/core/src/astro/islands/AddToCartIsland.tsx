@@ -64,10 +64,13 @@ function formatMoney(amountMinor: number, currency: string, locale: string): str
 	}
 }
 
+/** One array for every render: the effect that follows `variants` would otherwise run on each. */
+const NO_VARIANTS: VariantOption[] = [];
+
 export default function AddToCartIsland({
 	productId,
 	variantId,
-	variants: variantsProp = [],
+	variants: variantsProp = NO_VARIANTS,
 	attributeKeys: attributeKeysProp = [],
 	label,
 	disabled = false,
