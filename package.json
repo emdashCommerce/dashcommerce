@@ -16,6 +16,7 @@
     "lint": "biome lint .",
     "postinstall": "bun run --cwd packages/core build && bun run --cwd packages/newsletter build && bun run --cwd packages/mailer build",
     "changeset": "changeset",
+    "update-contributors": "bun scripts/update-contributors.ts",
     "pack:check": "bun scripts/check-packed-imports.ts",
     "release": "bun run --filter '*' build && changeset publish"
   },
