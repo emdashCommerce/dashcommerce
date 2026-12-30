@@ -54,7 +54,7 @@ body:
     attributes:
       label: Payment provider impact
       options:
-        - None
+        - No payment provider involved
         - Stripe
         - Paystack
         - Flutterwave

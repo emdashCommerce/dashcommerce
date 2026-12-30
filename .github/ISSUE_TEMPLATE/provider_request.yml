@@ -69,7 +69,7 @@ body:
       options:
         - Full and partial
         - Full only
-        - None
+        - No refunds
         - Not sure
     validations:
       required: true
