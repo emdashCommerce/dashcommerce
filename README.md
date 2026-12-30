@@ -23,13 +23,13 @@ Scaffolds a complete storefront with EmDash + DashCommerce, demo products, and S
 
 ## Current Release
 
-**v0.3.6** on npm, peer **EmDash `>=0.37.0 <0.38.0 || >=1.1.0 <1.9.0`**. 0.37.x installs stay valid; EmDash 1.1 to 1.8 installs pass peer checks. Skip `emdash@1.0.0` (wrong codebase on npm) and untested 0.38 to 0.42 until peers widen.
+Latest [`@dashcommerce/core`](https://www.npmjs.com/package/@dashcommerce/core) on npm (badge at the top of this README). Peer **EmDash `>=0.37.0 <0.38.0 || >=1.1.0 <1.9.0`** from `packages/core/package.json`. 0.37.x installs stay valid; EmDash 1.1 to 1.8 installs pass peer checks. Skip `emdash@1.0.0` (wrong codebase on npm) and untested 0.38 to 0.42 until peers widen.
 
 | Package | Version | EmDash Compatibility |
 |---|---|---|
-| [`@dashcommerce/core`](https://www.npmjs.com/package/@dashcommerce/core) | 0.3.6 | EmDash 0.37.x or 1.1-1.7 |
+| [`@dashcommerce/core`](https://www.npmjs.com/package/@dashcommerce/core) | [![npm](https://img.shields.io/npm/v/@dashcommerce/core)](https://www.npmjs.com/package/@dashcommerce/core) | EmDash 0.37.x or 1.1-1.8 |
 | [DashCommerce Lite](https://plugins.emdashcms.com/plugins/@dashcommerce.bsky.social/dashcommerce-lite) (`dashcommerce-lite`, EmDash plugin registry) | 0.2.0 | EmDash 1.3+ |
-| `@dashcommerce/create` | track latest | Scaffolds from `emdashCommerce/starter` |
+| `@dashcommerce/create` | [![npm](https://img.shields.io/npm/v/@dashcommerce/create)](https://www.npmjs.com/package/@dashcommerce/create) | Scaffolds from `emdashCommerce/starter` |
 
 Stay on **0.1.x** if you need EmDash 0.28.x — that line remains on npm and is not bricked by 0.2.x.
 
@@ -48,7 +48,7 @@ EmDash's default plugin discovery is the [Atmosphere registry](https://docs.emda
 
 ### Is this the same as Urumi’s `dash-commerce`?
 
-No. **DashCommerce (`@dashcommerce/core`)** is a Stripe-native commerce plugin: products, cart, checkout, subscriptions, Connect marketplace, and a 12-page admin inside EmDash.
+No. **DashCommerce (`@dashcommerce/core`)** is a Stripe-native commerce plugin: products, cart, checkout, subscriptions, Connect marketplace, and a React admin inside EmDash.
 
 **Urumi’s `dash-commerce`** focuses on **WooCommerce REST v3 + Store API compatibility** so existing Woo clients can talk to EmDash.
 
@@ -73,7 +73,7 @@ Every feature category WooCommerce ships, in one plugin:
 
 **Advanced**: Subscriptions with trials & dunning, multi-vendor marketplace (Stripe Connect), abandoned cart recovery, transactional email
 
-**Admin**: React-based dashboard with 12 pages, revenue reports, top products/customers, MRR tracking
+**Admin**: React dashboard with revenue reports, top products/customers, and MRR tracking
 
 See [**What's in the box**](#whats-in-the-box) below for the complete feature breakdown.
 
@@ -189,7 +189,7 @@ See [CHANGELOG.md](/CHANGELOG.md) for full release notes.
 | **Cart & Checkout** | Hosted Stripe Checkout (default) + embedded Payment Element fallback; Apple/Google Pay; guest + logged-in |
 | **Orders** | Admin dashboard with refund / partial-refund UI, order timeline, draft-to-paid pipeline |
 | **Customers** | Address book, order history, self-service portal (email-link, no password needed for first access) |
-| **Coupons** | Fixed/percent × cart/product, free-shipping, exclusions, usage limits, per-customer caps |
+| **Coupons** | Fixed/percent × cart/product, free-shipping, product/category exclusions, usage limits |
 | **Shipping** | Multi-zone, flat-rate / free / local-pickup / weight-based; per-product shipping classes |
 | **Tax** | Flat-rate, rate-table (by country/region), or Stripe Tax (automatic); tax on shipping toggle |
 | **Inventory** | Soft-locks during checkout prevent overselling; low-stock alerts; backorder policy per product |
@@ -200,7 +200,7 @@ See [CHANGELOG.md](/CHANGELOG.md) for full release notes.
 | **Abandoned cart** | Cron-driven reminder emails with signed restore links |
 | **Transactional email** | Receipt, refund, subscription renewal, dunning, abandoned cart, review request, vendor invite/activation/payout — HTML + plain text |
 | **Reports** | Revenue / top products / top customers / MRR inside the admin dashboard |
-| **Admin UI** | 12 React pages + 5 dashboard widgets + 2 field widgets + 3 Portable Text blocks |
+| **Admin UI** | React pages, dashboard widgets, field widgets, and Portable Text blocks |
 
 ## Packages
 
@@ -301,7 +301,7 @@ astro.config.mjs
                           ├─ routes/checkout.ts   (public)
                           ├─ routes/webhook.ts    (public; Stripe-signed)
                           ├─ routes/admin-api.ts  (admin-gated)
-                          └─ …12 more
+                          └─ further route modules
 ```
 
 Hard rules the sandbox entry and everything it imports obey:
@@ -318,7 +318,7 @@ Hard rules the sandbox entry and everything it imports obey:
 bun install
 bun run typecheck
 bun run build
-bun test          # 66 tests across money / cart / coupons / webhook / tokens / split
+bun test
 ```
 
 Per-package loop:
@@ -337,6 +337,64 @@ stripe listen --forward-to localhost:4321/_emdash/api/plugins/dashcommerce/check
 ## Contributing
 
 Pre-release, so the surface is still shifting. Small PRs welcome; large new features please open an issue first so we can align with the roadmap in `CHANGELOG.md`. See [`CONTRIBUTING.md`](./CONTRIBUTING.md) for setup, tests and provider conventions, and the issue templates for bugs, features and new providers. Report vulnerabilities privately per [`SECURITY.md`](./SECURITY.md).
+
+## Contributors
+
+<!-- contributors:start -->
+<table>
+  <tr>
+    <td align="center" valign="top" width="14%">
+      <a href="https://github.com/cavewebs">
+        <img src="https://avatars.githubusercontent.com/u/5629973?v=4&amp;s=80" width="80" height="80" alt="Timchosen Uzua" style="border-radius:50%" />
+        <br />
+        Timchosen Uzua
+      </a>
+    </td>
+    <td align="center" valign="top" width="14%">
+      <a href="https://github.com/alexasomba">
+        <img src="https://avatars.githubusercontent.com/u/3323537?v=4&amp;s=80" width="80" height="80" alt="Alexander Asomba" style="border-radius:50%" />
+        <br />
+        Alexander Asomba
+      </a>
+    </td>
+    <td align="center" valign="top" width="14%">
+      <a href="https://github.com/moset15">
+        <img src="https://avatars.githubusercontent.com/u/76890344?v=4&amp;s=80" width="80" height="80" alt="Moseti Nyaenya" style="border-radius:50%" />
+        <br />
+        Moseti Nyaenya
+      </a>
+    </td>
+    <td align="center" valign="top" width="14%">
+      <a href="https://github.com/half2me">
+        <img src="https://avatars.githubusercontent.com/u/6759894?v=4&amp;s=80" width="80" height="80" alt="Benjamin Tamasi" style="border-radius:50%" />
+        <br />
+        Benjamin Tamasi
+      </a>
+    </td>
+    <td align="center" valign="top" width="14%">
+      <a href="https://github.com/LiusDev">
+        <img src="https://avatars.githubusercontent.com/u/100958868?v=4&amp;s=80" width="80" height="80" alt="Dao Xuan Quy" style="border-radius:50%" />
+        <br />
+        Dao Xuan Quy
+      </a>
+    </td>
+    <td align="center" valign="top" width="14%">
+      <a href="https://github.com/robertmonroe">
+        <img src="https://avatars.githubusercontent.com/u/29613363?v=4&amp;s=80" width="80" height="80" alt="robertmonroe" style="border-radius:50%" />
+        <br />
+        robertmonroe
+      </a>
+    </td>
+    <td align="center" valign="top" width="14%">
+      <a href="https://github.com/jezweb">
+        <img src="https://avatars.githubusercontent.com/u/13249054?v=4&amp;s=80" width="80" height="80" alt="Jeremy Dawes" style="border-radius:50%" />
+        <br />
+        Jeremy Dawes
+      </a>
+    </td>
+  </tr>
+</table>
+<!-- contributors:end -->
 
 ## License
 

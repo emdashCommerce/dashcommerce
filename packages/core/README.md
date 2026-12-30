@@ -2,7 +2,9 @@
 
 The e-commerce plugin for [EmDash CMS](https://github.com/emdash-cms/emdash).
 
-**Current npm version: 0.3.4.** See the monorepo README for the full feature list and quick start, or [dashcommerce.dev/docs](https://dashcommerce.dev/docs) for guides. Live demo: [demo.dashcommerce.dev](https://demo.dashcommerce.dev).
+[![npm](https://img.shields.io/npm/v/@dashcommerce/core?label=%40dashcommerce%2Fcore)](https://www.npmjs.com/package/@dashcommerce/core)
+
+See the monorepo README for the full feature list and quick start, or [dashcommerce.dev/docs](https://dashcommerce.dev/docs) for guides. Live demo: [demo.dashcommerce.dev](https://demo.dashcommerce.dev).
 
 ## Package exports
 
@@ -454,6 +456,7 @@ React pages served at `/_emdash/admin/plugins/dashcommerce/*`:
 - Menus (storefront nav editor, nested up to 4 levels)
 - Reports (revenue + top products + top customers + MRR)
 - Appearance (storefront skins: activate, preview, upload, delete)
+- Storefront text (merchant-editable copy for shopper-facing chrome)
 - Settings (all `settings:*` keys with per-key validation)
 - Dashboard widgets: Revenue, Low Stock, Recent Orders, Pending Reviews, Failed Renewals
 
