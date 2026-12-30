@@ -3,6 +3,7 @@
 [![npm](https://img.shields.io/npm/v/@dashcommerce/core?label=%40dashcommerce%2Fcore)](https://www.npmjs.com/package/@dashcommerce/core)
 [![npm downloads](https://img.shields.io/npm/dw/@dashcommerce/core)](https://www.npmjs.com/package/@dashcommerce/core)
 [![GitHub stars](https://img.shields.io/github/stars/emdashCommerce/dashcommerce?style=social)](https://github.com/emdashCommerce/dashcommerce)
+[![GitHub contributors](https://img.shields.io/github/contributors/emdashCommerce/dashcommerce)](https://github.com/emdashCommerce/dashcommerce/graphs/contributors)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
 **WooCommerce-class commerce for [EmDash CMS](https://github.com/emdash-cms/emdash)** — the Astro-native, Cloudflare-powered WordPress successor.
