@@ -1,5 +1,12 @@
 # @dashcommerce/starter
 
+## 0.4.7
+
+### Patch Changes
+
+- Updated dependencies [[`40928b0`](https://github.com/emdashCommerce/dashcommerce/commit/40928b0c5b89c67bb781d6680132e1556ba80092), [`df865fc`](https://github.com/emdashCommerce/dashcommerce/commit/df865fcddd12410aba138b6c407fe6d873d01935), [`ea2c031`](https://github.com/emdashCommerce/dashcommerce/commit/ea2c0313ea3daaf01a1467a9545f612c0054415f)]:
+  - @dashcommerce/core@0.13.1
+
 ## 0.4.6
 
 ### Patch Changes

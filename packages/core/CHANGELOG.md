@@ -1,5 +1,15 @@
 # Changelog — @dashcommerce/core
 
+## 0.13.1
+
+### Patch Changes
+
+- [#275](https://github.com/emdashCommerce/dashcommerce/pull/275) [`40928b0`](https://github.com/emdashCommerce/dashcommerce/commit/40928b0c5b89c67bb781d6680132e1556ba80092) Thanks [@half2me](https://github.com/half2me)! - Fix the add-to-cart button re-rendering forever on a product page that passes no `variants`. The default was a new empty array on each render, so the effect that copies the prop into state ran, set state and rendered again.
+
+- [#276](https://github.com/emdashCommerce/dashcommerce/pull/276) [`df865fc`](https://github.com/emdashCommerce/dashcommerce/commit/df865fcddd12410aba138b6c407fe6d873d01935) Thanks [@half2me](https://github.com/half2me)! - `extension/orders` and `extension/events` return every row when followed page by page. Both asked storage for 200 rows, of which EmDash returns at most 100, returned the first `limit` of them, and gave the cursor for the next page, so with the default limit of 50 the other rows were never returned; `since` was only applied after the page was read. The time, the order and the limit are now part of the storage query. Pages come oldest change first across the whole list, not only within one page. Discard any cursor saved from an earlier version: the order has changed, so it would resume in the wrong place. Start again from `since` instead.
+
+- [#277](https://github.com/emdashCommerce/dashcommerce/pull/277) [`ea2c031`](https://github.com/emdashCommerce/dashcommerce/commit/ea2c0313ea3daaf01a1467a9545f612c0054415f) Thanks [@half2me](https://github.com/half2me)! - The revenue, top products, top customers and MRR reports count every order, line, customer and active subscription. They asked storage for 1,000 rows, but EmDash returns at most 100 a query, so a store past that saw figures for only part of its orders, without a warning. They now read page by page, as the dashboard revenue widget does.
+
 ## 0.13.0
 
 ### Minor Changes
