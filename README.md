@@ -396,8 +396,6 @@ Pre-release, so the surface is still shifting. Small PRs welcome; large new feat
 </table>
 <!-- contributors:end -->
 
-Avatars and names come from GitHub. Refresh the grid after merges with `bun scripts/update-contributors.ts`.
-
 ## License
 
 MIT
