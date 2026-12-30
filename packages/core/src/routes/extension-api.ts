@@ -137,17 +137,15 @@ export const extensionApiRoutes = {
 				Math.max(1, Number.parseInt(url.searchParams.get("limit") ?? "50", 10) || 50),
 			);
 			const result = await ordersStore(ctx).query({
-				limit: 200,
+				...(since ? { where: { updatedAt: { gte: since } } } : {}),
+				orderBy: { updatedAt: "asc" },
+				limit,
 				...(cursor ? { cursor } : {}),
 			});
-			let items = result.items.map((r) => ({ ...(r.data as Order), id: r.id }));
-			if (since) items = items.filter((o) => o.updatedAt >= since);
-			items.sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));
-			const sliced = items.slice(0, limit);
 			return json({
-				items: sliced,
+				items: result.items.map((r) => ({ ...(r.data as Order), id: r.id })),
 				cursor: result.cursor,
-				hasMore: items.length > limit || Boolean(result.hasMore),
+				hasMore: Boolean(result.hasMore),
 			});
 		},
 	},

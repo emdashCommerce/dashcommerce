@@ -113,8 +113,15 @@ export function makeRouteContext(
 						const where = opts?.where;
 						if (where) assertIndexed(prop, where);
 						if (opts?.orderBy) assertIndexed(prop, opts.orderBy, "order by");
+						const matches = (value: unknown, wanted: unknown) => {
+							const from = (wanted as { gte?: string } | null)?.gte;
+							if (from === undefined) return value === wanted;
+							return value !== undefined && value !== null && String(value) >= from;
+						};
 						const items = where
-							? all.filter((item) => Object.entries(where).every(([k, v]) => item.data[k] === v))
+							? all.filter((item) =>
+									Object.entries(where).every(([k, v]) => matches(item.data[k], v)),
+								)
 							: all;
 						return { items, hasMore: false };
 					},
