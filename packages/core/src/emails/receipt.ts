@@ -18,6 +18,7 @@ import {
 	type StorefrontTextMap,
 } from "../astro/storefront-text";
 import { taxRows } from "../astro/tax-rows";
+import { isDueOnDelivery } from "../orders/pay-on-delivery";
 import type { Order, OrderItem } from "../types";
 import { formatMoney, greetAddress } from "./format";
 import { escapeHtml, renderHtml } from "./layout";
@@ -72,11 +73,14 @@ export function composeOrderReceipt(input: ComposeReceiptInput): ComposedEmail {
 
 	const subject = t("email.receipt.subject", text, vars);
 	const pickup = pickupRows(order, text);
+	const due = isDueOnDelivery(order);
 
 	const textLines = [
 		greetAddress(order.billingAddress, text),
 		"",
-		t(pickup ? "email.receipt.thanksPickupText" : "email.receipt.thanksText", text),
+		due
+			? t("email.receipt.thanksPayOnDelivery", text, vars)
+			: t(pickup ? "email.receipt.thanksPickupText" : "email.receipt.thanksText", text),
 		"",
 		`Order: ${order.orderNumber}`,
 		...items.map((it) => `  ${it.quantity} × ${nameWithOptions(it)} — ${formatMoney(it.total)}`),
@@ -171,7 +175,7 @@ export function composeOrderReceipt(input: ComposeReceiptInput): ComposedEmail {
 	const body = `
 	<h1>${escapeHtml(t("email.receipt.heading", text, vars))}</h1>
 	<p>${escapeHtml(greetAddress(order.billingAddress, text))}</p>
-	<p>${interpolate(escapeHtml(t(pickup ? "email.receipt.thanksPickupHtml" : "email.receipt.thanksHtml", text)), { total: `<strong>${escapeHtml(formatMoney(order.total))}</strong>` })}</p>
+	<p>${interpolate(escapeHtml(t(due ? "email.receipt.thanksPayOnDelivery" : pickup ? "email.receipt.thanksPickupHtml" : "email.receipt.thanksHtml", text)), { total: `<strong>${escapeHtml(formatMoney(order.total))}</strong>` })}</p>
 
 	<h2>${escapeHtml(t("email.receipt.items", text))}</h2>
 	<table class="lines" role="presentation">${itemsRows}</table>

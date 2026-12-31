@@ -6,9 +6,10 @@ import { randomId } from "../util/ids";
 import { updateKv } from "../util/versioned-kv";
 import { clientAddress } from "../vendors/applications";
 import { createOrderFromPaymentIntent } from "./create";
+import { PAY_ON_DELIVERY } from "./pay-on-delivery";
 
-// Each free order sends an email, so free orders are limited per network,
-// per recipient and per store.
+// Each order placed without paying sends an email, so these are limited per
+// network, per recipient and per store.
 export const FREE_ORDERS_PER_HOUR = 10;
 export const FREE_ORDERS_PER_EMAIL_PER_HOUR = 3;
 export const FREE_ORDERS_PER_DAY = 1000;
@@ -26,17 +27,24 @@ function refuse(status: number, error: string, code: string, extra: Record<strin
  * that covers everything). No payment provider is involved: the order is
  * created as paid, which grants its downloads and sends the receipt, and the
  * shopper goes straight to the thank-you page.
+ *
+ * With `payOnDelivery` the same goes for a cart that does cost something: the
+ * order is created unpaid, for the shopper to pay whoever hands it over. The
+ * caller checks that the chosen shipping method allows it.
  */
 export async function placeFreeOrder(
 	ctx: PluginContext,
 	cart: CartState,
 	request: Request,
 	siteUrl: string,
+	payOnDelivery = false,
 ): Promise<Response> {
 	if (cart.items.some((line) => line.subscriptionConfig)) {
 		return refuse(
 			409,
-			"A subscription needs a payment method, even when the first payment is free.",
+			payOnDelivery
+				? "A subscription can't be paid on delivery."
+				: "A subscription needs a payment method, even when the first payment is free.",
 			"free_subscription",
 		);
 	}
@@ -52,7 +60,7 @@ export async function placeFreeOrder(
 	if (missing.length > 0) {
 		return refuse(
 			409,
-			`A free order still needs the customer's ${missing.join(" and ")}. Send them with cart/contact.`,
+			`${payOnDelivery ? "An order to pay on delivery" : "A free order still"} needs the customer's ${missing.join(" and ")}. Send them with cart/contact.`,
 			"customer_details_required",
 			{ missing },
 		);
@@ -90,11 +98,13 @@ export async function placeFreeOrder(
 		if (!allowed) {
 			return refuse(
 				429,
-				"Too many free orders right now. Please try again in an hour.",
+				payOnDelivery
+					? "Too many orders to pay on delivery right now. Please pay online, or try again in an hour."
+					: "Too many free orders right now. Please try again in an hour.",
 				"free_order_limit",
 			);
 		}
-		const placed = await createFreeOrder(ctx, cart, email, shippingAddress, siteUrl);
+		const placed = await createFreeOrder(ctx, cart, email, shippingAddress, siteUrl, payOnDelivery);
 		placedOrder = true;
 		return placed;
 	} finally {
@@ -109,18 +119,22 @@ async function createFreeOrder(
 	email: string,
 	shippingAddress: CartState["shippingAddress"],
 	siteUrl: string,
+	payOnDelivery: boolean,
 ): Promise<Response> {
 	const orderDraftId = randomId();
+	const providerId = payOnDelivery ? PAY_ON_DELIVERY : "free";
+	// Nothing for a free cart. To be paid on delivery, what is due.
+	const amount = payOnDelivery ? cart.total.amount : 0;
 	const { order } = await createOrderFromPaymentIntent(ctx, {
 		paymentIntent: {
-			id: `free_${orderDraftId}`,
-			amount: 0,
-			amount_received: 0,
+			id: `${providerId}_${orderDraftId}`,
+			amount,
+			amount_received: amount,
 			currency: cart.currency.toLowerCase(),
 			status: "succeeded",
 			receipt_email: email,
-			metadata: { providerId: "free", checkoutReference: orderDraftId },
-			payment_method_types: ["free"],
+			metadata: { providerId, checkoutReference: orderDraftId },
+			payment_method_types: [providerId],
 		},
 		cartSnapshot: { ...cart, shippingAddress },
 		orderDraftId,
@@ -135,7 +149,7 @@ async function createFreeOrder(
 	}
 	return Response.json({
 		kind: "redirect",
-		free: true,
+		...(payOnDelivery ? { payOnDelivery: true } : { free: true }),
 		url: `${siteUrl}/thank-you/${encodeURIComponent(orderDraftId)}`,
 		orderDraftId,
 	});

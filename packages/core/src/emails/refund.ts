@@ -5,6 +5,7 @@
 
 import type { PluginContext } from "emdash";
 import { loadStorefrontTextOverridesFromKv, t, type StorefrontTextMap } from "../astro/storefront-text";
+import { PAY_ON_DELIVERY } from "../orders/pay-on-delivery";
 import type { Order, Refund } from "../types";
 import { formatMoney, greetAddress } from "./format";
 import { escapeHtml, renderHtml } from "./layout";
@@ -27,6 +28,8 @@ export function composeRefundReceipt(
 		reason: refund.reason ?? "",
 		site: siteName,
 	};
+	// The shop hands it back itself, so no bank takes days over it.
+	const byHand = order.providerId === PAY_ON_DELIVERY;
 	const subject = t("email.refund.subject", text, vars);
 
 	const textBody = [
@@ -35,7 +38,7 @@ export function composeRefundReceipt(
 		t("email.refund.body", text, vars),
 		refund.reason ? t("email.refund.reason", text, vars) : "",
 		"",
-		t("email.refund.timing", text),
+		byHand ? "" : t("email.refund.timing", text),
 		"",
 		`— ${siteName}`,
 	]
@@ -47,7 +50,7 @@ export function composeRefundReceipt(
 	<p>${escapeHtml(greetAddress(order.billingAddress, text))}</p>
 	<p>${escapeHtml(t("email.refund.body", text, vars))}</p>
 	${refund.reason ? `<p class="muted">${escapeHtml(t("email.refund.reason", text, vars))}</p>` : ""}
-	<p>${escapeHtml(t("email.refund.timing", text))}</p>
+	${byHand ? "" : `<p>${escapeHtml(t("email.refund.timing", text))}</p>`}
 	<p class="muted" style="margin-top:24px;">${escapeHtml(t("email.refund.questions", text))}</p>`;
 
 	return {

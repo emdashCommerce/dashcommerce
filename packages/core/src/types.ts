@@ -215,7 +215,14 @@ export interface CartState {
 	shippingAddress?: Address;
 	billingAddress?: Address;
 	/** `pickup` is set (possibly empty) when the chosen method is local pickup. */
-	shippingMethod?: { id: string; label: string; amount: Money; pickup?: PickupDetails };
+	shippingMethod?: {
+		id: string;
+		label: string;
+		amount: Money;
+		pickup?: PickupDetails;
+		/** From the stored method, read again at checkout. */
+		payOnDelivery?: boolean;
+	};
 	/**
 	 * What each vendor charges to ship their physical lines to the cart's
 	 * country. Refreshed from the vendor records by `refreshVendorShipping`;
@@ -655,6 +662,8 @@ export interface ShippingMethod {
 	enabled: boolean;
 	config: ShippingMethodConfig;
 	order: number;
+	/** The shopper may pay whoever hands the order over. */
+	payOnDelivery?: boolean;
 }
 
 export interface ShippingClass {
@@ -671,6 +680,8 @@ export interface ShippingRateOption {
 	deliveryEstimate?: string;
 	/** Set (possibly empty) when the option is local pickup. */
 	pickup?: PickupDetails;
+	/** The shopper may pay whoever hands the order over. */
+	payOnDelivery?: boolean;
 }
 
 // ────────────────────────────────────────────────────────────────────────────

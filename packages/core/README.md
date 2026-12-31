@@ -165,6 +165,7 @@ GET    /cart/restore?token={t}            Abandoned-cart recovery link
 
 POST   /checkout/create-intent            Embedded Elements: create PaymentIntent
 POST   /checkout/create-session           Hosted Checkout: create Checkout Session
+                                          (`payOnDelivery: true` places the order unpaid, if the shipping method allows it)
 GET    /checkout/mode                     Which mode is active (hosted | embedded)
 POST   /checkout/webhook                  Stripe webhook sink (signature-verified)
 

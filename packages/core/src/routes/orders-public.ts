@@ -28,6 +28,7 @@
 
 import type { PluginContext, RouteContext, StorageCollection } from "emdash";
 import { orderItemFromStorage } from "../orders/order-item-storage";
+import { isDueOnDelivery } from "../orders/pay-on-delivery";
 import { verifyHostedCheckoutPayment } from "../payment-provider";
 import { cardCheckOf } from "../subscriptions/card-check";
 import type { Order, OrderItem } from "../types";
@@ -92,6 +93,8 @@ export interface PublicOrderSummary {
 	pickup?: Order["pickup"];
 	/** The chosen shipping method's title, e.g. "Store pickup". */
 	shippingMethodLabel?: string;
+	/** Placed without paying: the total is due when the order is handed over. */
+	dueOnDelivery?: true;
 }
 
 export interface PublicOrderItem {
@@ -138,6 +141,7 @@ export function toPublicOrder(order: Order): PublicOrderSummary {
 				}
 			: {}),
 		...(order.pickup ? { pickup: order.pickup } : {}),
+		...(isDueOnDelivery(order) ? { dueOnDelivery: true as const } : {}),
 		...(order.pickup && order.shippingMethodLabel
 			? { shippingMethodLabel: order.shippingMethodLabel }
 			: {}),

@@ -283,11 +283,13 @@ export function calculateRates(input: CalculateRatesInput): ShippingRateOption[]
 	for (const method of input.methods) {
 		if (!method.enabled) continue;
 		const cfg = method.config;
+		const payable = method.payOnDelivery ? { payOnDelivery: true } : {};
 
 		if (input.couponsGiveFreeShipping) {
 			options.push({
 				methodId: method.id,
 				label: method.title,
+				...payable,
 				amount: zero(input.currency),
 				...(cfg.type === "local_pickup" ? { pickup: pickupDetails(cfg.pickup) } : {}),
 			});
@@ -299,6 +301,7 @@ export function calculateRates(input: CalculateRatesInput): ShippingRateOption[]
 			options.push({
 				methodId: method.id,
 				label: method.title,
+				...payable,
 				amount: cfg.amount,
 			});
 		} else if (cfg.type === "free_shipping") {
@@ -309,6 +312,7 @@ export function calculateRates(input: CalculateRatesInput): ShippingRateOption[]
 				options.push({
 					methodId: method.id,
 					label: method.title,
+					...payable,
 					amount: zero(input.currency),
 				});
 			}
@@ -317,6 +321,7 @@ export function calculateRates(input: CalculateRatesInput): ShippingRateOption[]
 			options.push({
 				methodId: method.id,
 				label: method.title,
+				...payable,
 				amount: cfg.amount ?? zero(input.currency),
 				pickup: pickupDetails(cfg.pickup),
 			});
@@ -326,6 +331,7 @@ export function calculateRates(input: CalculateRatesInput): ShippingRateOption[]
 			options.push({
 				methodId: method.id,
 				label: method.title,
+				...payable,
 				amount: add(cfg.base, variable),
 			});
 		}

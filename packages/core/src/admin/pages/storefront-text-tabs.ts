@@ -286,6 +286,7 @@ export const STOREFRONT_TEXT_TABS: readonly StorefrontTextTab[] = [
 					"backToShop",
 					"successTitle",
 					"successMeta",
+					"dueOnDelivery",
 				),
 			},
 		],

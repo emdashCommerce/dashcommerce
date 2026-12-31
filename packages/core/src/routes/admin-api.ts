@@ -1452,6 +1452,12 @@ function validateShippingMethod(
 		}
 		out.enabled = input.enabled;
 	}
+	if (input.payOnDelivery !== undefined) {
+		if (typeof input.payOnDelivery !== "boolean") {
+			return { ok: false, error: "payOnDelivery must be a boolean" };
+		}
+		out.payOnDelivery = input.payOnDelivery;
+	}
 	if (input.order !== undefined) {
 		if (
 			typeof input.order !== "number" ||
@@ -1543,6 +1549,7 @@ async function postShippingMethod(ctx: PluginContext, routeCtx: RouteContext): P
 		enabled: v.value.enabled ?? true,
 		order: v.value.order ?? 0,
 		config: v.value.config as ShippingMethodConfig,
+		...(v.value.payOnDelivery ? { payOnDelivery: true } : {}),
 	};
 	await storeOf<ShippingMethod>(ctx, "shipping_methods").put(id, row);
 	return json({ method: row }, 201);

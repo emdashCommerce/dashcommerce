@@ -32,6 +32,7 @@ export function requoteShippingMethod(cart: CartState, methods: ShippingMethod[]
 			label: chosen.label,
 			amount: chosen.amount,
 			...(chosen.pickup ? { pickup: chosen.pickup } : {}),
+			...(chosen.payOnDelivery ? { payOnDelivery: true } : {}),
 		},
 	};
 }
@@ -104,6 +105,7 @@ export async function requoteShipping(ctx: PluginContext, cart: CartState): Prom
 			label: chosen.label,
 			amount: chosen.amount,
 			...(chosen.pickup ? { pickup: chosen.pickup } : {}),
+			...(chosen.payOnDelivery ? { payOnDelivery: true } : {}),
 		},
 	};
 }

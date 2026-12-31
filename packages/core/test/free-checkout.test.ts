@@ -180,6 +180,6 @@ describe("hosted checkout form for a free cart", () => {
 
 	it("shows them and saves them to the cart when the cart is free", () => {
 		expect(form).toContain("detailsForm.hidden = false;");
-		expect(form).toContain("if ((collectsDetails && !freeOrder) || !detailsForm) return true;");
+		expect(form).toContain("if ((collectsDetails && !freeOrder && !payOnDelivery) || !detailsForm) return true;");
 	});
 });
