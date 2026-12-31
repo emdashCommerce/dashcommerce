@@ -44,6 +44,7 @@ import { isUniqueViolation } from "../util/storage";
 import { updateKv } from "../util/versioned-kv";
 import { emitOrderPaid } from "./integration-events";
 import { orderItemFromStorage, orderItemToStorage } from "./order-item-storage";
+import { PAY_ON_DELIVERY } from "./pay-on-delivery";
 import { sendVendorOrders } from "../emails";
 import { sendOrderReceipt } from "./receipt";
 import { reconcilePaymentAmount } from "./reconcile";
@@ -562,13 +563,16 @@ async function createClaimedOrder(
 		return lineItem;
 	});
 
-	const paidMinor = typeof pi.amount_received === "number" ? pi.amount_received : cart.total.amount;
+	const due = pi.metadata?.providerId === PAY_ON_DELIVERY;
+	const receivedMinor =
+		typeof pi.amount_received === "number" ? pi.amount_received : cart.total.amount;
+	const paidMinor = due ? 0 : receivedMinor;
 
 	const order: Order = {
 		id: orderId,
 		orderNumber,
 		status: integrityHold || paidLater ? "on-hold" : "processing",
-		paymentStatus: "paid",
+		paymentStatus: due ? "pending" : "paid",
 		customerId: customer.id,
 		customerEmail: customer.email,
 		currency: cart.currency,
@@ -618,7 +622,7 @@ async function createClaimedOrder(
 		},
 		createdAt: now,
 		updatedAt: now,
-		paidAt: now,
+		...(due ? {} : { paidAt: now }),
 	};
 
 	const persistedOrder = await putOrderWithUniqueNumber(ctx, order);
@@ -742,7 +746,7 @@ async function createClaimedOrder(
 		);
 	}
 
-	await emitOrderPaid(ctx, order);
+	if (!due) await emitOrderPaid(ctx, order);
 
 	// (10) Each vendor's part of the order (swallows its own errors). Like
 	// the receipt, a repeated webhook returns at (1) and never gets here.

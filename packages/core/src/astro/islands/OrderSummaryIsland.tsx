@@ -37,6 +37,7 @@ interface Order {
 		message?: string;
 	};
 	pickup?: { location?: string; instructions?: string; hours?: string };
+	dueOnDelivery?: boolean;
 	shippingMethodLabel?: string;
 }
 type PollResponse =
@@ -189,6 +190,9 @@ export default function OrderSummaryIsland({
 			<p className="dc-total">
 				<strong>{t("cart.total", text)}:</strong> {formatMoney(order.total)}
 			</p>
+			{order.dueOnDelivery && (
+				<p>{t("checkout.dueOnDelivery", text, { total: formatMoney(order.total) })}</p>
+			)}
 			{order.freeTrial && <FreeTrialNote trial={order.freeTrial} text={text} />}
 			{order.pickup && (
 				<div className="dc-pickup">

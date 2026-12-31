@@ -13,6 +13,8 @@ import { OversoldError, decrementForOrderItem } from "../inventory/decrement";
 import { restoreOrderItems } from "../inventory/restore";
 import type { Order, OrderItem, OrderStatus, OrderTracking } from "../types";
 import { loadOrderItems, ordersStore } from "./create";
+import { emitOrderPaid } from "./integration-events";
+import { PAY_ON_DELIVERY, isDueOnDelivery } from "./pay-on-delivery";
 import { InvalidOrderTransitionError, assertTransition } from "./status";
 
 export class OrderNotFoundError extends Error {
@@ -116,21 +118,27 @@ export async function applyOrderStatusChange(
 	const now = new Date().toISOString();
 	const completing = working.status !== "completed" && nextStatus === "completed";
 	const tracking = mergeTracking(working.tracking, options.tracking, completing);
+	// Handed over, so whoever did it has the money.
+	const collected = nextStatus === "completed" && isDueOnDelivery(working);
 	const updated: Order = {
 		...working,
 		status: nextStatus,
 		updatedAt: now,
 		...(nextStatus === "completed" ? { completedAt: now } : {}),
+		...(collected ? { paidAt: now, paymentStatus: "paid", paidTotal: working.total } : {}),
 		...(nextStatus === "cancelled" ? { cancelledAt: now } : {}),
 		...(tracking ? { tracking } : {}),
 	};
 	await ordersStore(ctx).put(orderId, updated);
+	if (collected) await emitOrderPaid(ctx, updated);
 
-	const wasPaid =
+	// Stock was taken for these: when paid, or when placed to be paid on delivery.
+	const tookStock =
+		current.providerId === PAY_ON_DELIVERY ||
 		Boolean(current.paidAt) ||
 		current.paymentStatus === "paid" ||
 		current.paymentStatus === "partially-refunded";
-	if (working.status !== "cancelled" && nextStatus === "cancelled" && wasPaid) {
+	if (working.status !== "cancelled" && nextStatus === "cancelled" && tookStock) {
 		try {
 			const items = await loadOrderItems(ctx, orderId);
 			await restoreOrderItems(ctx, items, "order_cancelled");

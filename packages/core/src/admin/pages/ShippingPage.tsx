@@ -1116,6 +1116,7 @@ function MethodEditor({
 		initial?.type ?? "flat_rate",
 	);
 	const [enabled, setEnabled] = useState(initial?.enabled ?? true);
+	const [payOnDelivery, setPayOnDelivery] = useState(initial?.payOnDelivery ?? false);
 	const [order, setOrder] = useState<number | null>(initial?.order ?? 0);
 
 	// Flat rate
@@ -1284,6 +1285,7 @@ function MethodEditor({
 						enabled,
 						order: order ?? 0,
 						config,
+						payOnDelivery,
 					});
 				} finally {
 					setSaving(false);
@@ -1524,6 +1526,17 @@ function MethodEditor({
 					min={0}
 					max={1000}
 					step={1}
+					disabled={saving}
+				/>
+			</FormField>
+			<FormField
+				label="Payment"
+				description="The shopper may pay whoever hands the order over. Such an order starts unpaid, and marking it completed records the payment. Offered on hosted checkout, for carts without downloads, subscriptions or vendors' items. Not with Stripe Tax."
+			>
+				<Toggle
+					label="Allow pay on delivery"
+					checked={payOnDelivery}
+					onChange={setPayOnDelivery}
 					disabled={saving}
 				/>
 			</FormField>

@@ -100,6 +100,8 @@ const hcText = {
   getFree: t("checkout.getFree", text),
   freeHint: t("checkout.freeHint", text),
   placingFreeOrder: t("checkout.placingFreeOrder", text),
+  payOnDeliveryHint: t("checkout.payOnDeliveryHint", text),
+  placeOrder: t("checkout.placeOrder", text),
   openingProvider: t("checkout.openingProvider", text, { provider: providerLabel }),
   noCheckoutUrl: t("checkout.noCheckoutUrl", text, { provider: providerLabel }),
   onPageMissing: t("checkout.onPageMissing", text, { provider: providerLabel }),
@@ -199,6 +201,18 @@ const hcText = {
       <h2 class="hc-step-title">{t("checkout.paySecurely", text)}</h2>
     </div>
     <p class="hc-step-hint">{payHint}</p>
+    {/* Shown for a shipping method that allows it. */}
+    <fieldset id="hc-when" class="hc-fieldset hc-when" hidden>
+      <legend class="hc-legend">{t("checkout.howToPay", text)}</legend>
+      <label class="hc-provider-choice">
+        <input type="radio" name="hc-when" value="now" checked />
+        {t("checkout.payOnlineNow", text)}
+      </label>
+      <label class="hc-provider-choice">
+        <input type="radio" name="hc-when" value="delivery" />
+        {t("checkout.payOnDelivery", text)}
+      </label>
+    </fieldset>
     {/* Hidden when the provider's page collects these; a free cart never reaches that page. */}
     <form id="hc-details-form" class="hc-form" novalidate hidden={collectsDetails}>
         <fieldset class="hc-fieldset">
@@ -264,7 +278,8 @@ const hcText = {
 </section>
 
 <style>
-  .hc-provider-choices { margin-block: 1rem; }
+  .hc-provider-choices, .hc-when { margin-block: 1rem; }
+  .hc-provider-choices[hidden], .hc-when[hidden] { display: none; }
   .hc-trial-note { margin: 0 0 .75rem; font-size: .9rem; line-height: 1.45; }
   .hc-provider-choice {
     display: flex;
@@ -425,6 +440,7 @@ const hcText = {
     deliveryEstimate?: { min?: number; max?: number };
     /** Set when the option is local pickup. */
     pickup?: PickupDetails;
+    payOnDelivery?: boolean;
   };
 
   const API = "/_emdash/api/plugins/dashcommerce";
@@ -503,7 +519,7 @@ const hcText = {
    * form's own messages shown) when something required is missing.
    */
   async function saveCustomerDetails(): Promise<boolean> {
-    if ((collectsDetails && !freeOrder) || !detailsForm) return true;
+    if ((collectsDetails && !freeOrder && !payOnDelivery) || !detailsForm) return true;
     if (!detailsForm.reportValidity()) return false;
     const country = (digitalOnly ? fieldValue("hc-details-country") : fieldValue("hc-country")).toUpperCase();
     const delivered = !digitalOnly && !isPickup;
@@ -604,6 +620,29 @@ const hcText = {
    */
   /** A cart that costs nothing skips the payment provider: the server places the order. */
   let freeOrder = false;
+  /** So does one to be paid when it's handed over, if the shipping method allows that. */
+  let payOnDelivery = false;
+  const whenBox = document.getElementById("hc-when");
+  function applyWhenToPay(offered: boolean) {
+    if (whenBox) whenBox.hidden = !offered || freeOrder;
+    const chosen = whenBox?.querySelector<HTMLInputElement>("input:checked")?.value;
+    const next = whenBox?.hidden === false && chosen === "delivery";
+    if (next === payOnDelivery) return;
+    payOnDelivery = next;
+    if (detailsForm) detailsForm.hidden = collectsDetails && !freeOrder && !payOnDelivery;
+    if (providerChoices) providerChoices.hidden = payOnDelivery;
+    if (payStepHint) {
+      onlineHint = payOnDelivery ? (payStepHint.textContent ?? "") : onlineHint;
+      payStepHint.textContent = payOnDelivery
+        ? (TXT.payOnDeliveryHint ?? "Nothing to pay now. You pay when you get your order.")
+        : onlineHint;
+    }
+    const waiting = payBtn?.disabled ?? false;
+    resetPayButton();
+    if (payBtn) payBtn.disabled = waiting;
+  }
+  let onlineHint = "";
+  whenBox?.addEventListener("change", () => applyWhenToPay(true));
   function applyFreeLayout() {
     freeOrder = true;
     if (detailsForm) detailsForm.hidden = false;
@@ -972,7 +1011,10 @@ const hcText = {
       input.addEventListener("change", async () => {
         methList.querySelectorAll(".hc-method-option").forEach((el) => el.classList.remove("is-selected"));
         input.closest(".hc-method-option")?.classList.add("is-selected");
-        applyPickup(options.find((o) => o.methodId === input.value));
+        const option = options.find((o) => o.methodId === input.value);
+        applyWhenToPay(false);
+        applyPickup(option);
+        applyWhenToPay(Boolean(option?.payOnDelivery));
         setError(methErr, null);
         if (payBtn) payBtn.disabled = true;
         try {
@@ -1044,7 +1086,7 @@ const hcText = {
     lock.className = "hc-lock";
     lock.setAttribute("aria-hidden", "true");
     lock.textContent = "🔒";
-    payBtn.replaceChildren(lock, document.createTextNode(freeOrder ? (TXT.getFree ?? "Get it free →") : payAction));
+    payBtn.replaceChildren(lock, document.createTextNode(freeOrder ? (TXT.getFree ?? "Get it free →") : payOnDelivery ? (TXT.placeOrder ?? "Place order") : payAction));
   }
   payBtn?.addEventListener("click", async () => {
     setError(payErr, null);
@@ -1057,12 +1099,12 @@ const hcText = {
         if (providerChoices) providerChoices.disabled = false;
         return;
       }
-      payBtn.textContent = freeOrder ? (TXT.placingFreeOrder ?? "Placing your order…") : selectedProvider ? (TXT.openingPayment ?? "Opening payment page…") : (TXT.redirecting ?? `Redirecting to ${providerLabel}…`);
+      payBtn.textContent = freeOrder || payOnDelivery ? (TXT.placingFreeOrder ?? "Placing your order…") : selectedProvider ? (TXT.openingPayment ?? "Opening payment page…") : (TXT.redirecting ?? `Redirecting to ${providerLabel}…`);
       const res = await fetch(`${API}/checkout/create-session`, {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(selectedProvider && !freeOrder ? { providerId: selectedProvider.value } : {}),
+        body: JSON.stringify(payOnDelivery ? { payOnDelivery: true } : selectedProvider && !freeOrder ? { providerId: selectedProvider.value } : {}),
       });
       if (!res.ok) {
         const failed = (await res.json().catch(() => ({}))) as { error?: unknown; code?: string };

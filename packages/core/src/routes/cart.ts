@@ -38,6 +38,7 @@ import { getCart, getOrCreate, newCart, save, switchCurrency } from "../cart/sto
 import { refreshAppliedCoupons } from "../coupons/refresh";
 import { resolveDiscount, validateCoupon } from "../coupons/validate";
 import { regionCode, regionLabel, regionName } from "../data/regions";
+import { canPayOnDelivery } from "../orders/pay-on-delivery";
 import { normalizeProductFields } from "../products/normalize";
 import { resolvePrice } from "../products/pricing";
 import { isVariantOfProduct } from "../products/variant-guard";
@@ -1072,6 +1073,9 @@ export const cartRoutes = {
 			const methods = offered.methods;
 
 			const options = await resolveShippingRates({ ctx, cart: { ...cart, items }, methods });
+			if (!canPayOnDelivery(cart, await readPricingPolicy(ctx))) {
+				for (const option of options) option.payOnDelivery = undefined;
+			}
 			return jsonResponse({ options, required }, withSessionCookie(setCookie));
 		},
 	},
@@ -1141,6 +1145,7 @@ export const cartRoutes = {
 					label: chosen.label,
 					amount: chosen.amount,
 					...(chosen.pickup ? { pickup: chosen.pickup } : {}),
+					...(chosen.payOnDelivery ? { payOnDelivery: true } : {}),
 				},
 			};
 			// Drops the method again when the platform ships none of the lines.

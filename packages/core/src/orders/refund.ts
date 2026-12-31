@@ -37,6 +37,7 @@ import { randomId } from "../util/ids";
 import { isUniqueViolation } from "../util/storage";
 import { loadOrder, loadOrderItems, refundsStore } from "./create";
 import { emitOrderRefunded } from "./integration-events";
+import { PAY_ON_DELIVERY } from "./pay-on-delivery";
 import { sendRefundReceipt } from "./receipt";
 import { deriveOrderStatusFromRefunds, derivePaymentStatus } from "./status";
 
@@ -430,6 +431,16 @@ async function providerRefundWithDedup(
 	beforeDispatch?: () => Promise<void>,
 ): Promise<StripeRefund> {
 	const providerId = order.providerId ?? "stripe";
+	// The shop hands this money back itself; the refund only records it.
+	if (providerId === PAY_ON_DELIVERY) {
+		return {
+			id: `${PAY_ON_DELIVERY}_${input.idempotencyKey.trim()}`,
+			amount: input.amount.amount,
+			currency: input.amount.currency.toLowerCase(),
+			status: "succeeded",
+			payment_intent: order.paymentReference,
+		} as StripeRefund;
+	}
 	let provider: ReturnType<typeof requirePaymentProvider>;
 	try {
 		provider = requirePaymentProvider(providerId);

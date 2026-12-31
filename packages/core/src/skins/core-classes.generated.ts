@@ -162,6 +162,7 @@ export const CORE_CLASSES: ReadonlySet<string> = new Set([
 	"hc-step-title",
 	"hc-submit",
 	"hc-trial-note",
+	"hc-when",
 	"is-error",
 	"lead",
 	"lookup",

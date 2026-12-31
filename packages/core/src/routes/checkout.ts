@@ -31,6 +31,7 @@ import { refreshAppliedCoupons } from "../coupons/refresh";
 import { readLiveOnHand, recordStamp } from "../inventory/stock";
 import { money, zero } from "../money";
 import { placeFreeOrder } from "../orders/free";
+import { canPayOnDelivery } from "../orders/pay-on-delivery";
 import {
 	DEFAULT_PAYMENT_PROVIDER_ID,
 	type InitCheckoutInput,
@@ -688,7 +689,9 @@ export const checkoutRoutes = {
 				notes?: string;
 				customerEmail?: string;
 				providerId?: string;
+				payOnDelivery?: boolean;
 			};
+			const payOnDelivery = input.payOnDelivery === true;
 
 			const { sessionId } = resolveSessionId(routeCtx.request);
 			const cart = await getCart(ctx, sessionId);
@@ -724,7 +727,10 @@ export const checkoutRoutes = {
 					{ status: 409, headers: { "Content-Type": "application/json" } },
 				);
 			}
-			const creds = await loadPaymentProviderCredentials(ctx.kv, provider.id);
+			// An order to be paid on delivery needs no provider, so none has to be set up.
+			const creds =
+				(await loadPaymentProviderCredentials(ctx.kv, provider.id)) ??
+				(payOnDelivery ? { secretKey: "" } : null);
 			if (requestedProviderId && (!creds?.secretKey || !creds.webhookSecret)) {
 				return Response.json(
 					{ error: "The selected payment provider is unavailable." },
@@ -823,6 +829,33 @@ export const checkoutRoutes = {
 					return Response.json(EARLIER_PAYMENT_PROCESSING, { status: 409 });
 				}
 				return placeFreeOrder(ctx, recalculated, routeCtx.request, getPublicSiteUrl(ctx));
+			}
+			if (payOnDelivery) {
+				await save(ctx, recalculated);
+				// The method was quoted again from the stored one just above.
+				if (
+					!recalculated.shippingMethod?.payOnDelivery ||
+					!canPayOnDelivery(recalculated, policy)
+				) {
+					return Response.json(
+						{
+							error: "This order can't be paid on delivery. Choose another way to pay.",
+							code: "pay_on_delivery_unavailable",
+							cart: recalculated,
+						},
+						{ status: 409 },
+					);
+				}
+				if (!(await stopEarlierAttempt(ctx, sessionId))) {
+					return Response.json(EARLIER_PAYMENT_PROCESSING, { status: 409 });
+				}
+				return placeFreeOrder(
+					ctx,
+					recalculated,
+					routeCtx.request,
+					getPublicSiteUrl(ctx),
+					true,
+				);
 			}
 			if (!provider.supportsCurrency(recalculated.currency)) {
 				return new Response(
