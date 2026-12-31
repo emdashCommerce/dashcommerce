@@ -35,11 +35,11 @@ import { verifyRestoreToken } from "../abandoned-cart/recover";
 import { recalculate } from "../cart/calculate";
 import { readPricingPolicy } from "../cart/pricing-policy";
 import { getCart, getOrCreate, newCart, save, switchCurrency } from "../cart/store";
-import { refreshAppliedCoupons } from "../coupons/refresh";
+import { couponUsageByCustomer, refreshAppliedCoupons } from "../coupons/refresh";
 import { resolveDiscount, validateCoupon } from "../coupons/validate";
 import { regionCode, regionLabel, regionName } from "../data/regions";
 import { normalizeProductFields } from "../products/normalize";
-import { resolvePrice } from "../products/pricing";
+import { isOnSale, resolvePrice } from "../products/pricing";
 import { isVariantOfProduct } from "../products/variant-guard";
 import { getVariant } from "../products/variants";
 import {
@@ -564,6 +564,7 @@ export const cartRoutes = {
 						: {}),
 					...(weightGrams !== null && weightGrams !== undefined ? { weightGrams } : {}),
 					...(imageMediaId ? { imageMediaId } : {}),
+					...(isOnSale(priced) ? { onSale: true } : {}),
 				};
 				items = [...cart.items, newItem];
 			}
@@ -822,7 +823,11 @@ export const cartRoutes = {
 			const coupon: Coupon = { ...row.data, id: row.id };
 
 			const marketplace = await isMarketplace(ctx);
-			const validation = validateCoupon(coupon, { cart, marketplace });
+			const validation = validateCoupon(coupon, {
+				cart,
+				marketplace,
+				usageByCustomer: await couponUsageByCustomer(ctx, coupon, cart.customerEmail),
+			});
 			if (!validation.ok) {
 				return errorResponse(validation.reason, 409, setCookie);
 			}

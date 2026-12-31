@@ -45,7 +45,7 @@ import {
 	unsupportedHostedCheckoutFeatures,
 } from "../payment-provider";
 import { normalizeProductFields } from "../products/normalize";
-import { resolvePrice } from "../products/pricing";
+import { isOnSale, resolvePrice } from "../products/pricing";
 import { requiresShipping } from "../products/types";
 import { isVariantOfProduct } from "../products/variant-guard";
 import { getVariant } from "../products/variants";
@@ -230,7 +230,7 @@ export async function repriceAndCheckStock(ctx: PluginContext, cart: CartState):
 		const weightGrams = variant?.weightGrams ?? fields.weightGrams ?? line.weightGrams;
 		// What was bought, as it is now, so the order still says so if the
 		// variant is edited or deleted later.
-		const { sku: _sku, attributes: _attributes, ...kept } = line;
+		const { sku: _sku, attributes: _attributes, onSale: _onSale, ...kept } = line;
 		const sku = variant?.sku ?? fields.sku;
 		const hasOptions = Object.keys(variant?.attributes ?? {}).length > 0;
 		const repriced: CartLineItem = {
@@ -243,6 +243,7 @@ export async function repriceAndCheckStock(ctx: PluginContext, cart: CartState):
 			isDigital: !requiresShipping(fields),
 			...(weightGrams !== null && weightGrams !== undefined ? { weightGrams } : {}),
 			...(variant?.imageMediaId ? { imageMediaId: variant.imageMediaId } : {}),
+			...(isOnSale(priced) ? { onSale: true } : {}),
 		};
 		// Pay whoever owns the product now, which is the vendor checked above,
 		// not whoever owned it when the line went into the cart.

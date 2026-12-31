@@ -148,6 +148,8 @@ export interface CartLineItem {
 	subscriptionConfig?: SubscriptionConfig;
 	shippingClassSlug?: string | null;
 	weightGrams?: number | null;
+	/** Its price is below a compare-at price. Set with the price, for coupons that leave out sale items. */
+	onSale?: boolean;
 }
 
 export interface AppliedCoupon {

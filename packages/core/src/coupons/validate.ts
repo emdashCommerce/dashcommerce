@@ -11,6 +11,7 @@
  *     `individualUse` applies; otherwise they're skipped during resolve)
  *   - Global `usageLimit` not exceeded
  *   - Per-customer `usageLimitPerCustomer` not exceeded (caller passes count)
+ *   - If `excludeSaleItems`, cart has something at full price
  *   - If `individualUse`, cart has no other coupons
  *
  * On a marketplace the cart a coupon is checked against, and takes its
@@ -34,7 +35,7 @@ export interface CouponValidationContext {
 	 * Plugin's caller is responsible for populating this via `ctx.content`.
 	 */
 	productCategories?: Record<string, string[]>;
-	/** Usage count for this coupon by this customer (0 for guest). */
+	/** How often this customer has used this coupon; unset while the cart has no email. */
 	usageByCustomer?: number;
 }
 
@@ -48,6 +49,14 @@ function ownersCart(coupon: Coupon, cart: CartState): CartState {
 	const items = cart.items.filter(
 		(item) => (item.vendorId || undefined) === (coupon.vendorId || undefined),
 	);
+	const subtotal = items.reduce((sum, item) => sum + item.lineSubtotal.amount, 0);
+	return { ...cart, items, subtotal: money(cart.currency, subtotal) };
+}
+
+/** Without the lines on sale, for a coupon that leaves them out. */
+function fullPriceCart(coupon: Coupon, cart: CartState): CartState {
+	if (!coupon.excludeSaleItems) return cart;
+	const items = cart.items.filter((item) => !item.onSale);
 	const subtotal = items.reduce((sum, item) => sum + item.lineSubtotal.amount, 0);
 	return { ...cart, items, subtotal: money(cart.currency, subtotal) };
 }
@@ -112,11 +121,16 @@ export function validateCoupon(coupon: Coupon, ctx: CouponValidationContext): Va
 		return { ok: false, reason: "Coupon already applied." };
 	}
 
+	const { items } = fullPriceCart(coupon, cart);
+	if (cart.items.length > 0 && items.length === 0) {
+		return { ok: false, reason: "Coupon does not apply to items on sale." };
+	}
+
 	const hasProductFilter = Boolean(
 		coupon.includedProductIds?.length || coupon.includedCategorySlugs?.length,
 	);
 	if (hasProductFilter) {
-		const anyMatch = cart.items.some((item) => {
+		const anyMatch = items.some((item) => {
 			if (coupon.includedProductIds?.includes(item.productId)) return true;
 			if (coupon.includedCategorySlugs && ctx.productCategories) {
 				const cats = ctx.productCategories[item.productId] ?? [];
@@ -179,7 +193,10 @@ export function resolveDiscount(
 	marketplace = false,
 ): AppliedCoupon {
 	// An owned coupon is measured on its owner's lines whatever the caller says.
-	const cart = marketplace || coupon.vendorId ? ownersCart(coupon, fullCart) : fullCart;
+	const cart = fullPriceCart(
+		coupon,
+		marketplace || coupon.vendorId ? ownersCart(coupon, fullCart) : fullCart,
+	);
 	const cc = cart.currency;
 
 	// Currency check for fixed-value coupons

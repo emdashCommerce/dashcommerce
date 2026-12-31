@@ -26,6 +26,31 @@ function couponsStore(ctx: PluginContext): CouponsStore {
 }
 
 /**
+ * How many orders with this email address have used the coupon. Undefined
+ * while there is no address to go by, or no limit to check: a shopper often
+ * enters the code first, so checkout asks again once it has the address.
+ */
+export async function couponUsageByCustomer(
+	ctx: PluginContext,
+	coupon: Coupon,
+	customerEmail: string | undefined,
+): Promise<number | undefined> {
+	const email = customerEmail?.trim().toLowerCase();
+	if (coupon.usageLimitPerCustomer === undefined || !email) return undefined;
+	const { customers, coupon_usage } = ctx.storage as unknown as {
+		customers: {
+			query(opts: { where: { email: string }; limit: number }): Promise<{
+				items: Array<{ id: string }>;
+			}>;
+		};
+		coupon_usage: { count(where: Record<string, string>): Promise<number> };
+	};
+	const customer = (await customers.query({ where: { email }, limit: 1 })).items[0];
+	if (!customer) return 0;
+	return coupon_usage.count({ couponCode: coupon.code, customerId: customer.id });
+}
+
+/**
  * Pure helper: re-apply coupon definitions already in hand.
  * Used by unit tests and by the async storage-backed refresher.
  */
@@ -34,6 +59,7 @@ export function reapplyCoupons(
 	cart: CartState,
 	productCategories?: Record<string, string[]>,
 	marketplace = false,
+	usageByCustomer: Record<string, number> = {},
 ): AppliedCoupon[] {
 	const subtotal = computeSubtotal(cart.items, cart.currency);
 	const refreshed: AppliedCoupon[] = [];
@@ -49,6 +75,7 @@ export function reapplyCoupons(
 			cart: working,
 			productCategories,
 			marketplace,
+			usageByCustomer: usageByCustomer[coupon.code],
 		});
 		if (!validation.ok) continue;
 		try {
@@ -86,8 +113,14 @@ export async function refreshAppliedCoupons(
 		definitions.push({ ...row.data, id: row.id });
 	}
 
+	const usage: Record<string, number> = {};
+	for (const coupon of definitions) {
+		const count = await couponUsageByCustomer(ctx, coupon, cart.customerEmail);
+		if (count !== undefined) usage[coupon.code] = count;
+	}
+
 	return {
 		...cart,
-		coupons: reapplyCoupons(definitions, cart, productCategories, await isMarketplace(ctx)),
+		coupons: reapplyCoupons(definitions, cart, productCategories, await isMarketplace(ctx), usage),
 	};
 }
