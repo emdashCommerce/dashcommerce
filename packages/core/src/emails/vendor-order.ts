@@ -10,6 +10,7 @@
  */
 
 import type { PluginContext, StorageCollection } from "emdash";
+import { nameWithOptions } from "../astro/item-options";
 import type { Order, OrderItem, SellerSplit, Vendor } from "../types";
 import { formatAddress, formatMoney } from "./format";
 import { escapeHtml, renderHtml } from "./layout";
@@ -49,7 +50,7 @@ export function composeVendorOrder(input: ComposeVendorOrderInput): ComposedEmai
 		...(hold ? ["", hold] : []),
 		"",
 		`Order: ${order.orderNumber}`,
-		...items.map((it) => `  ${it.quantity} × ${it.name} — ${formatMoney(it.total)}`),
+		...items.map((it) => `  ${it.quantity} × ${nameWithOptions(it)} — ${formatMoney(it.total)}`),
 		...(shipTo ? ["", "Ship to:", shipTo] : []),
 		"",
 		...payout.map(([label, amount]) => `${label}: ${amount}`),
@@ -62,7 +63,7 @@ export function composeVendorOrder(input: ComposeVendorOrderInput): ComposedEmai
 			(it) => `
 				<tr>
 					<td class="qty">${it.quantity}×</td>
-					<td>${escapeHtml(it.name)}</td>
+					<td>${escapeHtml(nameWithOptions(it))}</td>
 					<td class="amt">${escapeHtml(formatMoney(it.total))}</td>
 				</tr>`,
 		)

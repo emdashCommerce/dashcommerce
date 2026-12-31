@@ -228,8 +228,15 @@ export async function repriceAndCheckStock(ctx: PluginContext, cart: CartState):
 		}
 
 		const weightGrams = variant?.weightGrams ?? fields.weightGrams ?? line.weightGrams;
+		// What was bought, as it is now, so the order still says so if the
+		// variant is edited or deleted later.
+		const { sku: _sku, attributes: _attributes, ...kept } = line;
+		const sku = variant?.sku ?? fields.sku;
+		const hasOptions = Object.keys(variant?.attributes ?? {}).length > 0;
 		const repriced: CartLineItem = {
-			...line,
+			...kept,
+			...(sku ? { sku } : {}),
+			...(variant && hasOptions ? { attributes: variant.attributes } : {}),
 			unitPrice: priced.unit,
 			lineSubtotal: money(priced.unit.currency, priced.unit.amount * line.quantity),
 			title: fields.title,

@@ -8,6 +8,7 @@
  */
 
 import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
+import { optionsText } from "../../astro/item-options";
 import { orderTotalRows } from "../../astro/order-total-rows";
 import { regionName } from "../../data/regions";
 import { format as formatMoney, minorUnitsFactor } from "../../money";
@@ -531,7 +532,7 @@ export function OrderTotals({ order }: { order: Order }) {
 // Items
 // ────────────────────────────────────────────────────────────────────────────
 
-function ItemsCard({ items }: { items: OrderItem[] }) {
+export function ItemsCard({ items }: { items: OrderItem[] }) {
 	return (
 		<Card title="Items">
 			{items.length === 0 ? (
@@ -547,6 +548,7 @@ function ItemsCard({ items }: { items: OrderItem[] }) {
 							render: (i) => (
 								<>
 									<div>{i.name}</div>
+									{optionsText(i.attributes) && <div>{optionsText(i.attributes)}</div>}
 									<div style={{ fontSize: 12, color: T.textMuted }}>
 										SKU {i.sku || "—"}
 									</div>

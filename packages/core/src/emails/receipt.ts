@@ -10,6 +10,7 @@
  */
 
 import type { PluginContext } from "emdash";
+import { nameWithOptions } from "../astro/item-options";
 import {
 	interpolate,
 	loadStorefrontTextOverridesFromKv,
@@ -78,7 +79,7 @@ export function composeOrderReceipt(input: ComposeReceiptInput): ComposedEmail {
 		t(pickup ? "email.receipt.thanksPickupText" : "email.receipt.thanksText", text),
 		"",
 		`Order: ${order.orderNumber}`,
-		...items.map((it) => `  ${it.quantity} × ${it.name} — ${formatMoney(it.total)}`),
+		...items.map((it) => `  ${it.quantity} × ${nameWithOptions(it)} — ${formatMoney(it.total)}`),
 		"",
 		...(pickup
 			? [
@@ -114,7 +115,7 @@ export function composeOrderReceipt(input: ComposeReceiptInput): ComposedEmail {
 			(it) => `
 				<tr>
 					<td class="qty">${it.quantity}×</td>
-					<td>${escapeHtml(it.name)}</td>
+					<td>${escapeHtml(nameWithOptions(it))}</td>
 					<td class="amt">${escapeHtml(formatMoney(it.total))}</td>
 				</tr>`,
 		)
