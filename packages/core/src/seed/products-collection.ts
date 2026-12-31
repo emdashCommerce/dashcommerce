@@ -238,6 +238,7 @@ export function defineProductsCollection(
 			slug: "child_product_ids",
 			label: "Child Products (for grouped type)",
 			type: "json",
+			widget: "dashcommerce:product-picker",
 			help: 'JSON array of product ULIDs, e.g. ["01KP...", "01KP..."]. Only used when Product Type = grouped.',
 		},
 		{

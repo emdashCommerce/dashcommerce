@@ -132,6 +132,11 @@ Six products spanning every DashCommerce type:
 
 Rebuild the seed from its TypeScript source with `bun .emdash/build-seed.ts`.
 
+The starter registers EmDash Field Kit so editors can manage downloadable
+files and subscription settings through structured controls. These widgets
+store the same JSON shapes DashCommerce already reads; the price and vendor
+fields keep DashCommerce's dedicated widgets.
+
 ## Deploy
 
 When you're ready to ship, the starter builds for three targets from one codebase. `astro.config.mjs` branches on env vars. Expect to do some post-click configuration on the hosted options — these buttons get you into the provider's dashboard with sensible defaults, not an instant production site.

@@ -41,11 +41,11 @@ import {
 import { productBeforeSave } from "./hooks/content";
 import { cronHandler } from "./hooks/cron";
 import { onActivate, onInstall } from "./hooks/install";
+import { accountRoutes } from "./routes/account";
 import { adminApiRoutes } from "./routes/admin-api";
 import { cartRoutes } from "./routes/cart";
 import { checkoutRoutes } from "./routes/checkout";
 import { configCheckRoutes } from "./routes/config-check";
-import { accountRoutes } from "./routes/account";
 import { counterRoutes } from "./routes/counter";
 import { customerPortalRoutes } from "./routes/customer-portal";
 import { downloadsRoutes } from "./routes/downloads";
@@ -55,9 +55,9 @@ import { productsPublicRoutes } from "./routes/products-public";
 import { reviewsPublicRoutes } from "./routes/reviews-public";
 import { skinsRoutes } from "./routes/skins";
 import { stockRoutes } from "./routes/stock";
+import { subscriptionsPublicRoutes } from "./routes/subscriptions-public";
 import { vendorApplyRoutes } from "./routes/vendor-apply";
 import { vendorSettingsRoutes } from "./routes/vendor-settings";
-import { subscriptionsPublicRoutes } from "./routes/subscriptions-public";
 import { webhookRoutes } from "./routes/webhook";
 import { DASHCOMMERCE_STORAGE } from "./storage-collections";
 import { validateEmDashCompatibility } from "./version-check";
@@ -226,6 +226,11 @@ const FIELD_WIDGETS: FieldWidgetConfig[] = [
 	{
 		name: "price-map",
 		label: "Price map (multi-currency)",
+		fieldTypes: ["json"],
+	},
+	{
+		name: "product-picker",
+		label: "Grouped product picker",
 		fieldTypes: ["json"],
 	},
 ];

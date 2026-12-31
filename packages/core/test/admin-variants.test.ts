@@ -111,6 +111,43 @@ describe("admin variant routes", () => {
 		]);
 	});
 
+	it("searches beyond the first content page", async () => {
+		const firstPage = Array.from({ length: 100 }, (_, index) => ({
+			id: `prod_${index}`,
+			data: { title: `Product ${index}`, type: "simple", sku: `SKU-${index}` },
+		}));
+		const matchingProduct = {
+			id: "prod_later",
+			data: { title: "Needle item", type: "simple", sku: "SKU-NEEDLE" },
+		};
+		let visitedSecondPage = false;
+		const ctx = {
+			content: {
+				async list(_collection: string, options?: { cursor?: string }) {
+					if (options?.cursor === "page-2") {
+						visitedSecondPage = true;
+						return { items: [matchingProduct], cursor: null, hasMore: false };
+					}
+					return { items: firstPage, cursor: "page-2", hasMore: true };
+				},
+			},
+			log: { error() {}, warn() {}, info() {}, debug() {} },
+		} as unknown as PluginContext;
+		const res = await adminApiRoutes["admin/products"].handler(
+			jsonRequest("http://localhost/admin/products?q=needle", "GET"),
+			ctx,
+		);
+		expect(res.status).toBe(200);
+		expect(visitedSecondPage).toBe(true);
+		expect(await res.json()).toEqual({
+			items: [
+				expect.objectContaining({ id: "prod_later", title: "Needle item", sku: "SKU-NEEDLE" }),
+			],
+			cursor: null,
+			hasMore: false,
+		});
+	});
+
 	it("creates, lists, updates and deletes a variant", async () => {
 		const { ctx, variants } = makeCtx();
 		const created = await adminApiRoutes["admin/variants"].handler(
