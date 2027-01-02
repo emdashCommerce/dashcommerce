@@ -50,6 +50,11 @@ export function resolvePrice(query: PriceQuery): ResolvedPrice | null {
 	};
 }
 
+/** Sold below its compare-at price. */
+export function isOnSale({ unit, compareAt }: ResolvedPrice): boolean {
+	return compareAt !== undefined && compareAt.amount > unit.amount;
+}
+
 export function supportsCurrency(priceMap: PriceMap, currency: CurrencyCode): boolean {
 	return priceMap[currency.toUpperCase()] !== undefined;
 }
